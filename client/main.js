@@ -3,6 +3,7 @@ import { Battlefield } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
+import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
 
 const $ = id => document.getElementById(id);
@@ -15,7 +16,8 @@ function setMarkup(id, value) {
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
 const input = new PointerInput();
-const sound = new Soundscape();
+const sound = new Soundscape(toast);
+const guide = new Guidance(toast);
 const groups = new Map();
 const commanderNameKey = 'red-dragon-commander-name-v1';
 function toast(message) {
@@ -34,6 +36,7 @@ $('player-name').addEventListener('change', () => {
   if (name) rememberCommanderName(name);
 });
 const connection = new Connection(receive, (status, live) => {
+  if (!live) guide.disconnect();
   $('connection').classList.toggle('live', live);
   $('connection').replaceChildren(Object.assign(document.createElement('i'), {}), document.createTextNode(` ${status}`));
   if (!live && view) { $('battle-banner').textContent = 'Connection lost. The match pauses on disconnect detection. Reconnecting…'; $('battle-banner').hidden = false; }
@@ -82,8 +85,11 @@ $('forget-button').addEventListener('click', () => {
   connection.forget(); $('resume-button').hidden = true; $('forget-button').hidden = true;
 });
 function receive(message) {
+  if (message.type === 'ack') { guide.ack(message.seq, message.ok); return; }
+  if (message.type === 'session') guide.disconnect();
   if (message.type === 'session') { $('resume-button').hidden = false; $('forget-button').hidden = false; }
   if (message.type === 'left' || message.type === 'abandoned') {
+    guide.disconnect();
     room = null; view = null; selected = [];
     hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
@@ -107,7 +113,8 @@ function receive(message) {
   else {
     view = message.state;
     scene.setView(view);
-    select(selected.filter(id => view.entities.some(e => e.id === id)));
+    guide.observe(view, room.code);
+    select(selected.filter(id => view.entities.some(e => e.id === id)), false);
     $('resources').hidden = false; $('match-title').hidden = true;
     const player = view.players[view.you];
     $('resources').innerHTML = `<span>◆ ${Math.floor(player.gold)} <small>GOLD</small></span><span>♣ ${Math.floor(player.lumber)} <small>LUMBER</small></span><span>${player.supply.used}/${player.supply.cap} <small>SUPPLY</small></span>`;
@@ -137,6 +144,9 @@ function renderLobby() {
       <label>Alliance<select data-slot="${i}" data-field="team" ${!creator ? 'disabled' : ''}>
         ${[0, 1, 2].map(team => `<option value="${team}" ${slot.team === team ? 'selected' : ''}>Team ${team + 1}</option>`).join('')}
       </select></label>
+      ${slot.controller === 'ai' ? `<label>AI difficulty<select data-slot="${i}" data-field="difficulty" ${!creator || !connection.features.includes('ai-difficulty') ? 'disabled' : ''}>
+        <option value="easy" ${slot.difficulty === 'easy' ? 'selected' : ''}>Easy</option><option value="normal" ${slot.difficulty !== 'easy' ? 'selected' : ''}>Normal</option>
+      </select></label>` : ''}
     </article>`).join('');
   $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
   $('start-button').hidden = !creator;
@@ -145,7 +155,7 @@ $('slots').addEventListener('change', event => {
   const element = event.target, index = Number(element.dataset.slot), field = element.dataset.field;
   const slot = room.slots[index];
   if (field === 'hero' && index === room.you) connection.send({ type: 'profile', name: slot.name, hero: element.value });
-  else connection.send({ type: 'configure', slot: index, controller: field === 'controller' ? element.value : slot.controller, hero: field === 'hero' ? element.value : slot.hero, team: field === 'team' ? Number(element.value) : slot.team });
+  else connection.send({ type: 'configure', slot: index, controller: field === 'controller' ? element.value : slot.controller, hero: field === 'hero' ? element.value : slot.hero, team: field === 'team' ? Number(element.value) : slot.team, ...(connection.features.includes('ai-difficulty') ? { difficulty: field === 'difficulty' ? element.value : slot.difficulty || 'easy' } : {}) });
 });
 $('ready-button').addEventListener('click', () => connection.send({ type: 'ready', ready: !room.slots[room.you].ready }));
 $('start-button').addEventListener('click', () => connection.send({ type: 'start' }));
@@ -171,19 +181,54 @@ $('close-help').addEventListener('click', () => $('help').close());
 $('menu-button').addEventListener('click', () => { $('menu-room').textContent = room ? `Room ${room.code} · ${room.slots[room.you].name}` : 'No active room'; $('menu').showModal(); });
 $('close-menu').addEventListener('click', () => $('menu').close());
 $('sound-button').addEventListener('click', async () => {
-  try { $('sound-button').textContent = await sound.toggle() ? 'Mute sound and ambience' : 'Enable sound and sea ambience'; }
+  try { await sound.toggle(); }
   catch (error) { toast(`Audio unavailable: ${error.message}`); }
+  finally { renderAudio(); }
 });
+function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute sound and ambience' : 'Enable sound and sea ambience'; }
+renderAudio();
+function unlockAudio(event) {
+  if (!event.isTrusted || event.target.closest?.('#sound-button')) return;
+  sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Retry from Menu.`));
+}
+window.addEventListener('pointerdown', unlockAudio);
+window.addEventListener('keydown', unlockAudio);
+$('tip-dismiss').addEventListener('click', () => { guide.dismiss(); renderGuide(0); });
+$('tip-hide').addEventListener('click', () => { guide.hide(); renderGuide(0); });
+$('tips-button').addEventListener('click', () => { guide.hide(!guide.hidden); renderGuide(0); });
+$('tips-reset').addEventListener('click', () => { guide.reset(); renderGuide(0); toast('Beginner tips and action progress reset.'); });
+function activePlay() {
+  return Boolean(view && room?.status === 'running' && !room.paused && view.winner === null && !view.players[view.you].eliminated &&
+    connection.socket?.readyState === WebSocket.OPEN && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]'));
+}
+function renderGuide(seconds) {
+  const unobstructed = !mode && $('resource-info').hidden && !document.body.classList.contains('show-minimap');
+  const key = guide.advance(seconds, activePlay() && unobstructed, availableTips(view));
+  $('beginner-tip').hidden = !key;
+  if (key) $('tip-text').textContent = tipText(key, document.body.classList.contains('touch-layout'));
+  $('tips-button').textContent = guide.hidden ? 'Show beginner tips' : 'Hide beginner tips';
+  $('tips-progress').textContent = `${guide.done.size}/${TOPICS.length} actions explored`;
+}
+let guideTime = performance.now();
+let guideCamera = { x: scene.target.x, z: scene.target.z };
+setInterval(() => {
+  const now = performance.now();
+  if (activePlay() && (scene.edge.x || scene.edge.z || scene.keys.size) &&
+    (scene.target.x !== guideCamera.x || scene.target.z !== guideCamera.z)) guide.mark('camera');
+  guideCamera = { x: scene.target.x, z: scene.target.z };
+  renderGuide(Math.min(0.5, (now - guideTime) / 1000)); guideTime = now;
+}, 250);
 $('quality').addEventListener('change', event => scene.quality(event.target.value));
 if (matchMedia('(pointer: coarse)').matches) $('quality').value = 'low';
 document.querySelector('.brand').addEventListener('click', event => { event.preventDefault(); $('help').showModal(); });
 
-function select(ids) {
+function select(ids, user = true) {
   const next = [...new Set(ids)];
   const changed = next.join(',') !== selected.join(',');
   if (changed) selectedItem = null;
   selected = next; scene.setSelection(selected); renderSelection();
   if (changed) sound.play('select');
+  if (changed && next.length && user && activePlay()) guide.mark('select');
 }
 function selectedEntities() { return view ? selected.map(id => view.entities.find(e => e.id === id)).filter(Boolean) : []; }
 function selectedUnits() { return selectedEntities().filter(e => e.owner === view.you && e.type === 'unit'); }
@@ -220,7 +265,7 @@ function setMode(value) {
 }
 function command(value) {
   if (!view || room.paused || room.status !== 'running') { toast('The match must be active and all human players connected.'); return; }
-  if (connection.command(value)) sound.play('order');
+  if (connection.command(value)) { sound.play('order'); guide.sent(connection.seq, value.action); }
 }
 function renderSelection() {
   if (!view) return;
@@ -299,7 +344,12 @@ $('commands').addEventListener('click', event => { const button = event.target.c
 
 const canvas = scene.renderer.domElement;
 canvas.addEventListener('contextmenu', event => event.preventDefault());
-canvas.addEventListener('wheel', event => { event.preventDefault(); scene.zoom = Math.max(19, Math.min(95, scene.zoom + event.deltaY * 0.035)); }, { passive: false });
+canvas.addEventListener('wheel', event => {
+  event.preventDefault();
+  const before = scene.zoom;
+  scene.zoom = Math.max(19, Math.min(95, scene.zoom + event.deltaY * 0.035));
+  if (scene.zoom !== before && activePlay()) guide.mark('camera');
+}, { passive: false });
 canvas.addEventListener('pointerdown', event => {
   if (!view) return;
   input.down(event, mode?.action);
@@ -314,8 +364,8 @@ canvas.addEventListener('pointermove', event => {
   }
   if (mode?.action === 'build' && point) scene.ghost.position.set(point.x, 0.5, point.z);
   const gesture = input.move(event);
-  if (gesture?.type === 'pan') scene.panPixels(gesture.dx, gesture.dy);
-  if (gesture?.type === 'pinch') scene.pinchZoom(gesture.ratio, gesture.x, gesture.y);
+  if (gesture?.type === 'pan') { scene.panPixels(gesture.dx, gesture.dy); if (activePlay()) guide.mark('camera'); }
+  if (gesture?.type === 'pinch') { scene.pinchZoom(gesture.ratio, gesture.x, gesture.y); if (activePlay()) guide.mark('camera'); }
   if (gesture?.type === 'box') {
     const rect = $('selection-box'); rect.hidden = false;
     Object.assign(rect.style, { left: `${Math.min(gesture.x1, gesture.x2)}px`, top: `${Math.min(gesture.y1, gesture.y2)}px`, width: `${Math.abs(gesture.x1 - gesture.x2)}px`, height: `${Math.abs(gesture.y1 - gesture.y2)}px` });
@@ -393,7 +443,7 @@ window.addEventListener('keydown', event => {
   if (key === ' ' || key === 'space') {
     event.preventDefault();
     const hero = view.entities.find(e => e.owner === view.you && e.kind === 'hero');
-    if (hero) { scene.center(hero); select([hero.id]); }
+    if (hero) { scene.center(hero); select([hero.id]); if (activePlay()) guide.mark('camera'); }
     return;
   }
   if (/^[1-9]$/.test(key)) {
@@ -418,7 +468,7 @@ window.addEventListener('blur', cancelGesture);
 window.addEventListener('resize', cancelGesture);
 function chooseHero() {
   const hero = view?.entities.find(e => e.owner === view.you && e.kind === 'hero');
-  if (hero) { select([hero.id]); scene.center(hero); }
+  if (hero) { select([hero.id]); scene.center(hero); if (activePlay()) guide.mark('camera'); }
   else toast('Your hero has fallen. Select the Oath Sanctuary to revive.');
 }
 $('touch-controls').addEventListener('click', event => {
@@ -480,6 +530,7 @@ function renderMinimap() {
 $('minimap').addEventListener('pointerdown', event => {
   const rect = event.currentTarget.getBoundingClientRect();
   scene.center({ x: (event.clientX - rect.left) / rect.width * SIZE, z: (event.clientY - rect.top) / rect.height * SIZE });
+  if (activePlay()) guide.mark('camera');
 });
 
 // Read-only diagnostics support repeatable browser playtests without granting game authority.

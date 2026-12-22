@@ -1,7 +1,29 @@
+const STORAGE = 'red-dragon-audio-v1';
+
 export class Soundscape {
-  constructor() { this.enabled = false; }
+  constructor(onError) {
+    this.onError = onError;
+    this.enabled = true;
+    try {
+      const saved = localStorage.getItem(STORAGE);
+      if (saved !== null && !['true', 'false'].includes(saved)) throw new Error('Invalid audio preference.');
+      if (saved !== null) this.enabled = saved === 'true';
+    } catch { onError('Your audio preference could not be read. Use the menu to mute sound.'); }
+  }
+  async unlock() {
+    if (this.attempted || !this.enabled) return;
+    this.attempted = true;
+    await this.sync();
+  }
   async toggle() {
-    if (!this.context) {
+    this.enabled = !this.enabled;
+    try { localStorage.setItem(STORAGE, String(this.enabled)); }
+    catch { this.onError('Your sound preference could not be remembered.'); }
+    await this.sync();
+    return this.enabled;
+  }
+  async sync() {
+    if (this.enabled && !this.context) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) throw new Error('This browser does not support Web Audio.');
       this.context = new Audio();
@@ -14,11 +36,10 @@ export class Soundscape {
       ocean.buffer = buffer; ocean.loop = true; filter.type = 'lowpass'; filter.frequency.value = 380;
       ocean.connect(filter); filter.connect(this.master); ocean.start();
     }
-    const enabled = !this.enabled;
-    if (enabled) await this.context.resume(); else await this.context.suspend();
-    this.enabled = enabled;
-    if (enabled) this.play('level');
-    return this.enabled;
+    if (!this.context) return;
+    const running = this.enabled && !document.hidden;
+    if (running) await this.context.resume(); else await this.context.suspend();
+    if (running !== (this.enabled && !document.hidden)) await this.sync();
   }
   play(kind) {
     if (!this.enabled || this.context?.state !== 'running') return;
@@ -34,8 +55,7 @@ export class Soundscape {
       oscillator.onended = () => { oscillator.disconnect(); envelope.disconnect(); };
     });
   }
-  async visibility(hidden) {
-    if (!this.enabled) return;
-    if (hidden) await this.context.suspend(); else await this.context.resume();
+  async visibility() {
+    if (this.context) await this.sync();
   }
 }

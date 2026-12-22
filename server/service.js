@@ -29,7 +29,7 @@ export class GameService {
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION });
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'guide-progress'] });
   }
   load(code) {
     if (!this.rooms.has(code)) {
@@ -66,7 +66,7 @@ export class GameService {
       const metadata = {
         code: room.code, mode: room.mode, creator: room.creator, status: room.status, you: session.slot,
         slots: room.slots.map((slot, i) => ({
-          controller: slot.controller, hero: slot.hero, name: slot.name, team: slot.team, ready: slot.ready,
+          controller: slot.controller, hero: slot.hero, name: slot.name, team: slot.team, ready: slot.ready, difficulty: slot.difficulty || 'normal',
           connected: this.sockets(room.code).some(([, s]) => s.slot === i),
         })),
         paused: this.paused(runtime), missing: this.missing(runtime), fault: runtime.fault, recovered: runtime.recovered,
@@ -97,7 +97,7 @@ export class GameService {
       if (message.type === 'leave') {
         if (room.game) { refuse(socket, 'A running human slot cannot be removed. Reconnect later or abandon the match explicitly.'); return; }
         if (session.slot === room.creator) { refuse(socket, 'The lobby creator must abandon the lobby to leave.'); return; }
-        room.slots[session.slot] = { controller: 'open', hero: 'warden', name: 'Open slot', team: slot.team, ready: false };
+        room.slots[session.slot] = { controller: 'open', hero: 'warden', name: 'Open slot', team: slot.team, difficulty: 'easy', ready: false };
         session.code = null; session.slot = -1;
         this.save(runtime); send(socket, { type: 'left' }); this.announce(runtime); return;
       }
@@ -127,7 +127,7 @@ export class GameService {
         slot.lastSeq = message.seq;
         const result = applyCommand(room.game, session.slot, message.command);
         if (!result.ok) refuse(socket, result.error);
-        send(socket, { type: 'ack', seq: message.seq }); return;
+        send(socket, { type: 'ack', seq: message.seq, ok: result.ok }); return;
       }
       if (room.game) { refuse(socket, 'Lobby settings are locked after the match starts.'); return; }
       if (message.type === 'profile') { slot.name = message.name; slot.hero = message.hero; slot.ready = false; }
@@ -137,6 +137,7 @@ export class GameService {
         const target = room.slots[message.slot];
         if ((target.controller === 'human') !== (message.controller === 'human')) { refuse(socket, 'Human slots must join or leave themselves.'); return; }
         target.team = message.team;
+        if (target.controller !== 'human' && message.difficulty) target.difficulty = message.difficulty;
         if (target.controller !== 'human') Object.assign(target, { controller: message.controller, hero: message.hero, name: message.controller === 'ai' ? `Computer ${message.slot + 1}` : 'Open slot', ready: false });
         room.slots.forEach(s => { s.ready = false; });
       } else if (message.type === 'start') {
@@ -161,7 +162,7 @@ export class GameService {
       if (!this.store.hasCapacity()) { refuse(socket, 'Match storage is full; contact the operator. Existing saves were not deleted.'); return; }
       let code;
       do { code = randomBytes(3).toString('hex').toUpperCase(); } while (this.store.exists(code));
-      const slots = [0, 1, 2].map(i => ({ controller: 'open', name: 'Open slot', hero: 'warden', team: message.mode === 'teams' ? (i === 0 ? 0 : 1) : i, ready: false, lastSeq: 0 }));
+      const slots = [0, 1, 2].map(i => ({ controller: 'open', name: 'Open slot', hero: 'warden', difficulty: 'easy', team: message.mode === 'teams' ? (i === 0 ? 0 : 1) : i, ready: false, lastSeq: 0 }));
       runtime = { data: { version: VERSION, code, creator: 0, mode: message.mode, slots, status: 'lobby', game: null }, fault: null, recovered: false };
       this.rooms.set(code, runtime); index = 0;
     } else {

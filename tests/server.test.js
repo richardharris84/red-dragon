@@ -106,10 +106,12 @@ describe('durable authoritative sessions', () => {
     const hero = runtime.data.game.entities.find(e => e.owner === 0 && e.kind === 'hero');
     const command = { type: 'command', seq: 1, command: { action: 'move', ids: [hero.id], point: { x: 48, z: 25 } } };
     host.send(command);
-    await host.wait(m => m.type === 'ack' && m.seq === 1);
+    expect((await host.wait(m => m.type === 'ack' && m.seq === 1)).ok).toBe(true);
+    host.send({ type: 'command', seq: 2, command: { action: 'move', ids: [999999], point: { x: 48, z: 25 } } });
+    expect((await host.wait(m => m.type === 'ack' && m.seq === 2)).ok).toBe(false);
     host.send(command);
     await host.wait(m => m.type === 'error' && m.message.includes('stale'));
-    expect(runtime.data.slots[0].lastSeq).toBe(1);
+    expect(runtime.data.slots[0].lastSeq).toBe(2);
   });
   it('reserves disconnected humans indefinitely and restores every system from SQLite', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'red-dragon-test-')); dirs.push(dir);
@@ -128,6 +130,8 @@ describe('durable authoritative sessions', () => {
     host.socket.close();
     await disconnected;
     const saved = app.store.load(session.code);
+    expect(saved.slots[1].difficulty).toBe('easy');
+    expect(saved.game.players[1].difficulty).toBe('easy');
     expect(saved.game.tick).toBe(25);
     expect(saved.slots[0].controller).toBe('human');
     for (let i = 0; i < 5000; i++) app.service.tick();
@@ -155,6 +159,33 @@ describe('durable authoritative sessions', () => {
     const duplicate = await client(app);
     duplicate.send({ type: 'resume', code: session.code, token: session.token });
     await duplicate.wait(m => m.type === 'error' && m.message.includes('already connected'));
+  });
+  it('defaults new AI to Easy, validates creator-only difficulty changes, and clears readiness', async () => {
+    const app = await server(), { host, session, runtime } = await room(app);
+    expect(runtime.data.slots[2].difficulty).toBe('easy');
+    const guest = await client(app);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.type === 'session');
+    guest.send({ type: 'configure', slot: 2, controller: 'ai', hero: 'warden', team: 2, difficulty: 'normal' });
+    await guest.wait(m => m.type === 'error' && m.message.includes('creator'));
+    expect(runtime.data.slots[2].difficulty).toBe('easy');
+    host.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready);
+    host.send({ type: 'configure', slot: 2, controller: 'ai', hero: 'warden', team: 2, difficulty: 'normal' });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[2].difficulty === 'normal');
+    expect(runtime.data.slots[0].ready).toBe(false);
+    expect(app.store.load(session.code).slots[2].difficulty).toBe('normal');
+    host.send({ type: 'configure', slot: 2, controller: 'ai', hero: 'warden', team: 2, difficulty: 'impossible' });
+    await host.wait(m => m.type === 'error' && m.message.includes('Invalid message'));
+    expect(runtime.data.slots[2].difficulty).toBe('normal');
+  });
+  it('keeps old saved slots Normal when difficulty is absent', async () => {
+    const app = await server(), { host, runtime } = await room(app);
+    delete runtime.data.slots[1].difficulty;
+    host.send({ type: 'configure', slot: 1, controller: 'ai', hero: 'mage', team: 1 });
+    const lobby = await host.wait(m => m.type === 'lobby' && m.room.slots[1].controller === 'ai');
+    expect(lobby.room.slots[1].difficulty).toBe('normal');
+    expect(runtime.data.slots[1].difficulty).toBeUndefined();
   });
   it('halts and reports a checkpoint failure instead of claiming durability', async () => {
     const app = await server(), { host, runtime } = await startSolo(app);

@@ -13,7 +13,7 @@ async function openGame(page) {
   await page.goto('/');
   if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
 }
-async function createSolo(page, mode = 'ffa') {
+async function createSolo(page, mode = 'ffa', normalSlot = false) {
   await openGame(page);
   await page.locator('#player-name').fill('Playtester');
   await page.locator('#mode').selectOption(mode);
@@ -22,6 +22,11 @@ async function createSolo(page, mode = 'ffa') {
   for (const slot of [1, 2]) {
     await page.locator(`[data-slot="${slot}"][data-field="controller"]`).selectOption('ai');
     await expect(page.locator(`[data-slot="${slot}"][data-field="controller"]`)).toHaveValue('ai');
+  }
+  if (normalSlot) {
+    await expect(page.locator('[data-slot="2"][data-field="difficulty"]')).toHaveValue('easy');
+    await page.locator('[data-slot="2"][data-field="difficulty"]').selectOption('normal');
+    await expect(page.locator('[data-slot="2"][data-field="difficulty"]')).toHaveValue('normal');
   }
   await page.locator('#ready-button').click();
   await expect(page.locator('#ready-button')).toHaveText('Unready');
@@ -127,7 +132,6 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.waitForFunction(tick => window.redDragon.state.tick > tick + 4, stopped.tick);
   expect(await page.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x)).toBeCloseTo(stopped.x, 1);
   await page.locator('#menu-button').click();
-  await page.locator('#sound-button').click();
   await expect(page.locator('#sound-button')).toHaveText('Mute sound and ambience');
   await page.locator('#sound-button').click();
   await expect(page.locator('#sound-button')).toHaveText('Enable sound and sea ambience');
@@ -135,6 +139,9 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   const code = await page.locator('#menu-room').textContent();
   await page.reload();
   await page.locator('#quality').selectOption('low');
+  await page.locator('#menu-button').click();
+  await expect(page.locator('#sound-button')).toHaveText('Enable sound and sea ambience');
+  await page.locator('#close-menu').click();
   await expect(page.locator('#player-name')).toHaveValue('Playtester');
   await page.locator('#player-name').fill('');
   await page.locator('#resume-button').click();
@@ -144,6 +151,55 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   expect(code).toBeDefined();
   await page.screenshot({ path: 'test-results/desktop-playable.png' });
   console.log('Desktop frame sample:', await page.evaluate(() => window.redDragon.performance()));
+});
+
+test('default audio, selectable Easy AI and remembered contextual guide controls', async ({ page }) => {
+  test.setTimeout(75000);
+  const errors = watchErrors(page);
+  await page.addInitScript(() => {
+    const NativeAudio = window.AudioContext;
+    window.testAudioContexts = [];
+    window.AudioContext = class extends NativeAudio {
+      constructor(...args) { super(...args); window.testAudioContexts.push(this); }
+    };
+  });
+  await createSolo(page, 'ffa', true);
+  expect(await page.evaluate(() => window.redDragon.room.slots.slice(1).map(slot => slot.difficulty))).toEqual(['easy', 'normal']);
+  await expect.poll(() => page.evaluate(() => window.testAudioContexts.map(context => context.state))).toEqual(['running']);
+  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('#tip-text')).toContainText('Select one of your workers');
+  expect(await page.locator('#tip-text').evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === document.querySelector('#world canvas');
+  })).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('beginner-guide-desktop.png') });
+  await page.locator('#tip-dismiss').click();
+  await expect(page.locator('#beginner-tip')).toBeHidden();
+  await selectWorker(page);
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction(() => {
+    const guide = JSON.parse(localStorage.getItem('red-dragon-guide-v1'));
+    return guide.done.includes('select') && guide.done.includes('camera');
+  });
+  await page.locator('#menu-button').click();
+  await page.locator('#tips-button').click();
+  await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
+  await page.reload();
+  await page.locator('#quality').selectOption('low');
+  await page.locator('#menu-button').click();
+  await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
+  await expect(page.locator('#tips-progress')).not.toHaveText('0/18 actions explored');
+  await page.locator('#close-menu').click();
+  await page.locator('#resume-button').click();
+  await expect(page.locator('#hud')).toBeVisible();
+  await page.waitForFunction(() => !window.redDragon.room.paused);
+  await page.locator('#menu-button').click();
+  await page.locator('#tips-reset').click();
+  await expect(page.locator('#tips-progress')).toHaveText('0/18 actions explored');
+  await expect(page.locator('#tips-button')).toHaveText('Hide beginner tips');
+  await page.locator('#close-menu').click();
+  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
+  expect(errors).toEqual([]);
 });
 
 test('requires a new commander name, remembers it, and offers GitHub issue reporting', async ({ page }) => {
@@ -180,12 +236,21 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await page.locator('[data-quick="map"]').tap();
   await page.locator('#hud-tabs [data-tab="hero"]').tap();
   await expect(page.locator('[data-action="learn:0"]')).toBeVisible();
+  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
+  const tipFits = () => page.locator('#beginner-tip').evaluate(tip => {
+    const box = tip.getBoundingClientRect(), hud = document.getElementById('hud').getBoundingClientRect();
+    const controls = document.getElementById('touch-controls').getBoundingClientRect();
+    const overlaps = other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top;
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && !overlaps(hud) && !overlaps(controls);
+  });
+  expect(await tipFits()).toBe(true);
   await page.screenshot({ path: 'test-results/mobile-portrait.png' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const controls = await page.locator('#touch-controls button').evaluateAll(buttons => buttons.map(button => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })));
   expect(controls.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.locator('#hud')).toBeVisible();
+  expect(await tipFits()).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/mobile-landscape.png' });
   expect(errors).toEqual([]);

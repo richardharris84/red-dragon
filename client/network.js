@@ -20,6 +20,7 @@ export class Connection {
     } catch { this.onError('Browser storage is unavailable. Reconnection after closing this tab may not be possible.'); }
   }
   async open(url) {
+    this.features = [];
     clearTimeout(this.retryTimer);
     let parsed;
     try { parsed = new URL(url); }
@@ -47,6 +48,7 @@ export class Connection {
         try { value = JSON.parse(event.data); }
         catch { this.onError('The server sent an unreadable response.'); return; }
         if (value.type === 'hello' && value.version !== VERSION) { this.onError('Client/server versions differ. Reload after the operator updates both services.'); socket.close(); return; }
+        if (value.type === 'hello') this.features = Array.isArray(value.features) ? value.features : [];
         if (value.type === 'session') {
           this.seq = value.seq;
           this.session = { code: value.code, token: value.token, server: this.url };
