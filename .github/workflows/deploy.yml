@@ -35,11 +35,12 @@ jobs:
         with:
           path: dist
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: failure() || github.event_name == 'pull_request'
         with:
           name: browser-test-results
           path: test-results
           if-no-files-found: ignore
+          retention-days: 7
   deploy:
     if: github.event_name != 'pull_request'
     needs: validate

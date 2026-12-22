@@ -10,6 +10,7 @@
 
 :root { --header: 64px; --battle-panel: 238px; }
 body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
+#order-mode { pointer-events: none; }
 #hud-tabs, #touch-controls { display: none; }
 button[aria-pressed="true"] { border-color: var(--gold); background: #576454; color: #fff1ca; }
 #drop-item { padding: 8px; margin-top: 6px; font-size: 11px; }
