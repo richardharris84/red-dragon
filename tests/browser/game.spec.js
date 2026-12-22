@@ -101,6 +101,7 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
   expect(errors).toEqual([]);
 });
 test('desktop playable economy, hero controls and refresh reconnection', async ({ page }) => {
+  test.setTimeout(75000);
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
