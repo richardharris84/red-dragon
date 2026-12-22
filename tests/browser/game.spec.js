@@ -1,8 +1,12 @@
 import { test, expect } from '@playwright/test';
 
 function watchErrors(page) {
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  const errors = [], pending = new Set();
+  page.on('request', request => pending.add(request.url()));
+  page.on('requestfinished', request => pending.delete(request.url()));
+  page.on('requestfailed', request => pending.delete(request.url()));
+  page.on('close', () => { if (pending.size) console.log('Requests pending at close:', [...pending]); });
+  page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.message); });
   page.on('console', message => {
     if (message.type() === 'error' && /THREE.WebGLProgram|shader error|Error creating WebGL context/i.test(message.text())) errors.push(message.text());
   });
@@ -10,11 +14,29 @@ function watchErrors(page) {
 }
 
 async function openGame(page) {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/', { waitUntil: 'load' });
   if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
 }
-async function createSolo(page, mode = 'ffa', normalSlot = false) {
+async function expectHeaderFits(page) {
+  await expect(page.locator('#author-credit')).toBeVisible();
+  expect(await page.evaluate(() => {
+    const header = document.querySelector('#topbar').getBoundingClientRect();
+    const boxes = ['.branding', '#resources', '.top-actions'].map(selector => document.querySelector(selector))
+      .filter(element => element.getClientRects().length).map(element => element.getBoundingClientRect());
+    const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    return boxes.every((box, i) => box.left >= 0 && box.right <= innerWidth && box.top >= header.top && box.bottom <= header.bottom &&
+      boxes.slice(i + 1).every(other => !overlap(box, other)));
+  })).toBe(true);
+}
+async function expectLowGraphicsBudget(page) {
+  const sample = await page.evaluate(() => window.redDragon.performance());
+  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(960 * 640);
+  expect(sample.pixelRatio).toBeLessThanOrEqual(1);
+  console.log('Low graphics frame sample:', sample);
+}
+async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate = null) {
   await openGame(page);
+  if (beforeCreate) await beforeCreate();
   await page.locator('#player-name').fill('Playtester');
   await page.locator('#mode').selectOption(mode);
   await page.locator('#create-button').click();
@@ -68,7 +90,7 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
         window.dragonPreview = scene;
       </script></body></html>`,
   }));
-  await page.goto('/dragon-preview');
+  await page.goto('/dragon-preview', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     let loaded = false;
     window.dragonPreview?.models.get(-10)?.traverse(mesh => { if (mesh.material?.map?.image?.naturalWidth === 512) loaded = true; });
@@ -77,7 +99,9 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
   expect(await page.evaluate(() => window.renderErrors)).toEqual([]);
   expect(errors).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('dragon-preview.png') });
-  console.log('Dragon preview geometry:', await page.evaluate(() => window.dragonPreview.performance()));
+  const previewSample = await page.evaluate(() => window.dragonPreview.performance());
+  expect(previewSample.drawCalls).toBeLessThan(60);
+  console.log('Dragon preview geometry:', previewSample);
   await page.evaluate(() => {
     const units = ['worker', 'guard', 'ranger', 'mender', 'ram'].map((kind, i) => ({
       id: i + 1, type: 'unit', kind, owner: 0, x: 40 + i * 4, z: 46, radius: 0.7,
@@ -93,11 +117,54 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
     window.dragonPreview.setView({ you: 0, entities: [...units, ...heroes, ...buildings], fog: Array(48 * 48).fill(2), items: [], effects: [], projectiles: [] });
     window.dragonPreview.target.set(48, 0, 40); window.dragonPreview.zoom = 34;
   });
-  await page.waitForFunction(() => Math.abs(window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x) > 0.15);
-  const toolAngle = await page.evaluate(() => window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x);
-  await page.waitForFunction(angle => Math.abs(window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x - angle) > 0.15, toolAngle);
+  await page.waitForFunction(() => [1, 2, 3, 4, 20, 21, 22].every(id => window.dragonPreview.models.get(id).userData.rig));
+  await page.waitForFunction(() => window.dragonPreview.models.get(1).userData.rig.state === 'work');
+  const toolPose = await page.evaluate(() => window.dragonPreview.models.get(1).userData.rig.root.getObjectByName('handr').quaternion.toArray());
+  await page.waitForFunction(pose => window.dragonPreview.models.get(1).userData.rig.root.getObjectByName('handr').quaternion.toArray()
+    .some((value, i) => Math.abs(value - pose[i]) > 0.02), toolPose);
   await page.screenshot({ path: test.info().outputPath('army-and-base-preview.png') });
   expect(await page.evaluate(() => window.renderErrors)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+test('cinematic intro, reduced motion and reflective match outcome preserve battlefield review', async ({ page }) => {
+  test.setTimeout(75000);
+  const errors = watchErrors(page);
+  let outcome = false;
+  await page.routeWebSocket('**/ws', route => {
+    const server = route.connectToServer();
+    server.onMessage(raw => {
+      const message = JSON.parse(raw.toString());
+      if (outcome && message.type === 'state') {
+        message.state.winner = message.state.players[message.state.you].team;
+        message.room.status = 'finished';
+      }
+      route.send(JSON.stringify(message));
+    });
+  });
+  await createSolo(page, 'ffa', false, async () => {
+    await page.waitForFunction(() => window.redDragon?.presentation().rigs === 2);
+    await expect(page.locator('#welcome')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('cinematic-intro.png') });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => window.redDragon.presentation().reducedMotion);
+    const before = await page.evaluate(() => window.redDragon.presentation());
+    await page.waitForFunction(time => window.redDragon.presentation().time > time + 0.4, before.time);
+    const stable = await page.evaluate(() => window.redDragon.presentation());
+    await page.waitForFunction(time => window.redDragon.presentation().time > time + 0.4, stable.time);
+    expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(stable.camera);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  });
+  await selectWorker(page);
+  await page.waitForFunction(() => window.redDragon.presentation().rigs >= 5);
+  outcome = true;
+  await expect(page.locator('#outcome')).toBeVisible();
+  await expect(page.locator('#outcome-title')).toHaveText('Victory is yours');
+  expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('outcome');
+  await page.screenshot({ path: test.info().outputPath('victory-diorama.png') });
+  await page.locator('#review-battle').click();
+  await expect(page.locator('#outcome')).toBeHidden();
+  await expect(page.locator('#hud')).toBeVisible();
+  expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('battle');
   expect(errors).toEqual([]);
 });
 test('desktop playable economy, hero controls and refresh reconnection', async ({ page }) => {
@@ -105,6 +172,8 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
+  await expectHeaderFits(page);
+  await expectLowGraphicsBudget(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
   const mine = await resourcePoint(page);
@@ -133,15 +202,15 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.waitForFunction(tick => window.redDragon.state.tick > tick + 4, stopped.tick);
   expect(await page.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x)).toBeCloseTo(stopped.x, 1);
   await page.locator('#menu-button').click();
-  await expect(page.locator('#sound-button')).toHaveText('Mute sound and ambience');
+  await expect(page.locator('#sound-button')).toHaveText('Mute music, sound and ambience');
   await page.locator('#sound-button').click();
-  await expect(page.locator('#sound-button')).toHaveText('Enable sound and sea ambience');
+  await expect(page.locator('#sound-button')).toHaveText('Enable music, sound and ambience');
   await page.locator('#close-menu').click();
   const code = await page.locator('#menu-room').textContent();
   await page.reload();
-  await page.locator('#quality').selectOption('low');
+  await expect(page.locator('#quality')).toHaveValue('low');
   await page.locator('#menu-button').click();
-  await expect(page.locator('#sound-button')).toHaveText('Enable sound and sea ambience');
+  await expect(page.locator('#sound-button')).toHaveText('Enable music, sound and ambience');
   await page.locator('#close-menu').click();
   await expect(page.locator('#player-name')).toHaveValue('Playtester');
   await page.locator('#player-name').fill('');
@@ -160,13 +229,18 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await page.addInitScript(() => {
     const NativeAudio = window.AudioContext;
     window.testAudioContexts = [];
+    window.testAudioSources = [];
     window.AudioContext = class extends NativeAudio {
       constructor(...args) { super(...args); window.testAudioContexts.push(this); }
+      createBufferSource() { const source = super.createBufferSource(); window.testAudioSources.push(source); return source; }
     };
   });
   await createSolo(page, 'ffa', true);
   expect(await page.evaluate(() => window.redDragon.room.slots.slice(1).map(slot => slot.difficulty))).toEqual(['easy', 'normal']);
   await expect.poll(() => page.evaluate(() => window.testAudioContexts.map(context => context.state))).toEqual(['running']);
+  const loops = await page.evaluate(() => window.testAudioSources.filter(source => source.loop).map(source => source.buffer.duration));
+  expect(loops).toHaveLength(2);
+  expect(loops.some(duration => duration > 20)).toBe(true);
   await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('#tip-text')).toContainText('Select one of your workers');
   expect(await page.locator('#tip-text').evaluate(element => {
@@ -186,7 +260,7 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await page.locator('#tips-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
   await page.reload();
-  await page.locator('#quality').selectOption('low');
+  await expect(page.locator('#quality')).toHaveValue('low');
   await page.locator('#menu-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
   await expect(page.locator('#tips-progress')).not.toHaveText('0/18 actions explored');
@@ -204,9 +278,18 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
 });
 
 test('requires a new commander name, remembers it, and offers GitHub issue reporting', async ({ page }) => {
+  const errors = watchErrors(page);
   const sockets = [];
   page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/ws') sockets.push(socket.url()); });
   await openGame(page);
+  await expectHeaderFits(page);
+  await expect(page.locator('#author-credit')).toHaveText('Built by Richard Harris');
+  await expect(page.locator('#author-credit')).toHaveAttribute('href', 'https://github.com/richardharris84');
+  await expect(page.locator('#author-credit')).toHaveAttribute('target', '_blank');
+  await expect(page.locator('#author-credit')).toHaveAttribute('rel', 'noopener noreferrer');
+  await page.locator('.brand').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#author-credit')).toBeFocused();
   await expect(page.locator('#player-name')).toHaveValue('');
   await page.locator('#create-button').click();
   await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
@@ -217,16 +300,20 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   await page.locator('#player-name').fill('Captain Rowan');
   await page.locator('#player-name').press('Tab');
   await page.reload();
+  await expect(page.locator('#quality')).toHaveValue('low');
   await expect(page.locator('#player-name')).toHaveValue('Captain Rowan');
   await expect(page.locator('#report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
   await page.locator('#menu-button').click();
   await expect(page.locator('#menu-report-issue')).toBeVisible();
   await expect(page.locator('#menu-report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
+  expect(errors).toEqual([]);
 });
 test('portrait touch selection, commands, minimap and landscape parity', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const page = await context.newPage(), errors = watchErrors(page);
   await createSolo(page, 'teams');
+  await expectHeaderFits(page);
+  await expectLowGraphicsBudget(page);
   await selectWorker(page, true);
   await page.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(page);
@@ -250,6 +337,8 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   const controls = await page.locator('#touch-controls button').evaluateAll(buttons => buttons.map(button => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })));
   expect(controls.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
   await page.setViewportSize({ width: 844, height: 390 });
+  await expectHeaderFits(page);
+  await expectLowGraphicsBudget(page);
   await expect(page.locator('#hud')).toBeVisible();
   expect(await tipFits()).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
