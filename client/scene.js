@@ -547,13 +547,15 @@ export class Battlefield {
   }
   resize() {
     const { width, height } = this.container.getBoundingClientRect();
+    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(960 * 640 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
   }
   quality(value) {
     this.lowQuality = value === 'low';
     for (const forest of this.introForest || []) forest.count = this.lowQuality ? 120 : 320;
-    this.renderer.setPixelRatio(value === 'low' ? 1 : Math.min(devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = value !== 'low';
+    this.scene.environment = this.lowQuality ? null : this.environment?.texture ?? null;
     this.scene.traverse(node => {
       if (!node.isMesh) return;
       for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.needsUpdate = true;
@@ -628,7 +630,7 @@ export class Battlefield {
   }
   performance() {
     const samples = [...this.frameTimes].sort((a, b) => a - b);
-    return { medianMs: samples[Math.floor(samples.length / 2)], p95Ms: samples[Math.floor(samples.length * 0.95)], drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, width: this.container.clientWidth, height: this.container.clientHeight, pixelRatio: this.renderer.getPixelRatio() };
+    return { medianMs: samples[Math.floor(samples.length / 2)], p95Ms: samples[Math.floor(samples.length * 0.95)], drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, width: this.container.clientWidth, height: this.container.clientHeight, pixelRatio: this.renderer.getPixelRatio(), drawingWidth: this.renderer.domElement.width, drawingHeight: this.renderer.domElement.height };
   }
   presentation() {
     const visible = this.cinematic && (!this.view || this.celebrating) ? this.showcaseModels : [...this.models.values()];

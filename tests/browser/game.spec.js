@@ -28,6 +28,12 @@ async function expectHeaderFits(page) {
       boxes.slice(i + 1).every(other => !overlap(box, other)));
   })).toBe(true);
 }
+async function expectLowGraphicsBudget(page) {
+  const sample = await page.evaluate(() => window.redDragon.performance());
+  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(960 * 640);
+  expect(sample.pixelRatio).toBeLessThanOrEqual(1);
+  console.log('Low graphics frame sample:', sample);
+}
 async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate = null) {
   await openGame(page);
   if (beforeCreate) await beforeCreate();
@@ -165,6 +171,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
   await expectHeaderFits(page);
+  await expectLowGraphicsBudget(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
   const mine = await resourcePoint(page);
@@ -303,6 +310,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   const page = await context.newPage(), errors = watchErrors(page);
   await createSolo(page, 'teams');
   await expectHeaderFits(page);
+  await expectLowGraphicsBudget(page);
   await selectWorker(page, true);
   await page.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(page);
@@ -327,6 +335,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   expect(controls.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
   await page.setViewportSize({ width: 844, height: 390 });
   await expectHeaderFits(page);
+  await expectLowGraphicsBudget(page);
   await expect(page.locator('#hud')).toBeVisible();
   expect(await tipFits()).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
