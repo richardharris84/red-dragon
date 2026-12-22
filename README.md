@@ -115,11 +115,13 @@ npm run test:browser
 
 Browser tests launch their own temporary server/site and clean them up. On Windows they use installed Edge. On Linux/CI, install the declared Playwright Chromium browser with `npx playwright install --with-deps chromium`.
 
+The browser suite covers desktop economy/hero/audio controls, portrait/landscape touch input, and three real browser clients in a mixed desktop/touch 2v1 room, including a guest disconnect and private-key rejoin. It also checks for shader compilation errors, not just JavaScript exceptions.
+
 Use a focused selector while developing, for example `npm test -- tests\input.test.js` or `npm run test:browser -- --grep "desktop playable"`. Browser screenshots go to ignored test output, not the source tree.
 
 ## Original work and references
 
-All game models, map layout, names, UI and effects in this repository are original procedural work. No Warcraft III game code, models, textures, audio, replay data or saved-game data is bundled.
+Game models, map layout, names, UI and effects are original procedural work. The dragon's skin uses an original AI-generated scale texture, resized and compressed for the browser; its model, animated wings, horns and facial details remain genuinely 3D. No Warcraft III game code, models, textures, audio, replay data or saved-game data is bundled.
 
 - [Three.js](https://threejs.org/) — renderer, MIT.
 - [Craft Anything](https://github.com/storytold/craft-anything) — study/build/check workflow reference; not a runtime dependency.

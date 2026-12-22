@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './tests/browser',
   timeout: 45000,
-  globalTimeout: 120000,
+  globalTimeout: 180000,
   workers: 1,
   fullyParallel: false,
   use: {

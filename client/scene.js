@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { SIZE, GRID, CELL, STARTS, TRADER, COLORS, BUILDINGS, HEROES, land } from '../shared/content.js';
 import { paintedGround, paintedWater } from './textures.js';
+import dragonSkinUrl from './assets/dragon-scales.jpg';
 
 const materials = new Map(), geometries = new Map();
+let dragonSkin;
 const vision = { texture: { value: null }, enabled: { value: 0 } };
 function withVision(material) {
   material.onBeforeCompile = shader => {
@@ -38,26 +40,64 @@ function sphere(group, radius, point, color) {
 }
 
 function dragon(group, elder) {
-  const red = elder ? '#a92f2c' : '#c74637', scale = elder ? 1.35 : 1;
+  const red = elder ? '#922d29' : '#bf4636', scale = elder ? 1.35 : 1;
   const body = new THREE.Group(); group.add(body); body.scale.setScalar(scale);
-  const torso = sphere(body, 1.25, [0, 1.6, 0], red); torso.scale.z = 1.6;
-  const head = sphere(body, 0.85, [0, 2.15, 1.8], '#db6849'); head.scale.z = 1.3;
-  box(body, [0.85, 0.45, 1.2], [0, 1.9, 2.5], '#ba4a37');
+  const key = `dragonSkin:${elder}`;
+  if (!materials.has(key)) materials.set(key, withVision(new THREE.MeshStandardMaterial({
+    map: dragonSkin, color: elder ? '#d79785' : '#fff1db', roughness: 0.74, metalness: 0.04,
+  })));
+  const skinMaterial = materials.get(key);
+  const skin = (point, size) => {
+    const mesh = new THREE.Mesh(geometry('dragonSphere', () => new THREE.SphereGeometry(1, 16, 10)), skinMaterial);
+    mesh.position.set(...point); mesh.scale.set(...size); mesh.castShadow = true; mesh.receiveShadow = true; body.add(mesh);
+    return mesh;
+  };
+  skin([0, 1.6, 0], [1.2, 1.25, 1.8]);
+  const neck = new THREE.Mesh(geometry('dragonNeck', () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 1.9, 1), new THREE.Vector3(0, 2.8, 1.8), new THREE.Vector3(0, 3.05, 2.7), new THREE.Vector3(0, 2.55, 3.5),
+  ]), 10, 0.5, 8, false)), skinMaterial);
+  neck.castShadow = true; body.add(neck);
+  skin([0, 2.6, 3.4], [0.73, 0.65, 0.95]);
+  skin([0, 2.35, 4.15], [0.55, 0.34, 0.8]);
+  box(body, [0.88, 0.12, 1.1], [0, 2.1, 4.15], '#391d1b');
+  box(body, [1, 0.2, 1.25], [0, 1.98, 4.05], red);
   for (const sign of [-1, 1]) {
-    sphere(body, 0.12, [sign * 0.45, 2.4, 2.34], '#ffdf78');
-    const horn = cone(body, 0.2, 1.1, [sign * 0.6, 2.95, 1.6], '#e0cf9a'); horn.rotation.z = sign * -0.5;
-    for (const z of [-0.8, 0.8]) box(body, [0.45, 1.2, 0.5], [sign * 0.8, 0.65, z], '#8f2f29');
+    const eye = new THREE.Mesh(geometry('dragonEye', () => new THREE.SphereGeometry(0.14, 8, 6)),
+      material('#ffdf69', { emissive: '#ff751b', emissiveIntensity: 1.5, flatShading: false }));
+    eye.position.set(sign * 0.61, 2.73, 3.85); body.add(eye);
+    box(body, [0.04, 0.19, 0.08], [sign * 0.63, 2.74, 3.95], '#211411');
+    skin([sign * 0.56, 2.9, 3.67], [0.24, 0.16, 0.55]);
+    sphere(body, 0.085, [sign * 0.27, 2.51, 4.8], '#48231c');
+    const horn = cone(body, 0.23, elder ? 1.7 : 1.3, [sign * 0.57, 3.35, 2.92], '#e5c789', 8);
+    horn.rotation.set(-0.55, 0, sign * -0.4);
+    for (const z of [-0.9, 0.9]) {
+      skin([sign * 0.95, 0.75, z], [0.34, 0.7, 0.45]);
+      skin([sign * 1.03, 0.22, z + 0.3], [0.43, 0.22, 0.64]);
+      const claw = cone(body, 0.12, 0.65, [sign * 1.03, 0.2, z + 0.92], '#e5c789', 6); claw.rotation.x = Math.PI / 2;
+    }
+    for (const z of [3.95, 4.4]) {
+      const tooth = cone(body, 0.08, 0.28, [sign * 0.39, 2.1, z], '#f0dcb0', 5); tooth.rotation.x = Math.PI;
+    }
     const wing = new THREE.Group();
-    wing.position.set(sign * 0.9, 2.1, -0.5);
+    wing.position.set(sign * 0.9, 2.2, -0.5);
     const shape = new THREE.Shape();
-    shape.moveTo(0, 0); shape.lineTo(sign * 3.8, 0.9); shape.lineTo(sign * 2.9, -1.5); shape.lineTo(sign * 1.8, -0.8); shape.lineTo(sign * 0.7, -1.3);
-    const membrane = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#df7950', { side: THREE.DoubleSide }));
+    shape.moveTo(0, 0); shape.lineTo(sign * 2.5, 1.5); shape.lineTo(sign * 4.8, 1.2);
+    shape.quadraticCurveTo(sign * 3.2, 0.3, sign * 3.2, -1.6);
+    shape.quadraticCurveTo(sign * 2.4, -0.65, sign * 2.05, -2.05);
+    shape.quadraticCurveTo(sign * 1.35, -0.8, sign * 0.7, -1.5); shape.closePath();
+    const membrane = new THREE.Mesh(geometry(`dragonWing:${sign}`, () => new THREE.ShapeGeometry(shape, 8)), material(elder ? '#bf593e' : '#d66c46', { side: THREE.DoubleSide }));
     membrane.rotation.x = -Math.PI / 2; wing.add(membrane);
-    const bone = box(wing, [4, 0.12, 0.16], [sign * 1.8, 0.03, -0.4], '#82352d'); bone.rotation.y = -sign * 0.22;
+    for (const end of [[sign * 4.8, 0, -1.2], [sign * 3.2, 0, 1.6], [sign * 2.05, 0, 2.05]]) {
+      const vector = new THREE.Vector3(...end);
+      const bone = new THREE.Mesh(geometry('dragonWingBone', () => new THREE.CylinderGeometry(0.045, 0.16, 1, 6)), skinMaterial);
+      bone.position.copy(vector).multiplyScalar(0.5); bone.scale.y = vector.length();
+      bone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vector.normalize()); wing.add(bone);
+    }
     body.add(wing); wing.userData.wing = sign;
   }
-  const tail = cone(body, 0.65, 3.5, [0, 1.3, -2.6], red); tail.rotation.x = -Math.PI / 2;
-  for (let i = 0; i < 4; i++) cone(body, 0.22, 0.65, [0, 2.7 - i * 0.1, 0.8 - i * 0.7], '#eab675');
+  const tail = new THREE.Mesh(geometry('dragonTail', () => new THREE.ConeGeometry(0.65, 4.2, 10)), skinMaterial);
+  tail.position.set(0, 1.3, -3); tail.rotation.x = -Math.PI / 2; tail.castShadow = true; body.add(tail);
+  for (let i = 0; i < 6; i++) cone(body, 0.22, elder ? 0.95 : 0.7, [0, 2.95 - i * 0.12, 1 - i * 0.65], '#eab675');
 }
 function makeEntity(e) {
   const group = new THREE.Group(), color = e.owner < 0 ? '#c87853' : COLORS[e.owner];
@@ -135,7 +175,7 @@ function makeEntity(e) {
     const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
     const bar = new THREE.Group();
-    const height = e.type === 'building' ? 7 : ['dragon', 'elder'].includes(e.kind) ? 5 : 3.3;
+    const height = e.type === 'building' ? 7 : e.kind === 'elder' ? 7.2 : e.kind === 'dragon' ? 5.3 : 3.3;
     bar.position.y = height;
     box(bar, [1.7, 0.13, 0.12], [0, 0, 0], '#253e36');
     const fill = box(bar, [1.6, 0.1, 0.15], [0, 0.02, 0.03], e.owner < 0 ? '#dc7862' : '#a2d4a0');
@@ -157,6 +197,12 @@ export class Battlefield {
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.15;
+    if (!dragonSkin) {
+      dragonSkin = new THREE.TextureLoader().load(dragonSkinUrl, undefined, undefined, error => {
+        console.error('Dragon texture failed to load:', error); onError('Dragon artwork could not load. Reload the page to retry.');
+      });
+      dragonSkin.colorSpace = THREE.SRGBColorSpace; dragonSkin.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
+    }
     container.append(this.renderer.domElement);
     this.scene.add(new THREE.HemisphereLight('#d5e5de', '#4b5c42', 2.4));
     const sun = new THREE.DirectionalLight('#ffe4b9', 3.3);
