@@ -382,6 +382,7 @@ export class Battlefield {
   }
   cinematicSet() {
     const root = new THREE.Group(); this.introRoot = root; this.scene.add(root);
+    const podiumTop = 1.85;
     const hero = { id: -100, type: 'unit', kind: 'hero', archetype: 'warden', owner: 0, x: 43, z: 50, radius: 0.85 };
     const worker = { id: -101, type: 'unit', kind: 'worker', owner: 0, x: 47, z: 51, radius: 0.55 };
     const drake = { id: -102, type: 'unit', kind: 'elder', owner: -1, x: 47, z: 39, radius: 3 };
@@ -389,13 +390,14 @@ export class Battlefield {
     this.showcaseModels = [hero, worker, drake, keep].map(entity => {
       const model = makeEntity(entity, this.onError);
       model.position.set(entity.x, surfaceHeight(entity.x, entity.z) + 0.05, entity.z); model.userData.entity = entity;
+      if (entity.kind === 'hero' || entity.kind === 'worker') model.position.y = podiumTop + 0.05;
       if (model.userData.health) model.userData.health.parent.visible = false;
       if (entity.kind === 'hero') model.rotation.y = 0.4;
       if (entity.kind === 'elder') model.rotation.y = 0.15;
       root.add(model); return model;
     });
-    const podium = new THREE.Mesh(geometry('introPodium', () => new THREE.CylinderGeometry(4.5, 5, 0.3, 10)), material('#54636a', { roughness: 0.2, metalness: 0.45 }));
-    podium.position.set(44, surfaceHeight(44, 51) - 0.14, 51); podium.receiveShadow = true; root.add(podium);
+    const podium = new THREE.Mesh(geometry('introPodium', () => new THREE.CylinderGeometry(4.5, 5, 1.2, 10)), material('#54636a', { roughness: 0.2, metalness: 0.45 }));
+    podium.position.set(44, podiumTop - 0.6, 51); podium.receiveShadow = true; root.add(podium);
     const trunks = new THREE.InstancedMesh(geometry('introTrunk', () => new THREE.CylinderGeometry(0.13, 0.28, 2.4, 5)), material('#68523d'), 320);
     const crowns = new THREE.InstancedMesh(geometry('introFir', () => new THREE.ConeGeometry(1.3, 5.2, 6)), material('#4f745b'), 320);
     const transform = new THREE.Object3D();

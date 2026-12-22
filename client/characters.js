@@ -30,7 +30,9 @@ export function attachCharacter(group, entity, withVision, onError) {
       if (!node.isMesh || node.isSkinnedMesh) return;
       node.visible = /Cape|Helmet|Hat|Hood/i.test(node.name) ||
         (kind === 'knight' && ['1H_Sword', 'Badge_Shield'].includes(node.name)) ||
-        (kind === 'mage' && /Staff/i.test(node.name));
+        (kind === 'mage' && /Staff/i.test(node.name)) ||
+        (entity.kind === 'ranger' && node.name === '1H_Crossbow') ||
+        (entity.kind === 'hero' && kind === 'rogue' && ['Knife', 'Knife_Offhand'].includes(node.name));
       if (entity.kind === 'worker') node.visible = false;
     });
     root.updateMatrixWorld(true);

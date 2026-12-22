@@ -131,7 +131,7 @@ Functional browser journeys select Low graphics through the normal UI on desktop
 
 The serial browser suite has a five-minute ceiling. Desktop/reconnect and onboarding journeys allow 75 seconds each; the three-client journey allows 120 seconds for its four page loads and reconnect. Ordinary tests retain their 45-second limit and individual UI actions retain their 10-second limit. These budgets accommodate software-rendered CI without disabling assertions or adding retries.
 
-The three-client journey uses 960x640 desktop viewports and a 390x844 touch viewport to reduce simultaneous software-rendering load; the separate desktop journey still covers 1440x900. Independent readiness and running-state checks execute concurrently. Navigation waits for DOM readiness, with locators and state assertions waiting for the actual UI instead of gating every action on all page assets. Per-test timings are printed in CI.
+The three-client journey uses 960x640 desktop viewports and a 390x844 touch viewport to reduce simultaneous software-rendering load; the separate desktop journey still covers 1440x900. Independent readiness and running-state checks execute concurrently. Main-page navigation waits for its local assets to load before interactions, followed by locator and state assertions. Per-test timings are printed in CI.
 
 The browser suite covers desktop economy/hero/audio controls, portrait/landscape touch input, and three real browser clients in a mixed desktop/touch 2v1 room, including a guest disconnect and private-key rejoin. Isolated rendering previews exercise the dragon, every troop and building role, and worker-tool animation. The suite also checks for shader compilation errors, not just JavaScript exceptions.
 
@@ -161,6 +161,6 @@ Three.js examples inform animation blending, architectural detail, environment l
 - [Isle of Dread Human gameplay](https://www.youtube.com/watch?v=X4C1p1ndgrs) and [Human campaign gameplay](https://www.youtube.com/watch?v=WhOuvZhA46A) — reference videos identified for gameplay comparison, not bundled game content.
 - [Three.js topics](https://github.com/topics/threejs), [games](https://github.com/topics/threejs-game), [examples](https://github.com/topics/three-js-example).
 - [CloudAI-X](https://github.com/cloudai-x/threejs-skills), [Full Stack Skills](https://github.com/full-stack-skills/threejs-skills), [Alton47](https://github.com/alton47/threejs-skills) — consulted documentation, not installed agent instructions.
-- Google Fonts serves Cinzel and DM Sans when available; local serif/sans-serif fallbacks remain usable without it.
+- Cinzel and DM Sans Latin font faces are self-hosted (approximately 63 KB combined), avoiding a third-party stylesheet/font load during startup. Both use the SIL Open Font License 1.1: [Cinzel license](client/assets/fonts/Cinzel-OFL.txt), [DM Sans license](client/assets/fonts/DM-Sans-OFL.txt). System serif/sans-serif fallbacks cover unavailable glyphs.
 
 Third-party packages retain their respective licenses. GitHub achievements are incidental to genuine development and are not guaranteed.

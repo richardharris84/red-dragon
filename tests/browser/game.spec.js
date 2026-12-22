@@ -1,7 +1,11 @@
 import { test, expect } from '@playwright/test';
 
 function watchErrors(page) {
-  const errors = [];
+  const errors = [], pending = new Set();
+  page.on('request', request => pending.add(request.url()));
+  page.on('requestfinished', request => pending.delete(request.url()));
+  page.on('requestfailed', request => pending.delete(request.url()));
+  page.on('close', () => { if (pending.size) console.log('Requests pending at close:', [...pending]); });
   page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.message); });
   page.on('console', message => {
     if (message.type() === 'error' && /THREE.WebGLProgram|shader error|Error creating WebGL context/i.test(message.text())) errors.push(message.text());
@@ -10,7 +14,7 @@ function watchErrors(page) {
 }
 
 async function openGame(page) {
-  await page.goto('/', { waitUntil: 'domcontentloaded' });
+  await page.goto('/', { waitUntil: 'load' });
   if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
 }
 async function expectHeaderFits(page) {
@@ -265,6 +269,7 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
 });
 
 test('requires a new commander name, remembers it, and offers GitHub issue reporting', async ({ page }) => {
+  const errors = watchErrors(page);
   const sockets = [];
   page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/ws') sockets.push(socket.url()); });
   await openGame(page);
@@ -291,6 +296,7 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   await page.locator('#menu-button').click();
   await expect(page.locator('#menu-report-issue')).toBeVisible();
   await expect(page.locator('#menu-report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
+  expect(errors).toEqual([]);
 });
 test('portrait touch selection, commands, minimap and landscape parity', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
