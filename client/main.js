@@ -24,7 +24,13 @@ function toast(message) {
   $('toast').textContent = message; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6500);
 }
-const scene = new Battlefield($('world'), toast, { cinematic: true });
+const graphicsKey = 'red-dragon-graphics-v1';
+try {
+  const saved = localStorage.getItem(graphicsKey);
+  if (saved !== null && !['low', 'medium'].includes(saved)) throw new Error('Invalid graphics preference.');
+  $('quality').value = matchMedia('(pointer: coarse)').matches ? 'low' : saved || 'medium';
+} catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
+const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });
 try { $('player-name').value = localStorage.getItem(commanderNameKey) || ''; }
 catch { toast('Your saved commander name could not be read. Enter a name to continue.'); }
 function rememberCommanderName(name) {
@@ -231,7 +237,11 @@ setInterval(() => {
   guideCamera = { x: scene.target.x, z: scene.target.z };
   renderGuide(Math.min(0.5, (now - guideTime) / 1000)); guideTime = now;
 }, 250);
-$('quality').addEventListener('change', event => { scene.quality(event.target.value); document.body.classList.toggle('low-graphics', event.target.value === 'low'); });
+$('quality').addEventListener('change', event => {
+  scene.quality(event.target.value); document.body.classList.toggle('low-graphics', event.target.value === 'low');
+  try { localStorage.setItem(graphicsKey, event.target.value); }
+  catch { toast('Your graphics preference could not be remembered. You may need to select it again next visit.'); }
+});
 if (matchMedia('(pointer: coarse)').matches) $('quality').value = 'low';
 document.body.classList.toggle('low-graphics', $('quality').value === 'low');
 document.querySelector('.brand').addEventListener('click', event => { event.preventDefault(); $('help').showModal(); });

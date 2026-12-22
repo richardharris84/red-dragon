@@ -14,25 +14,26 @@ function withVision(material) {
   material.onBeforeCompile = shader => {
     shader.uniforms.islandVision = vision.texture; shader.uniforms.islandFogEnabled = vision.enabled;
     shader.uniforms.islandMistTime = atmosphere.time; shader.uniforms.islandMistStrength = atmosphere.strength;
-    shader.vertexShader = `varying vec3 vIslandPosition;\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+    shader.vertexShader = `uniform float islandMistTime;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
       vec4 islandWorld = vec4(transformed, 1.0);
       #ifdef USE_INSTANCING
         islandWorld = instanceMatrix * islandWorld;
       #endif
-      vIslandPosition = (modelMatrix * islandWorld).xyz;`);
-    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nuniform float islandMistTime;\nuniform float islandMistStrength;\nvarying vec3 vIslandPosition;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
-      #include <dithering_fragment>
+      vIslandPosition = (modelMatrix * islandWorld).xyz;
       float mistBand = 1.0 - smoothstep(0.0, 7.0, vIslandPosition.y);
       float mistNoise = 0.65 + 0.2 * sin(vIslandPosition.x * 0.18 + islandMistTime * 0.12)
         + 0.15 * sin(vIslandPosition.z * 0.23 - islandMistTime * 0.08);
       float mistDistance = smoothstep(8.0, 60.0, distance(cameraPosition, vIslandPosition));
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.45, 0.61, 0.65), mistBand * mistNoise * mistDistance * islandMistStrength);
+      vIslandMist = mistBand * mistNoise * mistDistance;`);
+    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nuniform float islandMistStrength;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
+      #include <dithering_fragment>
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.45, 0.61, 0.65), vIslandMist * islandMistStrength);
       vec2 islandUV = vec2(vIslandPosition.x / 96.0, 1.0 - vIslandPosition.z / 96.0);
       float shade = texture2D(islandVision, clamp(islandUV, 0.0, 1.0)).a * islandFogEnabled;
       gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.035, 0.085, 0.09), shade * 0.94);
     `);
   };
-  material.customProgramCacheKey = () => 'island-vision-2';
+  material.customProgramCacheKey = () => 'island-vision-3';
   return material;
 }
 function material(color, options = {}) {
@@ -273,8 +274,9 @@ function makeEntity(e, onError) {
 }
 
 export class Battlefield {
-  constructor(container, onError, { cinematic = false } = {}) {
+  constructor(container, onError, { cinematic = false, quality = 'medium' } = {}) {
     this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null;
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
@@ -299,12 +301,6 @@ export class Battlefield {
     sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 180 });
     sun.shadow.bias = -0.001; this.sun = sun; this.scene.add(sun, sun.target);
-    if (cinematic) {
-      const environment = new RoomEnvironment(), generator = new THREE.PMREMGenerator(this.renderer);
-      this.environment = generator.fromScene(environment, 0.04);
-      this.scene.environment = this.environment.texture; this.scene.environmentIntensity = 0.28;
-      environment.dispose(); generator.dispose();
-    }
     this.terrain();
     this.entityRoot = new THREE.Group(); this.scene.add(this.entityRoot);
     this.effectRoot = new THREE.Group(); this.scene.add(this.effectRoot);
@@ -316,7 +312,7 @@ export class Battlefield {
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
     this.preview();
-    if (matchMedia('(pointer: coarse)').matches) this.quality('low');
+    this.quality(this.lowQuality ? 'low' : 'medium');
     this.renderer.setAnimationLoop(() => this.render());
   }
   terrain() {
@@ -555,6 +551,12 @@ export class Battlefield {
     this.lowQuality = value === 'low';
     for (const forest of this.introForest || []) forest.count = this.lowQuality ? 120 : 320;
     this.renderer.shadowMap.enabled = value !== 'low';
+    if (this.cinematic && !this.lowQuality && !this.environment) {
+      const environment = new RoomEnvironment(), generator = new THREE.PMREMGenerator(this.renderer);
+      this.environment = generator.fromScene(environment, 0.04);
+      this.scene.environmentIntensity = 0.28;
+      environment.dispose(); generator.dispose();
+    }
     this.scene.environment = this.lowQuality ? null : this.environment?.texture ?? null;
     this.scene.traverse(node => {
       if (!node.isMesh) return;

@@ -206,7 +206,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.locator('#close-menu').click();
   const code = await page.locator('#menu-room').textContent();
   await page.reload();
-  await page.locator('#quality').selectOption('low');
+  await expect(page.locator('#quality')).toHaveValue('low');
   await page.locator('#menu-button').click();
   await expect(page.locator('#sound-button')).toHaveText('Enable music, sound and ambience');
   await page.locator('#close-menu').click();
@@ -258,7 +258,7 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await page.locator('#tips-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
   await page.reload();
-  await page.locator('#quality').selectOption('low');
+  await expect(page.locator('#quality')).toHaveValue('low');
   await page.locator('#menu-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
   await expect(page.locator('#tips-progress')).not.toHaveText('0/18 actions explored');
@@ -298,6 +298,7 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   await page.locator('#player-name').fill('Captain Rowan');
   await page.locator('#player-name').press('Tab');
   await page.reload();
+  await expect(page.locator('#quality')).toHaveValue('low');
   await expect(page.locator('#player-name')).toHaveValue('Captain Rowan');
   await expect(page.locator('#report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
   await page.locator('#menu-button').click();
