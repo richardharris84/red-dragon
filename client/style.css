@@ -22,6 +22,21 @@ body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 #hud-tabs, #touch-controls { display: none; }
 button[aria-pressed="true"] { border-color: var(--gold); background: #576454; color: #fff1ca; }
 #drop-item { padding: 8px; margin-top: 6px; font-size: 11px; }
+#welcome { justify-content: space-between; align-items: flex-end; gap: 30px; padding: 28px 4vw; background: linear-gradient(90deg, #09191f50, #09191f08 48%, #09191f85); }
+#welcome .welcome-art { width: min(52%, 560px); margin: 0 0 25px; pointer-events: none; }
+#welcome .welcome-art h1 { font-size: clamp(32px, 4vw, 58px); margin-bottom: 12px; text-shadow: 0 3px 20px #000b; }
+#welcome .welcome-art h1 span { font-size: clamp(48px, 6vw, 88px); }
+#welcome .feature-list { display: none; }
+#welcome .welcome-art .edition { margin-top: 16px; }
+#welcome .setup { flex-shrink: 0; max-height: 100%; overflow: auto; background: linear-gradient(140deg, #1d3035ef, #101e26f5); backdrop-filter: blur(7px); }
+body.low-graphics #welcome .setup { backdrop-filter: none; }
+.outcome-screen { position: fixed; inset: var(--header) 0 0; display: flex; align-items: flex-end; padding: 5vh 7vw; z-index: 4; background: linear-gradient(0deg, #0b1825ec, #10232b10 65%); pointer-events: none; }
+.outcome-screen > div { max-width: 550px; text-shadow: 0 2px 15px #000; }
+.outcome-screen h1 { font-size: clamp(36px, 5vw, 68px); color: #f0d7a2; margin: 15px 0; }
+.outcome-screen button { pointer-events: auto; min-height: 44px; }
+body.show-outcome #world { bottom: 0 !important; right: 0 !important; }
+body.show-outcome #hud, body.show-outcome #touch-controls, body.show-outcome #battle-banner, body.show-outcome #resource-info { display: none !important; }
+@media (max-width: 900px) { #welcome { align-items: center; padding: 20px 12px; } #welcome .setup { margin: auto; } }
 @media (max-height: 800px) { :root { --battle-panel: 218px; } }
 #beginner-tip { position: fixed; top: calc(var(--header) + 10px); right: 12px; z-index: 3; width: min(320px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #11272be8; pointer-events: none; font-size: 12px; }
 #beginner-tip p { margin: 0 0 6px; }

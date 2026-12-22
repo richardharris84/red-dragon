@@ -133,7 +133,21 @@ Use a focused selector while developing, for example `npm test -- tests\input.te
 
 ## Original work and references
 
-Game models, map layout, names, UI and effects are original procedural work. The dragon's skin uses an original AI-generated scale texture, resized and compressed for the browser; its model, animated wings, horns and facial details remain genuinely 3D. No Warcraft III game code, models, textures, audio, replay data or saved-game data is bundled.
+The map layout, names, buildings, dragon, UI and effects are original procedural work. The dragon's skin uses an original AI-generated scale texture, resized and compressed for the browser; its model, animated wings, horns and facial details remain genuinely 3D. No Warcraft III game code, models, textures, audio, replay data or saved-game data is bundled.
+
+Hero and humanoid troop artwork adapts the **CC0 KayKit Adventurers Character Pack 1.0** by Kay Lousberg: [source and commercial-use permission](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0), [included license](client/assets/characters/LICENSE.txt). Knight, Mage and Rogue rigs are cloned with independent skeletons and blended idle/walk/work/attack/cast animations. Workers carry an original attached pickaxe; team rings preserve ownership readability.
+
+The three self-contained character files total approximately 2 MB. `node scripts/prepare-characters.js INPUT.glb OUTPUT.glb` retains eight required animations and repacks referenced accessors, embedded textures and buffer views without altering the licensed models' geometry. This reduces the original three-file download from approximately 10.9 MB. Character load failures visibly identify the simple stand-in; they are not silently ignored.
+
+The opening and match-result presentation use an original animated island diorama: a roaming camera, rigged characters, red dragon, instanced fir forest, relief terrain, reflective stone, and warm/cool accent lighting. The camera stops drifting with `prefers-reduced-motion`; intro rendering is capped at 30 FPS, 15 on Low, and 4 for reduced motion. These limits are not performance guarantees. Low reduces intro forest density, disables shadows and removes panel blur. Winning/losing players can review the actual permitted battlefield afterward.
+
+The battlefield uses shallow visual relief while authoritative movement remains two-dimensional. Units, resources, loot, effects and screen picking follow the same visual height function. Atmospheric height mist is applied before strategic visibility darkening; it never replaces fog-of-war or requests hidden enemy state. The sea uses inexpensive animated vertex waves and analytical surface normals. There is no mandatory WebGPU renderer, stochastic SSR, FSR or expensive multipass postprocessing.
+
+Three.js examples inform animation blending, architectural detail, environment lighting, mist, terrain and water techniques, not an asset-copying pipeline. Some current WebGPU examples use APIs newer than this game's installed Three.js release; their effects are adapted to the existing WebGL renderer rather than copied verbatim:
+
+- [Animation blending](https://threejs.org/examples/#webgl_animation_skinning_blending), [animated architecture](https://threejs.org/examples/#webgl_animation_keyframes), and [skinning/morphing](https://threejs.org/examples/#webgl_animation_skinning_morph).
+- [Low-poly dungeon presentation](https://threejs.org/examples/#webgl_performance), [height-fog landscape](https://threejs.org/examples/#webgpu_custom_fog), and [environment-lit architecture](https://threejs.org/examples/#webgpu_upscaling_fsr1).
+- [Procedural terrain](https://threejs.org/examples/#webgpu_tsl_procedural_terrain), [animated sea](https://threejs.org/examples/#webgpu_tsl_raging_sea), and [reflective victory-scene reference](https://threejs.org/examples/#webgpu_postprocessing_ssr_stochastic).
 
 - [Three.js](https://threejs.org/) — renderer, MIT.
 - [Craft Anything](https://github.com/storytold/craft-anything) — study/build/check workflow reference; not a runtime dependency.

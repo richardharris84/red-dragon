@@ -13,8 +13,9 @@ async function openGame(page) {
   await page.goto('/');
   if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
 }
-async function createSolo(page, mode = 'ffa', normalSlot = false) {
+async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate = null) {
   await openGame(page);
+  if (beforeCreate) await beforeCreate();
   await page.locator('#player-name').fill('Playtester');
   await page.locator('#mode').selectOption(mode);
   await page.locator('#create-button').click();
@@ -93,11 +94,54 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
     window.dragonPreview.setView({ you: 0, entities: [...units, ...heroes, ...buildings], fog: Array(48 * 48).fill(2), items: [], effects: [], projectiles: [] });
     window.dragonPreview.target.set(48, 0, 40); window.dragonPreview.zoom = 34;
   });
-  await page.waitForFunction(() => Math.abs(window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x) > 0.15);
-  const toolAngle = await page.evaluate(() => window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x);
-  await page.waitForFunction(angle => Math.abs(window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x - angle) > 0.15, toolAngle);
+  await page.waitForFunction(() => [1, 2, 3, 4, 20, 21, 22].every(id => window.dragonPreview.models.get(id).userData.rig));
+  await page.waitForFunction(() => window.dragonPreview.models.get(1).userData.rig.state === 'work');
+  const toolPose = await page.evaluate(() => window.dragonPreview.models.get(1).userData.rig.root.getObjectByName('handr').quaternion.toArray());
+  await page.waitForFunction(pose => window.dragonPreview.models.get(1).userData.rig.root.getObjectByName('handr').quaternion.toArray()
+    .some((value, i) => Math.abs(value - pose[i]) > 0.02), toolPose);
   await page.screenshot({ path: test.info().outputPath('army-and-base-preview.png') });
   expect(await page.evaluate(() => window.renderErrors)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+test('cinematic intro, reduced motion and reflective match outcome preserve battlefield review', async ({ page }) => {
+  test.setTimeout(75000);
+  const errors = watchErrors(page);
+  let outcome = false;
+  await page.routeWebSocket('**/ws', route => {
+    const server = route.connectToServer();
+    server.onMessage(raw => {
+      const message = JSON.parse(raw.toString());
+      if (outcome && message.type === 'state') {
+        message.state.winner = message.state.players[message.state.you].team;
+        message.room.status = 'finished';
+      }
+      route.send(JSON.stringify(message));
+    });
+  });
+  await createSolo(page, 'ffa', false, async () => {
+    await page.waitForFunction(() => window.redDragon?.presentation().rigs === 2);
+    await expect(page.locator('#welcome')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('cinematic-intro.png') });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => window.redDragon.presentation().reducedMotion);
+    const before = await page.evaluate(() => window.redDragon.presentation());
+    await page.waitForFunction(time => window.redDragon.presentation().time > time + 0.4, before.time);
+    const stable = await page.evaluate(() => window.redDragon.presentation());
+    await page.waitForFunction(time => window.redDragon.presentation().time > time + 0.4, stable.time);
+    expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(stable.camera);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  });
+  await selectWorker(page);
+  await page.waitForFunction(() => window.redDragon.presentation().rigs >= 5);
+  outcome = true;
+  await expect(page.locator('#outcome')).toBeVisible();
+  await expect(page.locator('#outcome-title')).toHaveText('Victory is yours');
+  expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('outcome');
+  await page.screenshot({ path: test.info().outputPath('victory-diorama.png') });
+  await page.locator('#review-battle').click();
+  await expect(page.locator('#outcome')).toBeHidden();
+  await expect(page.locator('#hud')).toBeVisible();
+  expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('battle');
   expect(errors).toEqual([]);
 });
 test('desktop playable economy, hero controls and refresh reconnection', async ({ page }) => {
