@@ -9,7 +9,10 @@ beforeEach(() => {
   context = {
     state: 'suspended', sampleRate: 10, destination: {},
     createGain: () => ({ gain: { value: 0 }, connect: vi.fn() }),
-    createBuffer: () => ({ getChannelData: () => new Float32Array(30) }),
+    createBuffer: vi.fn((channels, length, sampleRate) => {
+      const samples = new Float32Array(length);
+      return { sampleRate, duration: length / sampleRate, getChannelData: () => samples };
+    }),
     createBufferSource: vi.fn(() => ({ connect: vi.fn(), start: vi.fn() })),
     createBiquadFilter: () => ({ frequency: { value: 0 }, connect: vi.fn() }),
     resume: vi.fn(async () => { context.state = 'running'; }),
@@ -18,21 +21,49 @@ beforeEach(() => {
   Audio = vi.fn(function () { return context; });
   vi.stubGlobal('window', { AudioContext: Audio });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('default sound and sea ambience', () => {
-  it('waits for activation, creates one ocean loop for rapid interactions, and obeys visibility', async () => {
+  it('yields the first interaction before composing music and never duplicates pending initialization', async () => {
+    vi.useFakeTimers();
+    const sound = new Soundscape(error);
+    const activation = sound.unlock();
+    await sound.unlock();
+    expect(context.createBufferSource).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    await activation;
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
+  });
+  it('waits for activation, creates one ocean and music loop for rapid interactions, and obeys visibility', async () => {
     const sound = new Soundscape(error);
     expect(sound.enabled).toBe(true);
     expect(Audio).not.toHaveBeenCalled();
     await Promise.all([sound.unlock(), sound.unlock()]);
     expect(Audio).toHaveBeenCalledTimes(1);
-    expect(context.createBufferSource).toHaveBeenCalledTimes(1);
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
+    const sources = context.createBufferSource.mock.results.map(result => result.value);
+    expect(sources.every(source => source.loop && source.start.mock.calls.length === 1)).toBe(true);
     expect(context.state).toBe('running');
     document.hidden = true; await sound.visibility();
     expect(context.state).toBe('suspended');
     document.hidden = false; await sound.visibility();
     expect(context.state).toBe('running');
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
+  });
+  it('produces a finite non-silent score without clipping or a discontinuous loop seam', async () => {
+    context.sampleRate = 22050;
+    await new Soundscape(error).unlock();
+    const music = context.createBufferSource.mock.results[1].value.buffer;
+    const samples = music.getChannelData(0);
+    let peak = 0, energy = 0, seamPeak = 0, finite = true;
+    for (const sample of samples) { finite &&= Number.isFinite(sample); peak = Math.max(peak, Math.abs(sample)); energy += sample * sample; }
+    for (let i = 0; i < 100; i++) seamPeak = Math.max(seamPeak, Math.abs(samples[i]), Math.abs(samples[samples.length - 1 - i]));
+    expect(finite).toBe(true);
+    expect(peak).toBeLessThan(1);
+    expect(Math.sqrt(energy / samples.length)).toBeGreaterThan(0.03);
+    expect(seamPeak).toBeLessThan(0.06);
+    expect(music.duration).toBeGreaterThan(20);
+    expect(samples.byteLength).toBeLessThan(2500000);
   });
   it('remembers mute and does not unlock it on a later interaction or foreground', async () => {
     const sound = new Soundscape(error);

@@ -2,22 +2,39 @@ import * as THREE from 'three';
 import { SIZE, GRID, CELL, STARTS, TRADER, COLORS, BUILDINGS, HEROES, land } from '../shared/content.js';
 import { paintedGround, paintedWater } from './textures.js';
 import dragonSkinUrl from './assets/dragon-scales.jpg';
+import { attachCharacter, animateCharacter, releaseCharacter } from './characters.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { surfaceHeight } from './terrain.js';
 
 const materials = new Map(), geometries = new Map();
 let dragonSkin;
 const vision = { texture: { value: null }, enabled: { value: 0 } };
+const atmosphere = { time: { value: 0 }, strength: { value: 0.12 } };
 function withVision(material) {
   material.onBeforeCompile = shader => {
     shader.uniforms.islandVision = vision.texture; shader.uniforms.islandFogEnabled = vision.enabled;
-    shader.vertexShader = `varying vec3 vIslandPosition;\n${shader.vertexShader}`.replace('#include <project_vertex>', '#include <project_vertex>\nvIslandPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nvarying vec3 vIslandPosition;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
+    shader.uniforms.islandMistTime = atmosphere.time; shader.uniforms.islandMistStrength = atmosphere.strength;
+    shader.vertexShader = `uniform float islandMistTime;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 islandWorld = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        islandWorld = instanceMatrix * islandWorld;
+      #endif
+      vIslandPosition = (modelMatrix * islandWorld).xyz;
+      float mistBand = 1.0 - smoothstep(0.0, 7.0, vIslandPosition.y);
+      float mistNoise = 0.65 + 0.2 * sin(vIslandPosition.x * 0.18 + islandMistTime * 0.12)
+        + 0.15 * sin(vIslandPosition.z * 0.23 - islandMistTime * 0.08);
+      float mistDistance = smoothstep(8.0, 60.0, distance(cameraPosition, vIslandPosition));
+      vIslandMist = mistBand * mistNoise * mistDistance;`);
+    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nuniform float islandMistStrength;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
       #include <dithering_fragment>
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.45, 0.61, 0.65), vIslandMist * islandMistStrength);
       vec2 islandUV = vec2(vIslandPosition.x / 96.0, 1.0 - vIslandPosition.z / 96.0);
       float shade = texture2D(islandVision, clamp(islandUV, 0.0, 1.0)).a * islandFogEnabled;
       gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.035, 0.085, 0.09), shade * 0.94);
     `);
   };
-  material.customProgramCacheKey = () => 'island-vision-1';
+  material.customProgramCacheKey = () => 'island-vision-3';
   return material;
 }
 function material(color, options = {}) {
@@ -26,6 +43,31 @@ function material(color, options = {}) {
   return materials.get(key);
 }
 function geometry(key, make) { if (!geometries.has(key)) geometries.set(key, make()); return geometries.get(key); }
+function batchStaticMeshes(group, key) {
+  const batches = new Map();
+  for (const mesh of group.children) {
+    if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || mesh === group.userData.banner) continue;
+    const batch = batches.get(mesh.material) || [];
+    batch.push(mesh); batches.set(mesh.material, batch);
+  }
+  for (const [material, meshes] of batches) {
+    if (meshes.length < 2) continue;
+    const merged = geometry(`${key}:${material.uuid}`, () => {
+      const parts = meshes.map(mesh => {
+        mesh.updateMatrix();
+        return (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrix);
+      });
+      const result = mergeGeometries(parts);
+      for (const part of parts) part.dispose();
+      if (!result) throw new Error('Static artwork geometry could not be combined.');
+      return result;
+    });
+    const combined = new THREE.Mesh(merged, material);
+    combined.castShadow = meshes.some(mesh => mesh.castShadow);
+    combined.receiveShadow = meshes.some(mesh => mesh.receiveShadow);
+    group.remove(...meshes); group.add(combined);
+  }
+}
 function box(group, size, point, color, options) {
   const mesh = new THREE.Mesh(geometry(`box${size}`, () => new THREE.BoxGeometry(...size)), material(color, options));
   mesh.position.set(...point); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); return mesh;
@@ -37,6 +79,33 @@ function cone(group, radius, height, point, color, segments = 5) {
 function sphere(group, radius, point, color) {
   const mesh = new THREE.Mesh(geometry(`sphere${radius}`, () => new THREE.IcosahedronGeometry(radius, 0)), material(color));
   mesh.position.set(...point); mesh.castShadow = true; group.add(mesh); return mesh;
+}
+function blocks(group, entries, color, options) {
+  const mesh = new THREE.InstancedMesh(geometry('detailCube', () => new THREE.BoxGeometry(1, 1, 1)), material(color, options), entries.length);
+  const transform = new THREE.Object3D();
+  entries.forEach(([size, point], i) => {
+    transform.position.set(...point); transform.scale.set(...size); transform.updateMatrix(); mesh.setMatrixAt(i, transform.matrix);
+  });
+  mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh);
+  return mesh;
+}
+function architecture(group, radius, kind, color) {
+  const timber = [], masonry = [], windows = [];
+  for (const sign of [-1, 1]) {
+    for (const x of [-0.73, 0, 0.73]) timber.push([[0.15, 2.4, 0.16], [x * radius, 1.75, sign * radius * 0.76]]);
+    for (const y of [0.8, 2.8]) timber.push([[radius * 1.65, 0.14, 0.16], [0, y, sign * radius * 0.76]]);
+    for (const x of [-0.45, 0.45]) {
+      windows.push([[0.38, 0.52, 0.08], [x * radius, 1.85, sign * radius * 0.78]]);
+      masonry.push([[0.57, 0.12, 0.22], [x * radius, 1.55, sign * radius * 0.79]]);
+    }
+    for (const x of [-0.9, 0.9]) for (let y = 0; y < 3; y++)
+      masonry.push([[0.5, 0.35, 0.45], [x * radius, 0.75 + y * 0.39, sign * radius * 0.65]]);
+  }
+  timber.push([[0.2, 1.6, 0.2], [-0.5, 1.15, radius * 0.8]], [[0.2, 1.6, 0.2], [0.5, 1.15, radius * 0.8]], [[1.2, 0.2, 0.2], [0, 2, radius * 0.8]]);
+  blocks(group, timber, kind === 'sanctuary' ? '#9a9885' : '#534337');
+  blocks(group, masonry, '#858979');
+  blocks(group, windows, '#ffd28b', { emissive: '#e89740', emissiveIntensity: 0.45, roughness: 0.35 });
+  box(group, [radius * 1.9, 0.12, 0.2], [0, 3.08, radius * 0.86], color);
 }
 
 function dragon(group, elder) {
@@ -93,14 +162,16 @@ function dragon(group, elder) {
       bone.position.copy(vector).multiplyScalar(0.5); bone.scale.y = vector.length();
       bone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vector.normalize()); wing.add(bone);
     }
+    batchStaticMeshes(wing, `dragon:${elder}:wing:${sign}`);
     body.add(wing); wing.userData.wing = sign;
     (group.userData.wings ||= []).push(wing);
   }
   const tail = new THREE.Mesh(geometry('dragonTail', () => new THREE.ConeGeometry(0.65, 4.2, 10)), skinMaterial);
   tail.position.set(0, 1.3, -3); tail.rotation.x = -Math.PI / 2; tail.castShadow = true; body.add(tail);
   for (let i = 0; i < 6; i++) cone(body, 0.22, elder ? 0.95 : 0.7, [0, 2.95 - i * 0.12, 1 - i * 0.65], '#eab675');
+  batchStaticMeshes(body, `dragon:${elder}:body`);
 }
-function makeEntity(e) {
+function makeEntity(e, onError) {
   const group = new THREE.Group(), color = e.owner < 0 ? '#c87853' : COLORS[e.owner];
   if (e.type === 'resource') {
     if (e.kind === 'gold') {
@@ -152,6 +223,8 @@ function makeEntity(e) {
     }
     box(group, [0.13, 2.2, 0.13], [r * 0.8, 4, r * 0.6], '#cfb780');
     group.userData.banner = box(group, [1.1, 0.65, 0.1], [r * 0.8 + 0.5, 4.6, r * 0.6], color);
+    architecture(group, r, e.kind, color);
+    batchStaticMeshes(group, `building:${e.kind}:${color}`);
   } else if (e.kind === 'dragon' || e.kind === 'elder') dragon(group, e.kind === 'elder');
   else if (e.kind === 'prowler') {
     const body = sphere(group, 0.8, [0, 0.9, 0], '#9a8772'); body.scale.z = 1.5;
@@ -164,12 +237,19 @@ function makeEntity(e) {
   } else {
     const hero = e.kind === 'hero', scale = hero ? 1.3 : 1;
     const body = new THREE.Group(); body.scale.setScalar(scale); group.add(body);
+    group.userData.placeholder = body;
     box(body, [0.75, 0.9, 0.5], [0, 1.1, 0], color);
     sphere(body, 0.36, [0, 1.85, 0], '#e1c59e');
     const legs = [], arms = [];
     for (const x of [-0.22, 0.22]) {
       const leg = new THREE.Group(); leg.position.set(x, 0.7, 0); body.add(leg);
       box(leg, [0.25, 0.7, 0.28], [0, -0.35, 0], '#4a5351'); legs.push(leg);
+    }
+    if (e.owner >= 0 && e.type === 'unit' && e.kind !== 'ram') attachCharacter(group, e, withVision, onError);
+    if (e.owner >= 0 && e.type === 'unit') {
+      const teamRing = new THREE.Mesh(geometry(`teamRing:${e.radius}`, () => new THREE.RingGeometry(e.radius * 0.7, e.radius * 0.95, 20)),
+        material(color, { emissive: color, emissiveIntensity: 0.15, side: THREE.DoubleSide }));
+      teamRing.rotation.x = -Math.PI / 2; teamRing.position.y = 0.14; group.add(teamRing);
     }
     for (const x of [-0.52, 0.52]) {
       const arm = new THREE.Group(); arm.position.set(x, 1.5, 0); body.add(arm);
@@ -223,7 +303,9 @@ function makeEntity(e) {
 }
 
 export class Battlefield {
-  constructor(container, onError) {
+  constructor(container, onError, { cinematic = false, quality = 'medium' } = {}) {
+    this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null;
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
@@ -251,6 +333,7 @@ export class Battlefield {
     this.terrain();
     this.entityRoot = new THREE.Group(); this.scene.add(this.entityRoot);
     this.effectRoot = new THREE.Group(); this.scene.add(this.effectRoot);
+    if (cinematic) this.cinematicSet();
     this.ray = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.ghost = new THREE.Mesh(new THREE.RingGeometry(2, 2.15, 40), new THREE.MeshBasicMaterial({ color: '#e5c084', side: THREE.DoubleSide }));
     this.ghost.rotation.x = -Math.PI / 2; this.ghost.position.y = 0.45; this.ghost.visible = false; this.scene.add(this.ghost);
@@ -258,36 +341,55 @@ export class Battlefield {
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
     this.preview();
-    if (matchMedia('(pointer: coarse)').matches) this.quality('low');
+    this.quality(this.lowQuality ? 'low' : 'medium');
     this.renderer.setAnimationLoop(() => this.render());
   }
   terrain() {
     this.waterTexture = paintedWater();
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(450, 450), withVision(new THREE.MeshStandardMaterial({ map: this.waterTexture, roughness: 0.4, metalness: 0.08 })));
-    sea.rotation.x = -Math.PI / 2; sea.position.set(48, -0.3, 48); this.scene.add(sea);
+    const seaMaterial = withVision(new THREE.MeshStandardMaterial({ map: this.waterTexture, color: '#6faaaa', roughness: 0.28, metalness: 0.18 }));
+    const visionShader = seaMaterial.onBeforeCompile;
+    seaMaterial.onBeforeCompile = shader => {
+      visionShader(shader); shader.uniforms.islandSeaTime = atmosphere.time;
+      shader.vertexShader = `uniform float islandSeaTime;\n${shader.vertexShader}`
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          transformed.y += 0.11 * sin(position.x * 0.19 + islandSeaTime * 0.7)
+            + 0.07 * sin(position.z * 0.31 - islandSeaTime * 0.5);`)
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+          objectNormal = normalize(vec3(-0.0209 * cos(position.x * 0.19 + islandSeaTime * 0.7), 1.0,
+            -0.0217 * cos(position.z * 0.31 - islandSeaTime * 0.5)));`);
+    };
+    seaMaterial.customProgramCacheKey = () => 'island-sea-1';
+    const seaGeometry = new THREE.PlaneGeometry(450, 450, 64, 64); seaGeometry.rotateX(-Math.PI / 2);
+    const sea = new THREE.Mesh(seaGeometry, seaMaterial);
+    sea.position.set(48, -0.3, 48); this.scene.add(sea);
     const positions = [], uvs = [];
     for (let wz = 0; wz < SIZE; wz++) for (let wx = 0; wx < SIZE; wx++) {
       if (!land(wx + 0.5, wz + 0.5)) continue;
       for (const [dx, dz] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) {
-        positions.push(wx + dx, 0.15, wz + dz); uvs.push((wx + dx) / SIZE, 1 - (wz + dz) / SIZE);
+        positions.push(wx + dx, surfaceHeight(wx + dx, wz + dz), wz + dz); uvs.push((wx + dx) / SIZE, 1 - (wz + dz) / SIZE);
       }
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.computeVertexNormals();
-    const terrain = new THREE.Mesh(geometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
+    const terrainGeometry = new THREE.BufferGeometry();
+    terrainGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    terrainGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); terrainGeometry.computeVertexNormals();
+    const terrain = new THREE.Mesh(terrainGeometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
     terrain.receiveShadow = true; this.scene.add(terrain);
+    const rocks = new THREE.InstancedMesh(geometry('coastalRock', () => new THREE.IcosahedronGeometry(1, 0)), material('#7a8a7b'), 85);
+    const rockTransform = new THREE.Object3D();
     for (let i = 0; i < 85; i++) {
       const a = i * 2.39996, r = 43 + Math.sin(a * 5) * 2;
-      const rock = sphere(this.scene, 0.7 + (i % 4) * 0.3, [48 + Math.cos(a) * r, 0.2, 48 + Math.sin(a) * r], '#7a8a7b');
-      rock.scale.set(1.3, 0.8, 0.8);
+      const size = 0.7 + (i % 4) * 0.3;
+      rockTransform.position.set(48 + Math.cos(a) * r, 0.2, 48 + Math.sin(a) * r);
+      rockTransform.scale.set(1.3 * size, 0.8 * size, 0.8 * size); rockTransform.updateMatrix();
+      rocks.setMatrixAt(i, rockTransform.matrix);
     }
+    rocks.castShadow = true; this.scene.add(rocks);
     const trader = new THREE.Group();
     box(trader, [3, 0.6, 2.4], [0, 0.5, 0], '#7c6244');
     for (const x of [-1.4, 1.4]) for (const z of [-1, 1]) box(trader, [0.12, 2.3, 0.12], [x, 1.6, z], '#9b7a50');
     const tent = cone(trader, 2.4, 1.2, [0, 3, 0], '#d8ae6d', 4); tent.rotation.y = Math.PI / 4;
     sphere(trader, 0.45, [0, 1.4, 0], '#69d3cb');
-    trader.position.set(TRADER.x, 0.2, TRADER.z); this.scene.add(trader);
+    trader.position.set(TRADER.x, surfaceHeight(TRADER.x, TRADER.z) + 0.05, TRADER.z); this.scene.add(trader);
     this.fogData = new Uint8Array(GRID * GRID * 4);
     this.fogTexture = new THREE.DataTexture(this.fogData, GRID, GRID, THREE.RGBAFormat);
     this.fogTexture.magFilter = THREE.LinearFilter; this.fogTexture.minFilter = THREE.LinearFilter;
@@ -304,23 +406,80 @@ export class Battlefield {
       const a = i * 2.3999, r = 23 + i % 3 * 5;
       examples.push({ id: -20 - i, type: 'resource', kind: 'lumber', owner: -1, radius: 0.8, x: 48 + Math.cos(a) * r, z: 48 + Math.sin(a) * r });
     }
-    for (const e of examples) { const model = makeEntity(e); model.position.set(e.x, 0.2, e.z); this.entityRoot.add(model); this.models.set(e.id, model); }
+    for (const e of examples) { const model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z) + 0.05, e.z); this.entityRoot.add(model); this.models.set(e.id, model); }
+    if (this.cinematic) { this.entityRoot.visible = false; this.introRoot.visible = true; }
     this.target.set(48, 0, 42); this.zoom = 77;
+  }
+  cinematicSet() {
+    const root = new THREE.Group(); this.introRoot = root; this.scene.add(root);
+    const podiumTop = 1.85;
+    const hero = { id: -100, type: 'unit', kind: 'hero', archetype: 'warden', owner: 0, x: 43, z: 50, radius: 0.85 };
+    const worker = { id: -101, type: 'unit', kind: 'worker', owner: 0, x: 47, z: 51, radius: 0.55 };
+    const drake = { id: -102, type: 'unit', kind: 'elder', owner: -1, x: 47, z: 39, radius: 3 };
+    const keep = { id: -103, type: 'building', kind: 'keep', owner: 0, x: 35, z: 38, radius: 3 };
+    this.showcaseModels = [hero, worker, drake, keep].map(entity => {
+      const model = makeEntity(entity, this.onError);
+      model.position.set(entity.x, surfaceHeight(entity.x, entity.z) + 0.05, entity.z); model.userData.entity = entity;
+      if (entity.kind === 'hero' || entity.kind === 'worker') model.position.y = podiumTop + 0.05;
+      if (model.userData.health) model.userData.health.parent.visible = false;
+      if (entity.kind === 'hero') model.rotation.y = 0.4;
+      if (entity.kind === 'elder') model.rotation.y = 0.15;
+      root.add(model); return model;
+    });
+    const podium = new THREE.Mesh(geometry('introPodium', () => new THREE.CylinderGeometry(4.5, 5, 1.2, 10)), material('#54636a', { roughness: 0.2, metalness: 0.45 }));
+    podium.position.set(44, podiumTop - 0.6, 51); podium.receiveShadow = true; root.add(podium);
+    const trunks = new THREE.InstancedMesh(geometry('introTrunk', () => new THREE.CylinderGeometry(0.13, 0.28, 2.4, 5)), material('#68523d'), 320);
+    const crowns = new THREE.InstancedMesh(geometry('introFir', () => new THREE.ConeGeometry(1.3, 5.2, 6)), material('#4f745b'), 320);
+    const transform = new THREE.Object3D();
+    for (let i = 0; i < 320; i++) {
+      const angle = i * 2.399963, radius = 16 + (i * 13.37 % 17);
+      const x = 48 + Math.cos(angle) * radius;
+      let z = 42 + Math.sin(angle) * radius;
+      if (z > 48 && x > 30 && x < 70) z = 32 - (z - 48);
+      const scale = 0.65 + (i * 0.373 % 0.9);
+      transform.position.set(x, surfaceHeight(x, z) + 1.2 * scale, z); transform.scale.setScalar(scale); transform.updateMatrix(); trunks.setMatrixAt(i, transform.matrix);
+      transform.position.y = surfaceHeight(x, z) + 3.8 * scale; transform.updateMatrix(); crowns.setMatrixAt(i, transform.matrix);
+      crowns.setColorAt(i, new THREE.Color().setHSL(0.32 + (i % 5) * 0.012, 0.2, 0.2 + (i % 7) * 0.027));
+    }
+    trunks.castShadow = true; crowns.castShadow = true; root.add(trunks, crowns); this.introForest = [trunks, crowns];
+    for (let i = 0; i < 12; i++) {
+      const mountain = cone(root, 9 + i % 4, 15 + i % 3 * 5, [i * 10 - 10, 4, -10 - i % 3 * 8], i % 2 ? '#4f6868' : '#6a7b72', 7);
+      mountain.scale.z = 1.4;
+    }
+    const key = new THREE.SpotLight('#ffc27e', 220, 55, 0.6, 0.9, 1.6);
+    key.position.set(34, 16, 57); key.target.position.set(44, 1.5, 49); root.add(key, key.target);
+    const rim = new THREE.PointLight('#72c5dd', 45, 28, 1.5);
+    rim.position.set(54, 7, 42); root.add(rim);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(220, 24, 12), new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false,
+      vertexShader: 'varying vec3 skyDirection; void main(){skyDirection=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
+      fragmentShader: 'varying vec3 skyDirection; void main(){float h=clamp(normalize(skyDirection).y*2.0,0.0,1.0); gl_FragColor=vec4(mix(vec3(0.48,0.61,0.63),vec3(0.08,0.17,0.25),h),1.0);}',
+    }));
+    sky.position.set(48, 0, 48); root.add(sky);
+  }
+  celebrate(value) {
+    if (!this.introRoot) return;
+    this.celebrating = Boolean(value && this.cinematic);
+    this.introRoot.visible = this.celebrating || !this.view;
+    this.entityRoot.visible = !this.celebrating && Boolean(this.view);
+    this.effectRoot.visible = !this.celebrating;
   }
   setView(view) {
     const first = !this.view;
     this.view = view; this.fog.visible = false; vision.enabled.value = 1;
+    if (this.introRoot && !this.celebrating) { this.introRoot.visible = false; this.entityRoot.visible = true; }
     if (first) { this.target.set(STARTS[view.you].x, 0, STARTS[view.you].z + 4); this.zoom = 34; }
     const ids = new Set(view.entities.map(e => e.id));
     for (const [id, model] of this.models) if (!ids.has(id)) {
-      model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
+      releaseCharacter(model); model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
     }
     for (const e of view.entities) {
       let model = this.models.get(e.id);
       if (!model) {
-        model = makeEntity(e); model.position.set(e.x, 0.2, e.z);
+        model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z) + 0.05, e.z);
         this.models.set(e.id, model); this.entityRoot.add(model);
       }
+      if (e.kind === 'hero' && model.userData.entity?.mana - e.mana > 10) model.userData.castLeft = 1;
       model.userData.entity = e;
       model.userData.destination = { x: e.x, z: e.z };
       if (model.userData.ring) model.userData.ring.visible = this.selected.has(e.id);
@@ -334,7 +493,7 @@ export class Battlefield {
       const model = new THREE.Group();
       const crystal = sphere(model, 0.6, [0, 0.75, 0], '#e7c7ff'); crystal.scale.y = 1.5;
       box(model, [1.1, 0.15, 1.1], [0, 0.12, 0], '#755b99');
-      model.position.set(item.x, 0.2, item.z); model.userData.item = item;
+      model.position.set(item.x, surfaceHeight(item.x, item.z) + 0.05, item.z); model.userData.item = item;
       this.loot.set(item.id, model); this.entityRoot.add(model);
     }
     for (let z = 0; z < GRID; z++) for (let x = 0; x < GRID; x++) {
@@ -349,11 +508,11 @@ export class Battlefield {
     }
     for (const e of view.effects) {
       const mesh = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, e.radius - 0.2), e.radius, 36), new THREE.MeshBasicMaterial({ color: e.kind === 'heal' ? '#89e4ba' : '#ffae65', side: THREE.DoubleSide, transparent: true, opacity: 0.7 }));
-      mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, 0.5, e.z); this.effectRoot.add(mesh);
+      mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, surfaceHeight(e.x, e.z) + 0.35, e.z); this.effectRoot.add(mesh);
     }
     for (const p of view.projectiles) {
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 4), new THREE.MeshBasicMaterial({ color: p.color === 'red' ? '#ff7950' : '#ffe0a2' }));
-      mesh.position.set(p.x, 1.8, p.z); this.effectRoot.add(mesh);
+      mesh.position.set(p.x, surfaceHeight(p.x, p.z) + 1.65, p.z); this.effectRoot.add(mesh);
     }
   }
   setSelection(ids) {
@@ -365,11 +524,20 @@ export class Battlefield {
     this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     this.ray.setFromCamera(this.pointer, this.camera);
     const result = new THREE.Vector3();
-    return this.ray.ray.intersectPlane(this.ground, result) ? { x: result.x, z: result.z } : null;
+    if (!this.ray.ray.intersectPlane(this.ground, result)) return null;
+    for (let i = 0; i < 4; i++) {
+      const height = surfaceHeight(result.x, result.z);
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -height);
+      if (!this.ray.ray.intersectPlane(plane, result)) return null;
+    }
+    return { x: result.x, z: result.z };
   }
   hit(point, touch = false) {
     if (!this.view || !point) return null;
     for (const intersection of this.ray.intersectObjects(this.entityRoot.children, true)) {
+      let visible = intersection.object;
+      while (visible && visible.visible && visible !== this.entityRoot) visible = visible.parent;
+      if (visible && !visible.visible) continue;
       let model = intersection.object;
       while (model && !model.userData.entity && !model.userData.item) model = model.parent;
       if (model?.userData.entity && !model.userData.entity.remembered) return model.userData.entity;
@@ -383,7 +551,7 @@ export class Battlefield {
   }
   screenPoint(e) {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const point = new THREE.Vector3(e.x, 1, e.z).project(this.camera);
+    const point = new THREE.Vector3(e.x, surfaceHeight(e.x, e.z) + 0.85, e.z).project(this.camera);
     return { x: rect.left + (point.x + 1) / 2 * rect.width, y: rect.top + (1 - point.y) / 2 * rect.height };
   }
   center(point) { this.target.set(point.x, 0, point.z); }
@@ -402,24 +570,54 @@ export class Battlefield {
     if (before && after) { this.target.x += before.x - after.x; this.target.z += before.z - after.z; }
   }
   reset() {
-    for (const model of this.models.values()) model.userData.ring?.material.dispose();
+    for (const model of this.models.values()) { releaseCharacter(model); model.userData.ring?.material.dispose(); }
     this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
+    this.celebrating = false;
     this.fog.visible = false; vision.enabled.value = 0; this.preview();
   }
   resize() {
     const { width, height } = this.container.getBoundingClientRect();
+    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(960 * 640 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
+    this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
   }
   quality(value) {
-    this.renderer.setPixelRatio(value === 'low' ? 1 : Math.min(devicePixelRatio, 1.5));
-    this.renderer.shadowMap.enabled = value !== 'low'; this.resize();
+    this.lowQuality = value === 'low';
+    for (const forest of this.introForest || []) forest.count = this.lowQuality ? 120 : 320;
+    this.renderer.shadowMap.enabled = value !== 'low';
+    if (this.cinematic && !this.lowQuality && !this.environment) {
+      const environment = new RoomEnvironment(), generator = new THREE.PMREMGenerator(this.renderer);
+      this.environment = generator.fromScene(environment, 0.04);
+      this.scene.environmentIntensity = 0.28;
+      environment.dispose(); generator.dispose();
+    }
+    this.scene.environment = this.lowQuality ? null : this.environment?.texture ?? null;
+    this.scene.traverse(node => {
+      if (!node.isMesh) return;
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.needsUpdate = true;
+    });
+    this.resize();
   }
   updateCamera() {
+    if (this.cinematic && (!this.view || this.celebrating)) {
+      const time = this.reducedMotion.matches ? 0 : this.clock.elapsedTime;
+      const orbit = Math.sin(time * 0.055) * 0.12;
+      const aspect = this.camera.aspect;
+      this.camera.position.set(58 + Math.sin(orbit) * 24, 10 + Math.sin(time * 0.08) * 0.25, aspect < 1 ? 76 : 66);
+      this.camera.lookAt(43, 3.5, 43); this.camera.updateMatrixWorld(); return;
+    }
     this.camera.position.set(this.target.x, this.zoom * 1.15, this.target.z + this.zoom * 0.9);
     this.camera.lookAt(this.target); this.camera.updateMatrixWorld();
   }
   render() {
+    const showcase = this.cinematic && (!this.view || this.celebrating);
+    const now = performance.now();
+    if (showcase && now - (this.lastIntroFrame || 0) < 1000 / (this.reducedMotion.matches ? 4 : this.lowQuality ? 15 : 30)) return;
+    this.lastIntroFrame = now;
     const elapsed = this.clock.getDelta(), dt = Math.min(0.1, elapsed), time = this.clock.elapsedTime;
+    atmosphere.time.value = showcase && this.reducedMotion.matches ? 0 : time;
+    atmosphere.strength.value = showcase ? this.lowQuality ? 0.22 : 0.38 : 0.12;
+    vision.enabled.value = showcase || !this.view ? 0 : 1;
     if (elapsed > 0) { this.frameTimes.push(elapsed * 1000); if (this.frameTimes.length > 300) this.frameTimes.shift(); }
     const speed = this.zoom * dt * 0.65;
     if (this.keys.has('ArrowLeft') || this.keys.has('a')) this.target.x -= speed;
@@ -429,6 +627,7 @@ export class Battlefield {
     if (this.view) { this.target.x += this.edge.x * speed; this.target.z += this.edge.z * speed; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, 94); this.target.z = THREE.MathUtils.clamp(this.target.z, 2, 94);
     this.updateCamera();
+    if (this.ghost.visible) this.ghost.position.y = surfaceHeight(this.ghost.position.x, this.ghost.position.z) + 0.35;
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
@@ -436,8 +635,13 @@ export class Battlefield {
         const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
         model.position.x += dx * Math.min(1, dt * 14); model.position.z += dz * Math.min(1, dt * 14);
         const moving = Math.hypot(dx, dz) > 0.08;
-        if (e.type === 'unit' && moving) model.rotation.y = Math.atan2(dx, dz);
-        if (e.type === 'unit' && e.kind !== 'ram') model.position.y = 0.2 + (moving ? Math.sin(time * 12 + e.id) * 0.08 : 0);
+        if (e.type === 'unit' && moving) {
+          const angle = Math.atan2(dx, dz) - model.rotation.y;
+          model.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 12);
+        }
+        model.position.y = surfaceHeight(model.position.x, model.position.z) + 0.05;
+        if (e.type === 'unit' && e.kind !== 'ram' && !model.userData.rig && moving) model.position.y += Math.sin(time * 12 + e.id) * 0.08;
+        animateCharacter(model, dt, moving, e);
         const limbs = model.userData.limbs;
         if (limbs) {
           const stride = moving ? Math.sin(time * 10 + e.id) : 0;
@@ -452,10 +656,26 @@ export class Battlefield {
       if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(time * 3 + id) * 0.18;
       for (const wing of model.userData.wings || []) wing.rotation.z = Math.sin(time * 2) * 0.12 * wing.userData.wing;
     }
+    if (showcase) for (const model of this.showcaseModels) {
+      const animatedTime = this.reducedMotion.matches ? 0 : time;
+      animateCharacter(model, this.reducedMotion.matches ? 0 : dt, false, model.userData.entity);
+      for (const wing of model.userData.wings || []) wing.rotation.z = Math.sin(animatedTime * 2) * 0.12 * wing.userData.wing;
+      if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(animatedTime * 2) * 0.12;
+    }
     this.renderer.render(this.scene, this.camera);
   }
   performance() {
     const samples = [...this.frameTimes].sort((a, b) => a - b);
-    return { medianMs: samples[Math.floor(samples.length / 2)], p95Ms: samples[Math.floor(samples.length * 0.95)], drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, width: this.container.clientWidth, height: this.container.clientHeight, pixelRatio: this.renderer.getPixelRatio() };
+    return { medianMs: samples[Math.floor(samples.length / 2)], p95Ms: samples[Math.floor(samples.length * 0.95)], drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, width: this.container.clientWidth, height: this.container.clientHeight, pixelRatio: this.renderer.getPixelRatio(), drawingWidth: this.renderer.domElement.width, drawingHeight: this.renderer.domElement.height };
+  }
+  presentation() {
+    const visible = this.cinematic && (!this.view || this.celebrating) ? this.showcaseModels : [...this.models.values()];
+    return {
+      mode: this.celebrating ? 'outcome' : this.view ? 'battle' : 'intro',
+      rigs: visible.filter(model => model.userData.rig).length,
+      states: visible.flatMap(model => model.userData.rig ? [model.userData.rig.state] : []),
+      camera: this.camera.position.toArray(), time: this.clock.elapsedTime,
+      reducedMotion: this.reducedMotion.matches,
+    };
   }
 }

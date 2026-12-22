@@ -3,17 +3,21 @@ import { Battlefield } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
+import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
+import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
 
 const $ = id => document.getElementById(id);
+$('cinzel-license').href = cinzelLicenseUrl;
+$('dm-sans-license').href = dmSansLicenseUrl;
 const safe = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const markup = new Map();
 function setMarkup(id, value) {
   if (markup.get(id) === value) return;
   $(id).innerHTML = value; markup.set(id, value);
 }
-let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null;
+let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
 const input = new PointerInput();
 const sound = new Soundscape(toast);
@@ -24,7 +28,13 @@ function toast(message) {
   $('toast').textContent = message; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6500);
 }
-const scene = new Battlefield($('world'), toast);
+const graphicsKey = 'red-dragon-graphics-v1';
+try {
+  const saved = localStorage.getItem(graphicsKey);
+  if (saved !== null && !['low', 'medium'].includes(saved)) throw new Error('Invalid graphics preference.');
+  $('quality').value = matchMedia('(pointer: coarse)').matches ? 'low' : saved || 'medium';
+} catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
+const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });
 try { $('player-name').value = localStorage.getItem(commanderNameKey) || ''; }
 catch { toast('Your saved commander name could not be read. Enter a name to continue.'); }
 function rememberCommanderName(name) {
@@ -91,6 +101,7 @@ function receive(message) {
   if (message.type === 'left' || message.type === 'abandoned') {
     guide.disconnect();
     room = null; view = null; selected = [];
+    outcomeSeen = null; $('outcome').hidden = true; document.body.classList.remove('show-outcome');
     hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
     $('match-title').hidden = false; $('battle-banner').hidden = true; $('resume-button').hidden = true;
@@ -123,6 +134,15 @@ function receive(message) {
     $('battle-banner').hidden = !room.paused && view.winner === null && !player.eliminated;
     $('battle-banner').textContent = room.fault || (view.winner !== null ? view.winner === -1 ? 'The island falls silent. Draw.' : view.winner === player.team ? 'VICTORY — The island is yours.' : 'DEFEAT — Another banner claims the island.' : player.eliminated ? 'Your stronghold has fallen. Watching your team.' : `MATCH PAUSED — Waiting for ${missing}. Slots are reserved indefinitely.`);
     if (message.needsSync && room.recovered) toast('Restored from the last durable checkpoint. Recent actions may have rolled back.');
+    if (view.winner !== null && outcomeSeen !== room.code) {
+      outcomeSeen = room.code;
+      const won = view.winner === player.team;
+      $('outcome-title').textContent = view.winner === -1 ? 'The island rests' : won ? 'Victory is yours' : 'Your oath endures';
+      $('outcome-description').textContent = view.winner === -1 ? 'No banner claims these shores. Another voyage awaits.' :
+        won ? 'Your alliance stands triumphant beneath the crimson wings.' : 'Another banner claims the island. Return wiser, commander.';
+      $('outcome').hidden = false; document.body.classList.add('show-outcome'); scene.celebrate(true);
+      if (won) sound.play('level');
+    }
     renderMinimap();
   }
 }
@@ -180,12 +200,15 @@ $('help-button').addEventListener('click', () => $('help').showModal());
 $('close-help').addEventListener('click', () => $('help').close());
 $('menu-button').addEventListener('click', () => { $('menu-room').textContent = room ? `Room ${room.code} · ${room.slots[room.you].name}` : 'No active room'; $('menu').showModal(); });
 $('close-menu').addEventListener('click', () => $('menu').close());
+$('review-battle').addEventListener('click', () => {
+  $('outcome').hidden = true; document.body.classList.remove('show-outcome'); scene.celebrate(false);
+});
 $('sound-button').addEventListener('click', async () => {
   try { await sound.toggle(); }
   catch (error) { toast(`Audio unavailable: ${error.message}`); }
   finally { renderAudio(); }
 });
-function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute sound and ambience' : 'Enable sound and sea ambience'; }
+function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute music, sound and ambience' : 'Enable music, sound and ambience'; }
 renderAudio();
 function unlockAudio(event) {
   if (!event.isTrusted || event.target.closest?.('#sound-button')) return;
@@ -218,8 +241,13 @@ setInterval(() => {
   guideCamera = { x: scene.target.x, z: scene.target.z };
   renderGuide(Math.min(0.5, (now - guideTime) / 1000)); guideTime = now;
 }, 250);
-$('quality').addEventListener('change', event => scene.quality(event.target.value));
+$('quality').addEventListener('change', event => {
+  scene.quality(event.target.value); document.body.classList.toggle('low-graphics', event.target.value === 'low');
+  try { localStorage.setItem(graphicsKey, event.target.value); }
+  catch { toast('Your graphics preference could not be remembered. You may need to select it again next visit.'); }
+});
 if (matchMedia('(pointer: coarse)').matches) $('quality').value = 'low';
+document.body.classList.toggle('low-graphics', $('quality').value === 'low');
 document.querySelector('.brand').addEventListener('click', event => { event.preventDefault(); $('help').showModal(); });
 
 function select(ids, user = true) {
@@ -537,5 +565,6 @@ $('minimap').addEventListener('pointerdown', event => {
 Object.defineProperty(window, 'redDragon', { value: Object.freeze({
   get state() { return view; }, get room() { return room; },
   performance: () => scene.performance(),
+  presentation: () => scene.presentation(),
   screenPoint: id => { const e = view?.entities.find(e => e.id === id); return e ? scene.screenPoint(e) : null; },
 }) });
