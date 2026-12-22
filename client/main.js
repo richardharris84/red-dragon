@@ -3,10 +3,14 @@ import { Battlefield } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
+import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
+import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
 
 const $ = id => document.getElementById(id);
+$('cinzel-license').href = cinzelLicenseUrl;
+$('dm-sans-license').href = dmSansLicenseUrl;
 const safe = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const markup = new Map();
 function setMarkup(id, value) {

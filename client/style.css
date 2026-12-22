@@ -14,6 +14,7 @@
 #author-credit { color: var(--gold); font-size: 11px; white-space: nowrap; text-decoration: none; }
 #author-credit:hover { text-decoration: underline; }
 #author-credit:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+#help a { color: var(--gold); }
 body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 #order-mode { pointer-events: none; }
 #resource-info { position: fixed; top: calc(var(--header) + 12px); left: 12px; max-width: min(300px, calc(100vw - 24px)); padding: 10px 13px; background: #10272aee; border: 1px solid #8eac98; border-radius: 5px; z-index: 2; pointer-events: none; box-shadow: 0 4px 15px #0004; }
