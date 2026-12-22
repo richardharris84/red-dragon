@@ -148,7 +148,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
 
 test('requires a new commander name, remembers it, and offers GitHub issue reporting', async ({ page }) => {
   const sockets = [];
-  page.on('websocket', socket => sockets.push(socket.url()));
+  page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/ws') sockets.push(socket.url()); });
   await openGame(page);
   await expect(page.locator('#player-name')).toHaveValue('');
   await page.locator('#create-button').click();
