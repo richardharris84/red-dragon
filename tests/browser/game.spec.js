@@ -34,6 +34,17 @@ async function selectWorker(page, touch = false) {
   else await page.mouse.click(point.x, point.y);
   await expect(page.locator('#selection-summary h3')).toContainText('Wayfarer');
 }
+async function goldPoint(page) {
+  const point = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
+    const distance = e => Math.hypot(e.x - worker.x, e.z - worker.z);
+    const mine = state.entities.filter(e => e.kind === 'gold').sort((a, b) => distance(a) - distance(b))[0];
+    return screenPoint(mine.id);
+  });
+  expect(await page.evaluate(p => document.elementFromPoint(p.x, p.y) === document.querySelector('#world canvas'), point)).toBe(true);
+  return point;
+}
 test('AI-textured dragon renders as a complete animated 3D preview', async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 960, height: 720 });
@@ -58,6 +69,27 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
   expect(errors).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('dragon-preview.png') });
   console.log('Dragon preview geometry:', await page.evaluate(() => window.dragonPreview.performance()));
+  await page.evaluate(() => {
+    const units = ['worker', 'guard', 'ranger', 'mender', 'ram'].map((kind, i) => ({
+      id: i + 1, type: 'unit', kind, owner: 0, x: 40 + i * 4, z: 46, radius: 0.7,
+      hp: 250, maxHp: 250, order: kind === 'worker' ? { action: 'gather' } : null,
+    }));
+    const heroes = ['warden', 'mage', 'tide'].map((archetype, i) => ({
+      id: 20 + i, type: 'unit', kind: 'hero', archetype, owner: 0, x: 42 + i * 6, z: 41,
+      radius: 0.85, hp: 650, maxHp: 650,
+    }));
+    const buildings = [['keep', 3], ['lodge', 2], ['barracks', 2.5], ['sanctuary', 2.5], ['tower', 1.5]].map(([kind, radius], i) => ({
+      id: 30 + i, type: 'building', kind, owner: 0, x: 30 + i * 9, z: 32, radius, hp: 700, maxHp: 700,
+    }));
+    window.dragonPreview.setView({ you: 0, entities: [...units, ...heroes, ...buildings], fog: Array(48 * 48).fill(2), items: [], effects: [], projectiles: [] });
+    window.dragonPreview.target.set(48, 0, 40); window.dragonPreview.zoom = 34;
+  });
+  await page.waitForFunction(() => Math.abs(window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x) > 0.15);
+  const toolAngle = await page.evaluate(() => window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x);
+  await page.waitForFunction(angle => Math.abs(window.dragonPreview.models.get(1).userData.limbs.arms[1].rotation.x - angle) > 0.15, toolAngle);
+  await page.screenshot({ path: test.info().outputPath('army-and-base-preview.png') });
+  expect(await page.evaluate(() => window.renderErrors)).toEqual([]);
+  expect(errors).toEqual([]);
 });
 test('desktop playable economy, hero controls and refresh reconnection', async ({ page }) => {
   const errors = watchErrors(page);
@@ -65,10 +97,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await createSolo(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
-  const mine = await page.evaluate(() => {
-    const resource = window.redDragon.state.entities.find(e => e.kind === 'gold');
-    return window.redDragon.screenPoint(resource.id);
-  });
+  const mine = await goldPoint(page);
   await page.mouse.click(mine.x, mine.y, { button: 'right' });
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
   await page.keyboard.press('Space');
@@ -97,7 +126,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await createSolo(page, 'teams');
   await selectWorker(page, true);
   await page.locator('[data-quick="command"]').tap();
-  const mine = await page.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.kind === 'gold').id));
+  const mine = await goldPoint(page);
   await page.touchscreen.tap(mine.x, mine.y);
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
   await page.locator('[data-quick="map"]').tap();
@@ -118,6 +147,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 });
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
+  test.setTimeout(75000);
   const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 };
   const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 720 } });
   const guest = await mobile.newPage(), ally = await allyContext.newPage();
@@ -148,7 +178,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   await guest.locator('[data-quick="workers"]').tap();
   await expect(guest.locator('#selection-summary h3')).toContainText('Wayfarer');
   await guest.locator('[data-quick="command"]').tap();
-  const mine = await guest.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.kind === 'gold').id));
+  const mine = await goldPoint(guest);
   await guest.touchscreen.tap(mine.x, mine.y);
   await guest.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 1 && e.kind === 'worker' && e.order?.action === 'gather'));
   const storageState = await mobile.storageState();

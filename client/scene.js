@@ -94,6 +94,7 @@ function dragon(group, elder) {
       bone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vector.normalize()); wing.add(bone);
     }
     body.add(wing); wing.userData.wing = sign;
+    (group.userData.wings ||= []).push(wing);
   }
   const tail = new THREE.Mesh(geometry('dragonTail', () => new THREE.ConeGeometry(0.65, 4.2, 10)), skinMaterial);
   tail.position.set(0, 1.3, -3); tail.rotation.x = -Math.PI / 2; tail.castShadow = true; body.add(tail);
@@ -133,12 +134,24 @@ function makeEntity(e) {
       if (e.kind === 'keep') {
         box(group, [1.6, 4.2, 1.6], [-r * 0.7, 2.4, -r * 0.5], '#b6ac8c');
         cone(group, 1.5, 2, [-r * 0.7, 5.5, -r * 0.5], color, 4);
+        for (const x of [-r, r]) box(group, [0.7, 3.2, 0.7], [x, 1.9, r * 0.6], '#a8a38e');
       }
-      if (e.kind === 'sanctuary') sphere(group, 0.7, [0, 5.3, 0], '#b3e4db');
-      if (e.kind === 'barracks') box(group, [0.8, 2.4, 0.8], [r * 0.65, 4, -r * 0.5], '#5d5c53');
+      if (e.kind === 'lodge') {
+        const awning = box(group, [r * 1.5, 0.15, 1.7], [0, 2.1, r * 1.05], color);
+        awning.rotation.x = 0.2;
+        for (const x of [-r * 0.65, r * 0.65]) box(group, [0.14, 1.7, 0.14], [x, 1, r * 1.35], '#74583e');
+      }
+      if (e.kind === 'sanctuary') {
+        sphere(group, 0.7, [0, 5.3, 0], '#b3e4db');
+        for (const x of [-r * 0.65, r * 0.65]) cone(group, 0.5, 2.6, [x, 4.3, 0], '#d6d5bd', 6);
+      }
+      if (e.kind === 'barracks') {
+        box(group, [0.8, 2.4, 0.8], [r * 0.65, 4, -r * 0.5], '#5d5c53');
+        box(group, [1.1, 0.8, 0.15], [r * 0.45, 1.2, r * 0.77], '#f19a47', { emissive: '#e65c20', emissiveIntensity: 0.65 });
+      }
     }
     box(group, [0.13, 2.2, 0.13], [r * 0.8, 4, r * 0.6], '#cfb780');
-    box(group, [1.1, 0.65, 0.1], [r * 0.8 + 0.5, 4.6, r * 0.6], color);
+    group.userData.banner = box(group, [1.1, 0.65, 0.1], [r * 0.8 + 0.5, 4.6, r * 0.6], color);
   } else if (e.kind === 'dragon' || e.kind === 'elder') dragon(group, e.kind === 'elder');
   else if (e.kind === 'prowler') {
     const body = sphere(group, 0.8, [0, 0.9, 0], '#9a8772'); body.scale.z = 1.5;
@@ -153,29 +166,53 @@ function makeEntity(e) {
     const body = new THREE.Group(); body.scale.setScalar(scale); group.add(body);
     box(body, [0.75, 0.9, 0.5], [0, 1.1, 0], color);
     sphere(body, 0.36, [0, 1.85, 0], '#e1c59e');
-    for (const x of [-0.22, 0.22]) box(body, [0.25, 0.7, 0.28], [x, 0.35, 0], '#4a5351');
-    box(body, [0.18, 0.8, 0.2], [-0.52, 1.1, 0.1], '#d7bd99');
-    box(body, [0.18, 0.8, 0.2], [0.52, 1.1, 0.1], '#d7bd99');
+    const legs = [], arms = [];
+    for (const x of [-0.22, 0.22]) {
+      const leg = new THREE.Group(); leg.position.set(x, 0.7, 0); body.add(leg);
+      box(leg, [0.25, 0.7, 0.28], [0, -0.35, 0], '#4a5351'); legs.push(leg);
+    }
+    for (const x of [-0.52, 0.52]) {
+      const arm = new THREE.Group(); arm.position.set(x, 1.5, 0); body.add(arm);
+      box(arm, [0.22, 0.8, 0.24], [0, -0.4, 0.1], '#d7bd99'); arms.push(arm);
+    }
+    group.userData.limbs = { legs, arms };
+    const weapon = arms[1], armored = e.kind === 'guard' || (hero && e.archetype === 'warden');
+    if (armored) {
+      const helmet = sphere(body, 0.41, [0, 2, -0.03], '#aabac0'); helmet.scale.y = 0.75;
+      box(body, [0.7, 0.13, 0.12], [0, 1.96, 0.33], '#354950');
+      for (const arm of arms) sphere(arm, 0.28, [0, -0.03, 0], '#afbec0');
+    }
     if (hero) {
       const cape = box(body, [0.9, 1.25, 0.1], [0, 1.1, -0.35], HEROES[e.archetype].color); cape.rotation.x = -0.2;
-      cone(body, 0.5, 0.7, [0, 2.2, 0], '#d7ba70', 5);
+      group.userData.cape = cape;
+      if (e.archetype === 'mage') cone(body, 0.52, 1, [0, 2.35, 0], HEROES.mage.color, 7);
+      else cone(body, 0.5, 0.7, [0, 2.2, 0], '#d7ba70', 5);
     }
     if (e.kind === 'ranger') {
+      const hood = sphere(body, 0.43, [0, 1.98, -0.12], '#476f56'); hood.scale.z = 0.85;
+      cone(body, 0.25, 1, [-0.3, 1.3, -0.45], '#826244', 6);
       const bow = new THREE.Mesh(geometry('bow', () => new THREE.TorusGeometry(0.55, 0.07, 4, 8, Math.PI)), material('#e0c591'));
-      bow.position.set(0.7, 1.2, 0); body.add(bow);
-    } else if (['mender', 'worker'].includes(e.kind) || (hero && e.archetype !== 'warden')) {
-      box(body, [0.12, 2.1, 0.12], [0.7, 1.1, 0.2], '#c3a97a');
-      sphere(body, 0.25, [0.7, 2.1, 0.2], e.kind === 'worker' ? '#9a9f8f' : '#83ddcf');
+      bow.position.set(0.15, -0.3, 0.25); weapon.add(bow);
+    } else if (e.kind === 'worker') {
+      cone(body, 0.52, 0.32, [0, 2.05, 0], '#b8975e', 7);
+      box(body, [0.5, 0.6, 0.35], [0, 1, -0.4], '#826244');
+      box(weapon, [0.12, 1.5, 0.12], [0.15, -0.2, 0.25], '#b99864');
+      box(weapon, [0.8, 0.16, 0.2], [0.15, 0.5, 0.25], '#a7b3b0');
+    } else if (e.kind === 'mender' || (hero && e.archetype !== 'warden')) {
+      cone(body, 0.55, 1.4, [0, 0.9, 0], e.kind === 'mender' ? '#d5e4d3' : HEROES[e.archetype].color, 7);
+      box(weapon, [0.12, 2.1, 0.12], [0.18, -0.4, 0.2], '#c3a97a');
+      sphere(weapon, 0.3, [0.18, 0.65, 0.2], hero && e.archetype === 'mage' ? '#ffae65' : '#83ddcf');
     } else {
-      box(body, [0.15, 1.2, 0.15], [0.7, 1.4, 0.4], '#d9e0d5');
-      box(body, [0.5, 0.8, 0.2], [-0.65, 1.2, 0.25], '#667c82');
+      box(weapon, [0.15, 1.2, 0.15], [0.18, -0.1, 0.4], '#d9e0d5');
+      box(weapon, [0.45, 0.12, 0.2], [0.18, -0.45, 0.4], '#d7ba70');
+      box(arms[0], [0.6, 0.85, 0.22], [-0.13, -0.3, 0.3], color);
     }
   }
   if (e.type !== 'resource') {
     const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
     const bar = new THREE.Group();
-    const height = e.type === 'building' ? 7 : e.kind === 'elder' ? 7.2 : e.kind === 'dragon' ? 5.3 : 3.3;
+    const height = e.type === 'building' ? 7 : e.kind === 'elder' ? 7.2 : e.kind === 'dragon' ? 5.3 : e.kind === 'hero' ? 4.2 : 3.3;
     bar.position.y = height;
     box(bar, [1.7, 0.13, 0.12], [0, 0, 0], '#253e36');
     const fill = box(bar, [1.6, 0.1, 0.15], [0, 0.02, 0.03], e.owner < 0 ? '#dc7862' : '#a2d4a0');
@@ -391,15 +428,27 @@ export class Battlefield {
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, 94); this.target.z = THREE.MathUtils.clamp(this.target.z, 2, 94);
     this.updateCamera();
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
-    for (const model of this.models.values()) {
+    for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
       if (dest) {
         const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
         model.position.x += dx * Math.min(1, dt * 14); model.position.z += dz * Math.min(1, dt * 14);
-        if (e.type === 'unit' && Math.hypot(dx, dz) > 0.08) model.rotation.y = Math.atan2(dx, dz);
-        if (e.type === 'unit' && e.kind !== 'ram') model.position.y = 0.2 + (Math.hypot(dx, dz) > 0.08 ? Math.sin(time * 12 + e.id) * 0.08 : 0);
+        const moving = Math.hypot(dx, dz) > 0.08;
+        if (e.type === 'unit' && moving) model.rotation.y = Math.atan2(dx, dz);
+        if (e.type === 'unit' && e.kind !== 'ram') model.position.y = 0.2 + (moving ? Math.sin(time * 12 + e.id) * 0.08 : 0);
+        const limbs = model.userData.limbs;
+        if (limbs) {
+          const stride = moving ? Math.sin(time * 10 + e.id) : 0;
+          limbs.legs[0].rotation.x = stride * 0.6; limbs.legs[1].rotation.x = -stride * 0.6;
+          limbs.arms[0].rotation.x = -stride * 0.45; limbs.arms[1].rotation.x = stride * 0.45;
+          if (!moving && ['gather', 'construct'].includes(e.order?.action)) {
+            limbs.arms[1].rotation.x = -0.65 + Math.sin(time * 8 + e.id) * 0.8;
+          }
+        }
       }
-      model.traverse(child => { if (child.userData.wing) child.rotation.z = Math.sin(time * 2) * 0.12 * child.userData.wing; });
+      if (model.userData.cape) model.userData.cape.rotation.x = -0.2 + Math.sin(time * 3 + id) * 0.08;
+      if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(time * 3 + id) * 0.18;
+      for (const wing of model.userData.wings || []) wing.rotation.z = Math.sin(time * 2) * 0.12 * wing.userData.wing;
     }
     this.renderer.render(this.scene, this.camera);
   }

@@ -2,6 +2,8 @@
 
 An original, browser-based island RTS built with JavaScript and Three.js. Three commanders gather resources, build strongholds, lead heroes, and challenge neutral red dragons.
 
+**Free public playtest:** [Play Red Dragon Isles](https://richardharris84.github.io/red-dragon/). The hosted client connects to the game server automatically; players do not need to enter a server address.
+
 **Development build:** the game is being playtested, not presented as a finished AAA production. Mobile browser emulation does not certify performance on a physical phone.
 
 ## Play locally
@@ -50,7 +52,7 @@ Both portrait and landscape are supported:
 - Choose an inventory slot and use **Drop selected item** to drop equipment.
 - **Cancel** clears an armed order. A pan, pinch or cancelled gesture does not issue a tap command.
 
-The in-game menu includes optional original synthesized sound cues and sea ambience, plus graphics settings for slower devices. Audio stays off until enabled and suspends while the page is hidden.
+The in-game menu includes optional original synthesized sound cues and sea ambience, plus graphics settings for slower devices. Audio stays off until enabled and suspends while the page is hidden. Units have distinct tools, armor, hoods and robes, with walking and worker-tool animation; buildings have role-specific silhouettes and moving banners.
 
 ## Heroes and objectives
 
@@ -115,7 +117,7 @@ npm run test:browser
 
 Browser tests launch their own temporary server/site and clean them up. On Windows they use installed Edge. On Linux/CI, install the declared Playwright Chromium browser with `npx playwright install --with-deps chromium`.
 
-The browser suite covers desktop economy/hero/audio controls, portrait/landscape touch input, and three real browser clients in a mixed desktop/touch 2v1 room, including a guest disconnect and private-key rejoin. It also checks for shader compilation errors, not just JavaScript exceptions.
+The browser suite covers desktop economy/hero/audio controls, portrait/landscape touch input, and three real browser clients in a mixed desktop/touch 2v1 room, including a guest disconnect and private-key rejoin. Isolated rendering previews exercise the dragon, every troop and building role, and worker-tool animation. The suite also checks for shader compilation errors, not just JavaScript exceptions.
 
 Use a focused selector while developing, for example `npm test -- tests\input.test.js` or `npm run test:browser -- --grep "desktop playable"`. Browser screenshots go to ignored test output, not the source tree.
 
@@ -125,6 +127,8 @@ Game models, map layout, names, UI and effects are original procedural work. The
 
 - [Three.js](https://threejs.org/) — renderer, MIT.
 - [Craft Anything](https://github.com/storytold/craft-anything) — study/build/check workflow reference; not a runtime dependency.
+- [The Art of Age of Empires III: Definitive Edition](https://www.ageofempires.com/news/the-art-of-aoe3de/) — design reference for exaggerated, readable silhouettes; no assets copied.
+- [Isle of Dread Human gameplay](https://www.youtube.com/watch?v=X4C1p1ndgrs) and [Human campaign gameplay](https://www.youtube.com/watch?v=WhOuvZhA46A) — reference videos identified for gameplay comparison, not bundled game content.
 - [Three.js topics](https://github.com/topics/threejs), [games](https://github.com/topics/threejs-game), [examples](https://github.com/topics/three-js-example).
 - [CloudAI-X](https://github.com/cloudai-x/threejs-skills), [Full Stack Skills](https://github.com/full-stack-skills/threejs-skills), [Alton47](https://github.com/alton47/threejs-skills) — consulted documentation, not installed agent instructions.
 - Google Fonts serves Cinzel and DM Sans when available; local serif/sans-serif fallbacks remain usable without it.
