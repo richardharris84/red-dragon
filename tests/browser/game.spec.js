@@ -9,8 +9,12 @@ function watchErrors(page) {
   return errors;
 }
 
-async function createSolo(page, mode = 'ffa') {
+async function openGame(page) {
   await page.goto('/');
+  if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
+}
+async function createSolo(page, mode = 'ffa') {
+  await openGame(page);
   await page.locator('#player-name').fill('Playtester');
   await page.locator('#mode').selectOption(mode);
   await page.locator('#create-button').click();
@@ -112,6 +116,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.locator('#close-menu').click();
   const code = await page.locator('#menu-room').textContent();
   await page.reload();
+  await page.locator('#quality').selectOption('low');
   await page.locator('#resume-button').click();
   await expect(page.locator('#hud')).toBeVisible();
   await page.waitForFunction(() => window.redDragon?.state && !window.redDragon.room.paused);
@@ -152,14 +157,14 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 720 } });
   const guest = await mobile.newPage(), ally = await allyContext.newPage();
   const errors = [watchErrors(host), watchErrors(guest), watchErrors(ally)];
-  await host.goto('/');
+  await openGame(host);
   await host.locator('#player-name').fill('Host');
   await host.locator('#mode').selectOption('teams');
   await host.locator('#create-button').click();
   await expect(host.locator('#lobby')).toBeVisible();
   const code = await host.locator('#lobby-code').textContent();
   for (const [page, name] of [[guest, 'Touch commander'], [ally, 'Ally']]) {
-    await page.goto('/');
+    await openGame(page);
     await page.locator('#player-name').fill(name);
     await page.locator('#room-code').fill(code);
     await page.locator('#join-button').click();
@@ -188,7 +193,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const returning = await browser.newContext({ ...mobileOptions, storageState });
   const rejoined = await returning.newPage();
   errors.push(watchErrors(rejoined));
-  await rejoined.goto('/');
+  await openGame(rejoined);
   await rejoined.locator('#resume-button').tap();
   await expect(rejoined.locator('#hud')).toBeVisible();
   await host.waitForFunction(tick => !window.redDragon.room.paused && window.redDragon.state.tick > tick, pausedTick);

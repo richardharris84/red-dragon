@@ -117,6 +117,8 @@ npm run test:browser
 
 Browser tests launch their own temporary server/site and clean them up. On Windows they use installed Edge. On Linux/CI, install the declared Playwright Chromium browser with `npx playwright install --with-deps chromium`.
 
+Functional browser journeys select Low graphics through the normal UI on desktop; touch devices already default to Low. This avoids spending the headless runner's software-rendering budget on shadow maps, especially with three simultaneous clients. These checks are not a hardware-performance certification.
+
 The browser suite covers desktop economy/hero/audio controls, portrait/landscape touch input, and three real browser clients in a mixed desktop/touch 2v1 room, including a guest disconnect and private-key rejoin. Isolated rendering previews exercise the dragon, every troop and building role, and worker-tool animation. The suite also checks for shader compilation errors, not just JavaScript exceptions.
 
 Use a focused selector while developing, for example `npm test -- tests\input.test.js` or `npm run test:browser -- --grep "desktop playable"`. Browser screenshots go to ignored test output, not the source tree.
