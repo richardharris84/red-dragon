@@ -6,6 +6,12 @@ const alive = e => e.hp > 0;
 const ownerEntities = (s, player) => s.entities.filter(e => e.owner === player && alive(e));
 const fail = message => ({ ok: false, error: message });
 const success = { ok: true };
+function milestone(s, owner, action) {
+  const player = s.players[owner];
+  if (!player || player.controller !== 'human') return;
+  player.milestones ??= {};
+  player.milestones[action] = (player.milestones[action] || 0) + 1;
+}
 
 function random(s) {
   s.seed = (Math.imul(s.seed, 1664525) + 1013904223) >>> 0;
@@ -36,7 +42,7 @@ export function spawnBuilding(s, owner, kind, point, complete = true) {
 export function createGame(slots, seed = 16427) {
   const s = {
     version: VERSION, tick: 0, nextId: 1, seed, winner: null, entities: [], items: [], projectiles: [], effects: [],
-    players: slots.map((slot, i) => ({ id: i, name: slot.name, team: slot.team, controller: slot.controller, hero: slot.hero, gold: 450, lumber: 250, upgrade: 0, eliminated: false, heroDead: null })),
+    players: slots.map((slot, i) => ({ id: i, name: slot.name, team: slot.team, controller: slot.controller, hero: slot.hero, difficulty: slot.difficulty || 'normal', gold: 450, lumber: 250, upgrade: 0, eliminated: false, heroDead: null })),
     explored: slots.map(() => Array(GRID * GRID).fill(0)), memory: slots.map(() => ({})),
     ai: slots.map(() => ({ next: 20, wave: 0, scout: 0 })),
   };
@@ -155,7 +161,7 @@ export function snapshot(s, player) {
     tick: s.tick, winner: s.winner, you: player,
     players: s.players.map(p => ({
       id: p.id, name: p.name, team: p.team, controller: p.controller, hero: p.hero, eliminated: p.eliminated,
-      ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
+      ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
     })),
     entities, items: s.items.filter(seen),
     projectiles: s.projectiles.filter(p => seen(p) && seen(p.targetPoint)).map(p => ({ id: p.id, x: p.x, z: p.z, targetPoint: p.targetPoint, color: p.color })),
@@ -352,11 +358,22 @@ function gathering(s, e, target, blocked) {
   if (!e.carry) e.carry = { kind: target.kind, amount: 0 };
   const amount = Math.min(5 * STEP, target.amount, 20 - e.carry.amount);
   e.carry.amount += amount; target.amount -= amount;
+  if (amount > 0 && e.carry.kind === target.kind) milestone(s, e.owner, target.kind);
 }
 function aiTurn(s, player) {
   const state = s.ai[player.id];
+  if (player.difficulty === 'easy' && !player.eliminated && s.tick < state.next) {
+    const seen = visionGrid(s, player.id);
+    const threat = s.entities.find(e => alive(e) && e.owner >= 0 && enemy({ team: player.team }, e) &&
+      distance(e, STARTS[player.id]) < 22 && seen[cellIndex(e.x, e.z)]);
+    if (threat) {
+      const defenders = ownerEntities(s, player.id).filter(e => e.type === 'unit' && e.kind !== 'worker' &&
+        !(e.order?.action === 'attackMove' && distance(e.order.point, threat) < 2));
+      if (defenders.length) applyCommand(s, player.id, { action: 'attackMove', ids: defenders.map(e => e.id), point: { x: threat.x, z: threat.z } });
+    }
+  }
   if (s.tick < state.next || player.eliminated) return;
-  state.next = s.tick + 40;
+  state.next = s.tick + (player.difficulty === 'easy' ? 80 : 40);
   const own = ownerEntities(s, player.id), units = own.filter(e => e.type === 'unit'), buildings = own.filter(e => e.type === 'building');
   const seen = visionGrid(s, player.id);
   const resources = s.entities.filter(e => e.type === 'resource' && e.amount > 0 && seen[cellIndex(e.x, e.z)]);
@@ -401,8 +418,9 @@ function aiTurn(s, player) {
   const threats = s.entities.filter(e => alive(e) && seen[cellIndex(e.x, e.z)] && enemy({ team: player.team }, e) && e.owner >= 0)
     .sort((a, b) => distance(a, STARTS[player.id]) - distance(b, STARTS[player.id]));
   const defense = threats.find(e => distance(e, STARTS[player.id]) < 22);
-  let goal = defense || (army.length >= 7 ? threats[0] : null);
-  if (!goal && army.length >= 7) {
+  const raidAllowed = player.difficulty !== 'easy' || s.tick >= 6000;
+  let goal = defense || (raidAllowed && army.length >= 7 ? threats[0] : null);
+  if (!goal && raidAllowed && army.length >= 7) {
     const starts = STARTS.filter((_, i) => s.players[i].team !== player.team && !s.players[i].eliminated);
     goal = starts[state.scout % Math.max(1, starts.length)];
     if (goal && army.some(e => distance(e, goal) < 5)) state.scout++;
@@ -449,13 +467,14 @@ export function stepGame(s) {
         q.remaining -= STEP;
         if (q.remaining <= 0) {
           e.queue.shift();
-          if (q.kind === 'upgrade') s.players[e.owner].upgrade++;
+          if (q.kind === 'upgrade') { s.players[e.owner].upgrade++; milestone(s, e.owner, 'upgrade'); }
           else {
             const point = findSpawn(s, e, blocked);
             if (!point) { e.queue.unshift({ ...q, remaining: STEP }); continue; }
             const revived = q.kind === 'hero' ? s.players[e.owner].heroDead : null;
             const unit = spawnUnit(s, e.owner, q.kind, point, revived ? { level: revived.level, xp: revived.xp, points: revived.points, skills: [...revived.skills], cds: [0, 0, 0, 0] } : {});
             unit.hp = stats(s, unit).hp;
+            milestone(s, e.owner, 'train');
             if (q.kind === 'hero') s.players[e.owner].heroDead = null;
           }
         }
@@ -485,6 +504,7 @@ export function stepGame(s) {
           const progress = Math.min(STEP, b.construction);
           b.construction = Math.max(0, b.construction - progress);
           b.hp = Math.min(BUILDINGS[b.kind].hp, b.hp + progress / BUILDINGS[b.kind].time * BUILDINGS[b.kind].hp * 0.9);
+          if (!b.construction) milestone(s, e.owner, 'build');
         }
         continue;
       }
@@ -494,7 +514,7 @@ export function stepGame(s) {
       if (e.order?.action === 'pickup') {
         const item = s.items.find(i => i.id === e.order.target);
         if (!item || e.inventory.length >= 6) { resetOrder(e, null); continue; }
-        if (walk(s, e, item, 2, blocked)) { e.inventory.push(item.kind); s.items = s.items.filter(i => i.id !== item.id); resetOrder(e, null); }
+        if (walk(s, e, item, 2, blocked)) { e.inventory.push(item.kind); s.items = s.items.filter(i => i.id !== item.id); milestone(s, e.owner, 'pickup'); resetOrder(e, null); }
         continue;
       }
       if (e.order?.action === 'move') {

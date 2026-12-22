@@ -56,7 +56,11 @@ Both portrait and landscape are supported:
 - Choose an inventory slot and use **Drop selected item** to drop equipment.
 - **Cancel** clears an armed order. A pan, pinch or cancelled gesture does not issue a tap command.
 
-The in-game menu includes optional original synthesized sound cues and sea ambience, plus graphics settings for slower devices. Audio stays off until enabled and suspends while the page is hidden. Units have distinct tools, armor, hoods and robes, with walking and worker-tool animation; buildings have role-specific silhouettes and moving banners.
+Original synthesized sound cues and sea ambience are enabled by default after your first interaction (browsers block unprompted autoplay). Mute/unmute in Menu; your preference is remembered across visits. Audio suspends while the page is hidden. Graphics settings support slower devices. Units have distinct tools, armor, hoods and robes, with walking and worker-tool animation; buildings have role-specific silhouettes and moving banners.
+
+New computer slots default to **Easy**, selectable per AI slot by the room creator. Easy plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap**, resource bonus, or change to combat stats. **Normal** retains the original AI, and saved rooms/matches without a difficulty setting remain Normal. The selected difficulty applies to allied AI too, not human opponents.
+
+The beginner guide shows a compact tip after ten active-play seconds, then at most once every thirty active seconds. Tips fade after twelve active seconds, avoid unavailable actions, and do not pause or block battlefield orders. Timing stops while disconnected, paused, hidden, unfocused, or in a dialog. Progress covers selection/camera, both resources, movement, completed construction/training/research, resumed construction, attack/attack-move/stop, hero skills, and item pickup/buy/use/drop. Completing your first building does not end the full guide. Accepted commands and authoritative completion evidence prevent failed orders or starting buildings from counting. Progress is remembered in this browser; Menu offers hide/show and reset without changing your match or reconnect key.
 
 ## Heroes and objectives
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGame, applyCommand, stepGame, snapshot, stats, placement, updateVision } from '../server/simulation.js';
+import { createGame, applyCommand, stepGame, snapshot, stats, placement, updateVision, spawnUnit, spawnBuilding } from '../server/simulation.js';
 import { STARTS, cellIndex, distance } from '../shared/content.js';
 import { findPath, blockedCells } from '../server/navigation.js';
 
@@ -34,6 +34,9 @@ describe('authoritative RTS', () => {
     expect(applyCommand(s, 0, { action: 'train', building: barracks.id, kind: 'ranger' }).ok).toBe(true);
     run(s, 260);
     expect(own(s, 'ranger')).toBeDefined();
+    expect(s.players[0].milestones).toMatchObject({ build: 1, train: 1 });
+    expect(s.players[0].milestones.gold).toBeGreaterThan(0);
+    expect(snapshot(s, 0).players[1].milestones).toBeUndefined();
   });
   it('reserves supply for queued troops and prevents duplicate heroes', () => {
     const s = createGame(slots()), keep = own(s, 'keep');
@@ -86,6 +89,7 @@ describe('authoritative RTS', () => {
     expect(applyCommand(s, 0, { action: 'pickup', ids: [hero.id], target: item.id }).ok).toBe(true);
     run(s, 1);
     expect(hero.inventory).toEqual(['edge']);
+    expect(s.players[0].milestones.pickup).toBe(1);
     expect(s.items).toHaveLength(0);
     expect(stats(s, hero).damage).toBe(before + 9);
     expect(applyCommand(s, 0, { action: 'pickup', ids: [hero.id], target: item.id }).ok).toBe(false);
@@ -134,5 +138,51 @@ describe('authoritative RTS', () => {
     expect(s.entities.some(e => ['guard', 'ranger'].includes(e.kind) && e.owner === 0)).toBe(true);
     expect(s.players.every(p => p.gold >= 0 && p.lumber >= 0)).toBe(true);
     expect(own(s, 'hero').skills.some(rank => rank > 0)).toBe(true);
+  });
+  it.each([['easy', 100, false], ['normal', 60, true], [undefined, 60, true]])('preserves %s planning cadence and raid policy without an extra army cap', (difficulty, next, raids) => {
+    const players = slots();
+    players[0] = { ...players[0], controller: 'ai', difficulty };
+    const s = createGame(players);
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    for (let i = 0; i < 10; i++) spawnUnit(s, 0, 'guard', { x: 48, z: 20 + i * 0.1 });
+    spawnBuilding(s, 0, 'lodge', { x: 39, z: 15 });
+    spawnBuilding(s, 0, 'lodge', { x: 39, z: 22 });
+    const barracks = spawnBuilding(s, 0, 'barracks', { x: 56, z: 15 });
+    s.players[0].gold = 1000; s.players[0].lumber = 1000;
+    s.tick = 19; stepGame(s);
+    expect(s.ai[0].next).toBe(next);
+    expect(barracks.queue).toHaveLength(1);
+    const guards = s.entities.filter(e => e.owner === 0 && e.kind === 'guard');
+    expect(guards.some(e => e.order?.action === 'attackMove')).toBe(raids);
+    stepGame(s);
+    expect(s.ai[0].next).toBe(next);
+    if (difficulty === 'easy') {
+      s.tick = 5998; s.ai[0].next = 5999; stepGame(s);
+      expect(guards.every(e => !e.order)).toBe(true);
+      s.ai[0].next = 6000; stepGame(s);
+      expect(guards.some(e => e.order?.action === 'attackMove')).toBe(true);
+    }
+  });
+  it('lets Easy defend during its grace period without waiting for its next strategic decision', () => {
+    const players = slots(); players[0].controller = 'ai'; players[0].difficulty = 'easy';
+    const s = createGame(players);
+    s.ai[0].next = 100;
+    spawnUnit(s, 1, 'guard', { x: 48, z: 28 });
+    stepGame(s);
+    expect(own(s, 'hero').order?.action).toBe('attackMove');
+    expect(s.ai[0].next).toBe(100);
+  });
+  it('records lumber, completed research and construction only on actual progress and preserves evidence in saves', () => {
+    const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep');
+    expect(s.players[0].milestones).toBeUndefined();
+    const tree = s.entities.find(e => e.owner < 0 && e.kind === 'lumber');
+    worker.x = tree.x; worker.z = tree.z;
+    applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: tree.id });
+    stepGame(s);
+    expect(s.players[0].milestones.lumber).toBe(1);
+    keep.queue.push({ kind: 'upgrade', remaining: 0.05, time: 20 });
+    stepGame(s);
+    expect(s.players[0].milestones.upgrade).toBe(1);
+    expect(JSON.parse(JSON.stringify(s)).players[0].milestones).toEqual(s.players[0].milestones);
   });
 });

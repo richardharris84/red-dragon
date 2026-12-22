@@ -23,6 +23,11 @@ body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 button[aria-pressed="true"] { border-color: var(--gold); background: #576454; color: #fff1ca; }
 #drop-item { padding: 8px; margin-top: 6px; font-size: 11px; }
 @media (max-height: 800px) { :root { --battle-panel: 218px; } }
+#beginner-tip { position: fixed; top: calc(var(--header) + 10px); right: 12px; z-index: 3; width: min(320px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #11272be8; pointer-events: none; font-size: 12px; }
+#beginner-tip p { margin: 0 0 6px; }
+#beginner-tip div { display: flex; justify-content: flex-end; gap: 6px; }
+#beginner-tip button { pointer-events: auto; min-height: 44px; padding: 5px 10px; }
+.touch-layout #beginner-tip { top: calc(var(--header) + 8px); right: max(8px, env(safe-area-inset-right)); width: min(280px, calc(100vw - 16px)); font-size: 11px; }
 .touch-layout { --header: calc(52px + env(safe-area-inset-top)); --battle-panel: min(42dvh, 330px); }
 .touch-layout #topbar { height: var(--header); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); gap: 8px; }
 .touch-layout .brand { font-size: 10px; }
@@ -76,6 +81,7 @@ button[aria-pressed="true"] { border-color: var(--gold); background: #576454; co
 .touch-layout.hud-collapsed #hud .selection-panel, .touch-layout.hud-collapsed #hud .command-panel { display: none; }
 .touch-layout.hud-collapsed #hud-collapse { transform: rotate(180deg); }
 @media (orientation: landscape) {
+  .touch-layout #beginner-tip { right: calc(var(--side-panel) + env(safe-area-inset-right) + 8px); max-width: calc(100vw - var(--side-panel) - 24px); }
   .touch-layout { --side-panel: min(34vw, 320px); }
   .touch-layout.in-match #world { bottom: 0; right: calc(var(--side-panel) + env(safe-area-inset-right)); }
   .touch-layout #hud { left: auto; top: var(--header); right: 0; width: calc(var(--side-panel) + env(safe-area-inset-right)); height: auto; padding-right: env(safe-area-inset-right); }
