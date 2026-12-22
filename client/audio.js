@@ -1,5 +1,40 @@
 const STORAGE = 'red-dragon-audio-v1';
 
+function heroicMusic(context) {
+  const rate = Math.min(context.sampleRate, 22050), beat = 60 / 84;
+  const buffer = context.createBuffer(1, Math.ceil(32 * beat * rate), rate), samples = buffer.getChannelData(0);
+  const note = (midi, at, beats, level, voice) => {
+    const frequency = 440 * 2 ** ((midi - 69) / 12), duration = beats * beat, start = Math.round(at * beat * rate);
+    for (let i = 0; i < Math.min(Math.ceil(duration * rate), samples.length - start); i++) {
+      const time = i / rate, phase = 2 * Math.PI * frequency * time;
+      const envelope = Math.min(1, time / 0.035, (duration - time) / 0.12);
+      const tone = voice === 'pluck' ? Math.sin(phase) * Math.exp(-time * 5) :
+        voice === 'lead' ? (Math.sin(phase) + 0.24 * Math.sin(phase * 2) + 0.08 * Math.sin(phase * 3)) :
+          (Math.sin(phase) + Math.sin(phase * 1.002)) * 0.5;
+      samples[start + i] += tone * Math.max(0, envelope) * level;
+    }
+  };
+  const chords = [[50, 57, 62, 65], [46, 53, 58, 62], [53, 60, 65, 69], [48, 55, 60, 64],
+    [43, 50, 55, 58], [50, 57, 62, 65], [46, 53, 58, 62], [45, 52, 57, 61]];
+  const melody = [[74, 77, 76, 69], [70, 74, 77, 74], [77, 81, 79, 77], [76, 72, 74, 76],
+    [79, 77, 74, 70], [74, 81, 77, 76], [77, 74, 70, 74], [73, 76, 69, 73]];
+  chords.forEach((chord, bar) => {
+    chord.forEach(pitch => note(pitch, bar * 4, 4, 0.035, 'pad'));
+    melody[bar].forEach((pitch, step) => note(pitch, bar * 4 + step, step === 3 ? 0.8 : 0.85, 0.18, 'lead'));
+    for (let step = 0; step < 8; step++) note(chord[step % chord.length] + 12, bar * 4 + step / 2, 0.4, 0.075, 'pluck');
+    for (let step = 0; step < 4; step++) {
+      note(chord[0] - 12, bar * 4 + step, 0.7, 0.1, 'pluck');
+      const start = Math.round((bar * 4 + step) * beat * rate);
+      for (let i = 0; i < Math.min(Math.ceil(rate * 0.16), samples.length - start); i++) {
+        const time = i / rate, envelope = Math.min(1, time / 0.006) * Math.exp(-time * 32);
+        const drum = step % 2 ? Math.sin(i * 12.9898) * Math.sin(i * 78.233) : Math.sin(2 * Math.PI * (70 * time + 2 * (1 - Math.exp(-time * 25))));
+        samples[start + i] += drum * envelope * 0.07;
+      }
+    }
+  });
+  return buffer;
+}
+
 export class Soundscape {
   constructor(onError) {
     this.onError = onError;
@@ -35,6 +70,9 @@ export class Soundscape {
       const ocean = this.context.createBufferSource(), filter = this.context.createBiquadFilter();
       ocean.buffer = buffer; ocean.loop = true; filter.type = 'lowpass'; filter.frequency.value = 380;
       ocean.connect(filter); filter.connect(this.master); ocean.start();
+      const music = this.context.createBufferSource(), musicGain = this.context.createGain();
+      music.buffer = heroicMusic(this.context); music.loop = true; musicGain.gain.value = 0.28;
+      music.connect(musicGain); musicGain.connect(this.master); music.start();
     }
     if (!this.context) return;
     const running = this.enabled && !document.hidden;

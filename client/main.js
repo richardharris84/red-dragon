@@ -198,7 +198,7 @@ $('sound-button').addEventListener('click', async () => {
   catch (error) { toast(`Audio unavailable: ${error.message}`); }
   finally { renderAudio(); }
 });
-function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute sound and ambience' : 'Enable sound and sea ambience'; }
+function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute music, sound and ambience' : 'Enable music, sound and ambience'; }
 renderAudio();
 function unlockAudio(event) {
   if (!event.isTrusted || event.target.closest?.('#sound-button')) return;

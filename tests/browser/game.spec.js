@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 function watchErrors(page) {
   const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
+  page.on('pageerror', error => { errors.push(error.message); console.error('Browser error:', error.message); });
   page.on('console', message => {
     if (message.type() === 'error' && /THREE.WebGLProgram|shader error|Error creating WebGL context/i.test(message.text())) errors.push(message.text());
   });
@@ -12,6 +12,17 @@ function watchErrors(page) {
 async function openGame(page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
+}
+async function expectHeaderFits(page) {
+  await expect(page.locator('#author-credit')).toBeVisible();
+  expect(await page.evaluate(() => {
+    const header = document.querySelector('#topbar').getBoundingClientRect();
+    const boxes = ['.branding', '#resources', '.top-actions'].map(selector => document.querySelector(selector))
+      .filter(element => element.getClientRects().length).map(element => element.getBoundingClientRect());
+    const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    return boxes.every((box, i) => box.left >= 0 && box.right <= innerWidth && box.top >= header.top && box.bottom <= header.bottom &&
+      boxes.slice(i + 1).every(other => !overlap(box, other)));
+  })).toBe(true);
 }
 async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate = null) {
   await openGame(page);
@@ -69,7 +80,7 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
         window.dragonPreview = scene;
       </script></body></html>`,
   }));
-  await page.goto('/dragon-preview');
+  await page.goto('/dragon-preview', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
     let loaded = false;
     window.dragonPreview?.models.get(-10)?.traverse(mesh => { if (mesh.material?.map?.image?.naturalWidth === 512) loaded = true; });
@@ -149,6 +160,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
+  await expectHeaderFits(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
   const mine = await resourcePoint(page);
@@ -177,15 +189,15 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.waitForFunction(tick => window.redDragon.state.tick > tick + 4, stopped.tick);
   expect(await page.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x)).toBeCloseTo(stopped.x, 1);
   await page.locator('#menu-button').click();
-  await expect(page.locator('#sound-button')).toHaveText('Mute sound and ambience');
+  await expect(page.locator('#sound-button')).toHaveText('Mute music, sound and ambience');
   await page.locator('#sound-button').click();
-  await expect(page.locator('#sound-button')).toHaveText('Enable sound and sea ambience');
+  await expect(page.locator('#sound-button')).toHaveText('Enable music, sound and ambience');
   await page.locator('#close-menu').click();
   const code = await page.locator('#menu-room').textContent();
   await page.reload();
   await page.locator('#quality').selectOption('low');
   await page.locator('#menu-button').click();
-  await expect(page.locator('#sound-button')).toHaveText('Enable sound and sea ambience');
+  await expect(page.locator('#sound-button')).toHaveText('Enable music, sound and ambience');
   await page.locator('#close-menu').click();
   await expect(page.locator('#player-name')).toHaveValue('Playtester');
   await page.locator('#player-name').fill('');
@@ -204,13 +216,18 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await page.addInitScript(() => {
     const NativeAudio = window.AudioContext;
     window.testAudioContexts = [];
+    window.testAudioSources = [];
     window.AudioContext = class extends NativeAudio {
       constructor(...args) { super(...args); window.testAudioContexts.push(this); }
+      createBufferSource() { const source = super.createBufferSource(); window.testAudioSources.push(source); return source; }
     };
   });
   await createSolo(page, 'ffa', true);
   expect(await page.evaluate(() => window.redDragon.room.slots.slice(1).map(slot => slot.difficulty))).toEqual(['easy', 'normal']);
   await expect.poll(() => page.evaluate(() => window.testAudioContexts.map(context => context.state))).toEqual(['running']);
+  const loops = await page.evaluate(() => window.testAudioSources.filter(source => source.loop).map(source => source.buffer.duration));
+  expect(loops).toHaveLength(2);
+  expect(loops.some(duration => duration > 20)).toBe(true);
   await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('#tip-text')).toContainText('Select one of your workers');
   expect(await page.locator('#tip-text').evaluate(element => {
@@ -251,6 +268,14 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   const sockets = [];
   page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/ws') sockets.push(socket.url()); });
   await openGame(page);
+  await expectHeaderFits(page);
+  await expect(page.locator('#author-credit')).toHaveText('Built by Richard Harris');
+  await expect(page.locator('#author-credit')).toHaveAttribute('href', 'https://github.com/richardharris84');
+  await expect(page.locator('#author-credit')).toHaveAttribute('target', '_blank');
+  await expect(page.locator('#author-credit')).toHaveAttribute('rel', 'noopener noreferrer');
+  await page.locator('.brand').focus();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#author-credit')).toBeFocused();
   await expect(page.locator('#player-name')).toHaveValue('');
   await page.locator('#create-button').click();
   await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
@@ -271,6 +296,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const page = await context.newPage(), errors = watchErrors(page);
   await createSolo(page, 'teams');
+  await expectHeaderFits(page);
   await selectWorker(page, true);
   await page.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(page);
@@ -294,6 +320,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   const controls = await page.locator('#touch-controls button').evaluateAll(buttons => buttons.map(button => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })));
   expect(controls.every(rect => rect.width >= 44 && rect.height >= 44)).toBe(true);
   await page.setViewportSize({ width: 844, height: 390 });
+  await expectHeaderFits(page);
   await expect(page.locator('#hud')).toBeVisible();
   expect(await tipFits()).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

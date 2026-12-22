@@ -33,7 +33,10 @@ export function attachCharacter(group, entity, withVision, onError) {
         (kind === 'mage' && /Staff/i.test(node.name));
       if (entity.kind === 'worker') node.visible = false;
     });
-    const bounds = new THREE.Box3().setFromObject(root), height = bounds.max.y - bounds.min.y;
+    root.updateMatrixWorld(true);
+    const bounds = new THREE.Box3();
+    root.traverse(node => { if (node.isSkinnedMesh) bounds.expandByObject(node); });
+    const height = bounds.max.y - bounds.min.y;
     if (!Number.isFinite(height) || height <= 0) throw new Error('Character has invalid dimensions.');
     const scale = (entity.kind === 'hero' ? 3.2 : entity.kind === 'worker' ? 2.3 : 2.6) / height;
     root.scale.setScalar(scale); root.position.y = -bounds.min.y * scale;

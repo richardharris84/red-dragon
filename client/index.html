@@ -10,7 +10,10 @@
 <body>
   <div id="world" aria-label="Island battlefield"></div>
   <header id="topbar">
-    <a class="brand" href="#" aria-label="Red Dragon Isles home"><span class="brand-mark">R</span><span>RED DRAGON <small>ISLES</small></span></a>
+    <div class="branding">
+      <a class="brand" href="#" aria-label="Red Dragon Isles home"><span class="brand-mark">R</span><span>RED DRAGON <small>ISLES</small></span></a>
+      <a id="author-credit" href="https://github.com/richardharris84" target="_blank" rel="noopener noreferrer">Built by Richard Harris</a>
+    </div>
     <div id="match-title">THREE CROWNS. ONE ISLAND.</div>
     <div id="resources" hidden></div>
     <div class="top-actions">
@@ -91,7 +94,7 @@
     <div class="eyebrow">THE WAYFARER'S FIELD GUIDE</div><h2>Make the island yours</h2>
     <p><b>Begin:</b> Select workers and right-click a visible gold deposit or tree. Hover or select a resource to see its type and remaining amount. Assigned resources are highlighted; the resource panel shows your selected workers' gathering orders and carried gold or lumber. Resources are credited when carried back to your Hearthhold.</p>
     <p><b>Beginner settings:</b> New computer slots default to Easy: four-second strategic decisions and no planned base raids for five simulation minutes. They can still defend and grow without an extra unit cap. Choose Normal in the lobby for the original AI. Human opponents and dragon strength are unchanged.</p>
-    <p><b>Tips and sound:</b> Occasional tips begin after ten active seconds, then no more than once every thirty active seconds. They track all main actions, not just your first building. Menu lets you hide or reset remembered progress. Sound and sea ambience start after your first interaction; Menu can mute them, and remembers your preference.</p>
+    <p><b>Tips and sound:</b> Occasional tips begin after ten active seconds, then no more than once every thirty active seconds. They track all main actions, not just your first building. Menu lets you hide or reset remembered progress. Original heroic fantasy music, sound and sea ambience start after your first interaction; Menu can mute them together, and remembers your preference. Audio pauses in hidden tabs.</p>
     <p><b>Artwork:</b> Original island and dragon artwork, with adapted CC0 KayKit Adventurers characters by Kay Lousberg. Low graphics reduces scenery and disables shadows. Your system's reduced-motion preference stops the introductory camera drift.</p>
     <p><b>Build:</b> Select a worker, choose a building, then click clear, explored land. Build an Armory for armies and Lodges for supply. Workers must stay at the site.</p>
     <p><b>Command:</b> Click or drag to select. Shift adds to selection. Right-click moves, gathers, attacks, or picks up an item. A then click issues attack-move; S stops. Ctrl+1–9 saves a control group; 1–9 recalls it.</p>
@@ -108,7 +111,7 @@
     <h2>Campaign menu</h2><p id="menu-room"></p>
     <p>Closing this tab pauses an active match until you return. Keep your browser's local data to retain your reconnect key.</p>
     <button id="resign-button">Resign (during active play)</button>
-    <button id="sound-button">Mute sound and ambience</button>
+    <button id="sound-button">Mute music, sound and ambience</button>
     <p id="tips-progress"></p>
     <button id="tips-button">Hide beginner tips</button>
     <button id="tips-reset">Reset beginner tips and progress</button>

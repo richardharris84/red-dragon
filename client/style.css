@@ -9,6 +9,10 @@
 @media(max-width:760px){.overlay{flex-direction:column;align-items:center;justify-content:flex-start}.welcome-art{display:none}.setup{width:min(100%,390px)}#topbar{gap:9px;padding:0 9px}.brand{font-size:10px}.brand-mark{display:none}.top-actions{gap:4px}#connection{display:none}.top-actions button{font-size:9px;padding:6px}#quality{display:none}#resources{font-size:10px;gap:8px}#resources small{font-size:8px}#hud{grid-template-columns:155px 1fr;height:245px}.minimap-panel{display:none}.selection-panel{padding:10px}.command-panel{padding:10px}#slots{grid-template-columns:1fr}.lobby-panel{width:100%;padding:20px}.lobby-heading{display:block}.lobby-footer{flex-wrap:wrap}#toast{bottom:260px}}
 
 :root { --header: 64px; --battle-panel: 238px; }
+.branding { display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+#author-credit { color: var(--gold); font-size: 11px; white-space: nowrap; text-decoration: none; }
+#author-credit:hover { text-decoration: underline; }
+#author-credit:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 #order-mode { pointer-events: none; }
 #resource-info { position: fixed; top: calc(var(--header) + 12px); left: 12px; max-width: min(300px, calc(100vw - 24px)); padding: 10px 13px; background: #10272aee; border: 1px solid #8eac98; border-radius: 5px; z-index: 2; pointer-events: none; box-shadow: 0 4px 15px #0004; }
@@ -46,6 +50,8 @@ body.show-outcome #hud, body.show-outcome #touch-controls, body.show-outcome #ba
 .touch-layout { --header: calc(52px + env(safe-area-inset-top)); --battle-panel: min(42dvh, 330px); }
 .touch-layout #topbar { height: var(--header); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); gap: 8px; }
 .touch-layout .brand { font-size: 10px; }
+.touch-layout .branding { flex-direction: column; align-items: flex-start; gap: 1px; }
+.touch-layout #author-credit { font-size: 9px; }
 .touch-layout .brand-mark, .touch-layout #match-title, .touch-layout #connection { display: none; }
 .touch-layout .top-actions { gap: 3px; }
 .touch-layout .top-actions button { min-width: 44px; min-height: 44px; padding: 5px 7px; font-size: 10px; }

@@ -384,7 +384,7 @@ export class Battlefield {
     const root = new THREE.Group(); this.introRoot = root; this.scene.add(root);
     const hero = { id: -100, type: 'unit', kind: 'hero', archetype: 'warden', owner: 0, x: 43, z: 50, radius: 0.85 };
     const worker = { id: -101, type: 'unit', kind: 'worker', owner: 0, x: 47, z: 51, radius: 0.55 };
-    const drake = { id: -102, type: 'unit', kind: 'elder', owner: -1, x: 51, z: 39, radius: 3 };
+    const drake = { id: -102, type: 'unit', kind: 'elder', owner: -1, x: 47, z: 39, radius: 3 };
     const keep = { id: -103, type: 'building', kind: 'keep', owner: 0, x: 35, z: 38, radius: 3 };
     this.showcaseModels = [hero, worker, drake, keep].map(entity => {
       const model = makeEntity(entity, this.onError);
@@ -401,7 +401,9 @@ export class Battlefield {
     const transform = new THREE.Object3D();
     for (let i = 0; i < 320; i++) {
       const angle = i * 2.399963, radius = 16 + (i * 13.37 % 17);
-      const x = 48 + Math.cos(angle) * radius, z = 42 + Math.sin(angle) * radius;
+      const x = 48 + Math.cos(angle) * radius;
+      let z = 42 + Math.sin(angle) * radius;
+      if (z > 48 && x > 30 && x < 70) z = 32 - (z - 48);
       const scale = 0.65 + (i * 0.373 % 0.9);
       transform.position.set(x, surfaceHeight(x, z) + 1.2 * scale, z); transform.scale.setScalar(scale); transform.updateMatrix(); trunks.setMatrixAt(i, transform.matrix);
       transform.position.y = surfaceHeight(x, z) + 3.8 * scale; transform.updateMatrix(); crowns.setMatrixAt(i, transform.matrix);
@@ -501,6 +503,9 @@ export class Battlefield {
   hit(point, touch = false) {
     if (!this.view || !point) return null;
     for (const intersection of this.ray.intersectObjects(this.entityRoot.children, true)) {
+      let visible = intersection.object;
+      while (visible && visible.visible && visible !== this.entityRoot) visible = visible.parent;
+      if (visible && !visible.visible) continue;
       let model = intersection.object;
       while (model && !model.userData.entity && !model.userData.item) model = model.parent;
       if (model?.userData.entity && !model.userData.entity.remembered) return model.userData.entity;
@@ -559,7 +564,7 @@ export class Battlefield {
       const orbit = Math.sin(time * 0.055) * 0.12;
       const aspect = this.camera.aspect;
       this.camera.position.set(58 + Math.sin(orbit) * 24, 10 + Math.sin(time * 0.08) * 0.25, aspect < 1 ? 76 : 66);
-      this.camera.lookAt(46, 3.5, 43); this.camera.updateMatrixWorld(); return;
+      this.camera.lookAt(43, 3.5, 43); this.camera.updateMatrixWorld(); return;
     }
     this.camera.position.set(this.target.x, this.zoom * 1.15, this.target.z + this.zoom * 0.9);
     this.camera.lookAt(this.target); this.camera.updateMatrixWorld();
@@ -582,6 +587,7 @@ export class Battlefield {
     if (this.view) { this.target.x += this.edge.x * speed; this.target.z += this.edge.z * speed; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, 94); this.target.z = THREE.MathUtils.clamp(this.target.z, 2, 94);
     this.updateCamera();
+    if (this.ghost.visible) this.ghost.position.y = surfaceHeight(this.ghost.position.x, this.ghost.position.z) + 0.35;
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
