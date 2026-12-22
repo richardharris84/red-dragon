@@ -9,7 +9,7 @@ export const TRADER = { x: 48, z: 63 };
 export const BUILDINGS = {
   keep: { name: 'Hearthhold', gold: 320, lumber: 100, hp: 1700, radius: 3, time: 30, sight: 17, supply: 12, trains: ['worker'], description: 'Resource drop-off. Trains workers and researches army upgrades.' },
   lodge: { name: 'Wayfarer Lodge', gold: 80, lumber: 40, hp: 550, radius: 2, time: 12, sight: 11, supply: 12, trains: [], description: 'Provides 12 supply, up to 60 total.' },
-  barracks: { name: 'Ember Foundry', gold: 150, lumber: 70, hp: 950, radius: 2.5, time: 18, sight: 13, supply: 0, trains: ['guard', 'ranger', 'ram', 'mender'], description: 'Trains frontline, ranged, siege and support units.' },
+  barracks: { name: 'Armory', gold: 150, lumber: 70, hp: 950, radius: 2.5, time: 18, sight: 13, supply: 0, trains: ['guard', 'ranger', 'ram', 'mender'], description: 'Trains frontline, ranged, siege and support units.' },
   sanctuary: { name: 'Oath Sanctuary', gold: 160, lumber: 80, hp: 850, radius: 2.5, time: 20, sight: 13, supply: 0, trains: ['hero'], description: 'Revives your fallen hero.' },
   tower: { name: 'Beacon Tower', gold: 120, lumber: 70, hp: 700, radius: 1.5, time: 15, sight: 18, supply: 0, range: 13, damage: 22, cooldown: 1.3, description: 'A ranged defense that reveals nearby enemies.' },
 };

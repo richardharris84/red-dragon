@@ -38,14 +38,14 @@ async function selectWorker(page, touch = false) {
   else await page.mouse.click(point.x, point.y);
   await expect(page.locator('#selection-summary h3')).toContainText('Wayfarer');
 }
-async function goldPoint(page) {
-  const point = await page.evaluate(() => {
+async function resourcePoint(page, kind = 'gold') {
+  const point = await page.evaluate(kind => {
     const { state, screenPoint } = window.redDragon;
     const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
     const distance = e => Math.hypot(e.x - worker.x, e.z - worker.z);
-    const mine = state.entities.filter(e => e.kind === 'gold').sort((a, b) => distance(a) - distance(b))[0];
+    const mine = state.entities.filter(e => e.type === 'resource' && e.kind === kind).sort((a, b) => distance(a) - distance(b))[0];
     return screenPoint(mine.id);
-  });
+  }, kind);
   expect(await page.evaluate(p => document.elementFromPoint(p.x, p.y) === document.querySelector('#world canvas'), point)).toBe(true);
   return point;
 }
@@ -101,13 +101,31 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await createSolo(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
-  const mine = await goldPoint(page);
+  const mine = await resourcePoint(page);
+  await page.mouse.move(mine.x, mine.y);
+  await expect(page.locator('#resource-info strong')).toHaveText('Gold deposit');
+  await expect(page.locator('#resource-info')).toContainText('gold remaining');
   await page.mouse.click(mine.x, mine.y, { button: 'right' });
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
+  await expect(page.locator('#resource-info')).toContainText('Gold: 1 worker');
+  await expect(page.locator('#resource-info')).toContainText('carrying');
+  await page.screenshot({ path: test.info().outputPath('resource-assignment.png') });
+  const tree = await resourcePoint(page, 'lumber');
+  await page.mouse.move(tree.x, tree.y);
+  await expect(page.locator('#resource-info strong')).toHaveText('Timber grove');
+  await expect(page.locator('#resource-info')).toContainText('lumber remaining');
   await page.keyboard.press('Space');
   await expect(page.locator('#selection-summary h3')).toContainText('Ashwarden');
+  await expect(page.locator('#resource-info')).toBeHidden();
   await page.locator('[data-action="learn:0"]').click();
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'hero' && e.skills[0] === 1));
+  const heroX = await page.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x);
+  await page.mouse.move(1438, 350);
+  await page.waitForFunction(x => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x < x - 20, heroX);
+  await page.mouse.move(720, 350);
+  const stopped = await page.evaluate(() => ({ tick: window.redDragon.state.tick, x: window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x }));
+  await page.waitForFunction(tick => window.redDragon.state.tick > tick + 4, stopped.tick);
+  expect(await page.evaluate(() => window.redDragon.screenPoint(window.redDragon.state.entities.find(e => e.owner === 0 && e.kind === 'hero').id).x)).toBeCloseTo(stopped.x, 1);
   await page.locator('#menu-button').click();
   await page.locator('#sound-button').click();
   await expect(page.locator('#sound-button')).toHaveText('Mute sound and ambience');
@@ -117,6 +135,8 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   const code = await page.locator('#menu-room').textContent();
   await page.reload();
   await page.locator('#quality').selectOption('low');
+  await expect(page.locator('#player-name')).toHaveValue('Playtester');
+  await page.locator('#player-name').fill('');
   await page.locator('#resume-button').click();
   await expect(page.locator('#hud')).toBeVisible();
   await page.waitForFunction(() => window.redDragon?.state && !window.redDragon.room.paused);
@@ -125,13 +145,34 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await page.screenshot({ path: 'test-results/desktop-playable.png' });
   console.log('Desktop frame sample:', await page.evaluate(() => window.redDragon.performance()));
 });
+
+test('requires a new commander name, remembers it, and offers GitHub issue reporting', async ({ page }) => {
+  const sockets = [];
+  page.on('websocket', socket => sockets.push(socket.url()));
+  await openGame(page);
+  await expect(page.locator('#player-name')).toHaveValue('');
+  await page.locator('#create-button').click();
+  await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
+  await page.locator('#player-name').fill('   ');
+  await page.locator('#join-button').click();
+  await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
+  expect(sockets).toEqual([]);
+  await page.locator('#player-name').fill('Captain Rowan');
+  await page.locator('#player-name').press('Tab');
+  await page.reload();
+  await expect(page.locator('#player-name')).toHaveValue('Captain Rowan');
+  await expect(page.locator('#report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
+  await page.locator('#menu-button').click();
+  await expect(page.locator('#menu-report-issue')).toBeVisible();
+  await expect(page.locator('#menu-report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
+});
 test('portrait touch selection, commands, minimap and landscape parity', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const page = await context.newPage(), errors = watchErrors(page);
   await createSolo(page, 'teams');
   await selectWorker(page, true);
   await page.locator('[data-quick="command"]').tap();
-  const mine = await goldPoint(page);
+  const mine = await resourcePoint(page);
   await page.touchscreen.tap(mine.x, mine.y);
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
   await page.locator('[data-quick="map"]').tap();
@@ -183,7 +224,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   await guest.locator('[data-quick="workers"]').tap();
   await expect(guest.locator('#selection-summary h3')).toContainText('Wayfarer');
   await guest.locator('[data-quick="command"]').tap();
-  const mine = await goldPoint(guest);
+  const mine = await resourcePoint(guest);
   await guest.touchscreen.tap(mine.x, mine.y);
   await guest.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 1 && e.kind === 'worker' && e.order?.action === 'gather'));
   const storageState = await mobile.storageState();

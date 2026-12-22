@@ -23,6 +23,8 @@ npm run dev
 
 Open <http://127.0.0.1:5173>. Create a room, change unused slots to **Computer (AI)**, click **Ready**, then **Set sail**. All three slots must be filled. Other people can join the same server with the room code before the match starts.
 
+Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
+
 The local defaults bind to loopback. A phone cannot reach your computer through its own `localhost`. Use an approved HTTPS frontend and WSS server deployment for internet/mobile multiplayer.
 
 ## Modes and controls
@@ -34,7 +36,9 @@ The local defaults bind to loopback. A phone cannot reach your computer through 
 
 ### Desktop
 
-Click or drag to select; Shift adds units. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Arrows or middle-drag pan; wheel zooms; **Space** finds your hero. WASD pans when nothing is selected.
+Click or drag to select; Shift adds units. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse to the game window's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling stops while dragging, using dialogs, losing focus, or leaving the browser window. WASD pans when nothing is selected.
+
+Hover or select a gold deposit or tree to see its resource type, remaining amount and your assigned worker count. Selected workers' gathering targets are ringed in gold or green, and the resource panel separates gold/lumber assignments and carried amounts. Resources enter your treasury only when delivered to a Hearthhold. The Armory trains your combat units.
 
 Construction requires clear ground, including no units under the footprint. To resume an interrupted building, select workers and right-click it (or use **Command** then tap on touch).
 

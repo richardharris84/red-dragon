@@ -11,6 +11,14 @@
 :root { --header: 64px; --battle-panel: 238px; }
 body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 #order-mode { pointer-events: none; }
+#resource-info { position: fixed; top: calc(var(--header) + 12px); left: 12px; max-width: min(300px, calc(100vw - 24px)); padding: 10px 13px; background: #10272aee; border: 1px solid #8eac98; border-radius: 5px; z-index: 2; pointer-events: none; box-shadow: 0 4px 15px #0004; }
+#resource-info strong { display: block; color: #b7e5c4; font-size: 13px; }
+#resource-info[data-kind="gold"] { border-color: #d7ae5c; }
+#resource-info[data-kind="gold"] strong { color: #f0cd7a; }
+#resource-info span { display: block; margin-top: 4px; font-size: 11px; color: #d6e0d2; }
+.issue-link { display: block; min-height: 44px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px; color: var(--gold); font-size: 12px; text-align: center; text-decoration: none; }
+.issue-link:hover, .issue-link:focus-visible { background: #3a5255; border-color: var(--gold); }
+.issue-link small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
 #hud-tabs, #touch-controls { display: none; }
 button[aria-pressed="true"] { border-color: var(--gold); background: #576454; color: #fff1ca; }
 #drop-item { padding: 8px; margin-top: 6px; font-size: 11px; }

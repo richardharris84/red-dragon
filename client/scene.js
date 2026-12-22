@@ -208,9 +208,10 @@ function makeEntity(e) {
       box(arms[0], [0.6, 0.85, 0.22], [-0.13, -0.3, 0.3], color);
     }
   }
+  const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
+  if (e.type === 'resource') ring.material.color.set(e.kind === 'gold' ? '#f5cb68' : '#71dba6');
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
   if (e.type !== 'resource') {
-    const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
     const bar = new THREE.Group();
     const height = e.type === 'building' ? 7 : e.kind === 'elder' ? 7.2 : e.kind === 'dragon' ? 5.3 : e.kind === 'hero' ? 4.2 : 3.3;
     bar.position.y = height;
@@ -224,7 +225,7 @@ function makeEntity(e) {
 export class Battlefield {
   constructor(container, onError) {
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null;
-    this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.frameTimes = [];
+    this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
     this.scene.fog = new THREE.Fog('#24494f', 100, 230);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 350);
@@ -301,7 +302,7 @@ export class Battlefield {
     ];
     for (let i = 0; i < 40; i++) {
       const a = i * 2.3999, r = 23 + i % 3 * 5;
-      examples.push({ id: -20 - i, type: 'resource', kind: 'lumber', owner: -1, x: 48 + Math.cos(a) * r, z: 48 + Math.sin(a) * r });
+      examples.push({ id: -20 - i, type: 'resource', kind: 'lumber', owner: -1, radius: 0.8, x: 48 + Math.cos(a) * r, z: 48 + Math.sin(a) * r });
     }
     for (const e of examples) { const model = makeEntity(e); model.position.set(e.x, 0.2, e.z); this.entityRoot.add(model); this.models.set(e.id, model); }
     this.target.set(48, 0, 42); this.zoom = 77;
@@ -425,6 +426,7 @@ export class Battlefield {
     if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
     if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
     if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
+    if (this.view) { this.target.x += this.edge.x * speed; this.target.z += this.edge.z * speed; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, 94); this.target.z = THREE.MathUtils.clamp(this.target.z, 2, 94);
     this.updateCamera();
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;

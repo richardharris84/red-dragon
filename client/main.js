@@ -1,7 +1,7 @@
 import './style.css';
 import { Battlefield } from './scene.js';
 import { Connection } from './network.js';
-import { PointerInput } from './input.js';
+import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
 
@@ -12,15 +12,27 @@ function setMarkup(id, value) {
   if (markup.get(id) === value) return;
   $(id).innerHTML = value; markup.set(id, value);
 }
-let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null;
+let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null;
+const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
 const input = new PointerInput();
 const sound = new Soundscape();
 const groups = new Map();
+const commanderNameKey = 'red-dragon-commander-name-v1';
 function toast(message) {
   $('toast').textContent = message; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6500);
 }
 const scene = new Battlefield($('world'), toast);
+try { $('player-name').value = localStorage.getItem(commanderNameKey) || ''; }
+catch { toast('Your saved commander name could not be read. Enter a name to continue.'); }
+function rememberCommanderName(name) {
+  try { localStorage.setItem(commanderNameKey, name); }
+  catch { toast('Your commander name could not be remembered. You can still play, but may need to enter it next time.'); }
+}
+$('player-name').addEventListener('change', () => {
+  const name = $('player-name').value.trim();
+  if (name) rememberCommanderName(name);
+});
 const connection = new Connection(receive, (status, live) => {
   $('connection').classList.toggle('live', live);
   $('connection').replaceChildren(Object.assign(document.createElement('i'), {}), document.createTextNode(` ${status}`));
@@ -42,10 +54,13 @@ function describeHero() { $('hero-description').textContent = HEROES[$('hero-sel
 describeHero(); $('hero-select').addEventListener('change', describeHero);
 async function enter(type) {
   $('setup-error').textContent = '';
-  const name = $('player-name').value.trim(), hero = $('hero-select').value;
-  if (!name) { toast('Enter a commander name.'); return; }
   try {
     if (type === 'resume') { await connection.reconnect(); return; }
+    const name = $('player-name').value.trim(), hero = $('hero-select').value;
+    if (!name) {
+      $('setup-error').textContent = 'Enter a commander name.'; $('player-name').focus();
+      toast('Enter a commander name.'); return;
+    }
     if (connection.session) {
       toast('You already have a saved room. Reconnect and explicitly abandon or leave it before creating another.');
       return;
@@ -70,6 +85,7 @@ function receive(message) {
   if (message.type === 'session') { $('resume-button').hidden = false; $('forget-button').hidden = false; }
   if (message.type === 'left' || message.type === 'abandoned') {
     room = null; view = null; selected = [];
+    hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
     $('match-title').hidden = false; $('battle-banner').hidden = true; $('resume-button').hidden = true;
     $('forget-button').hidden = true; $('touch-controls').hidden = true;
@@ -80,6 +96,8 @@ function receive(message) {
   }
   if (message.type !== 'lobby' && message.type !== 'state') return;
   room = message.room;
+  const commanderName = room.slots[room.you].name;
+  if ($('player-name').value !== commanderName) { $('player-name').value = commanderName; rememberCommanderName(commanderName); }
   $('welcome').hidden = true;
   $('lobby').hidden = message.type !== 'lobby';
   $('hud').hidden = message.type !== 'state';
@@ -169,6 +187,30 @@ function select(ids) {
 }
 function selectedEntities() { return view ? selected.map(id => view.entities.find(e => e.id === id)).filter(Boolean) : []; }
 function selectedUnits() { return selectedEntities().filter(e => e.owner === view.you && e.type === 'unit'); }
+function renderResources() {
+  const workers = selectedEntities().filter(e => e.owner === view.you && e.kind === 'worker');
+  const gathering = workers.filter(e => e.order?.action === 'gather');
+  const resources = view?.entities.filter(e => e.type === 'resource' && !e.remembered) || [];
+  const targets = resources.filter(e => gathering.some(worker => worker.order.target === e.id));
+  const hovered = resources.find(e => e.id === hoveredResource);
+  const resource = hovered || selectedEntities().find(e => e.type === 'resource') || targets[0];
+  scene.setSelection([...selected, ...targets.map(e => e.id), ...(hovered ? [hovered.id] : [])]);
+  $('resource-info').hidden = !resource && !gathering.length;
+  if (!resource && !gathering.length) return;
+  const summary = ['gold', 'lumber'].flatMap(kind => {
+    const assigned = gathering.filter(worker => resources.find(e => e.id === worker.order.target)?.kind === kind);
+    const carried = workers.reduce((sum, worker) => sum + (worker.carry?.kind === kind ? worker.carry.amount : 0), 0);
+    if (!assigned.length && !carried) return [];
+    return [`${kind === 'gold' ? 'Gold' : 'Lumber'}: ${assigned.length} worker${assigned.length === 1 ? '' : 's'} · carrying ${Math.floor(carried)}`];
+  });
+  const count = resource ? view.entities.filter(e => e.owner === view.you && e.kind === 'worker' && e.order?.action === 'gather' && e.order.target === resource.id).length : 0;
+  $('resource-info').dataset.kind = resource?.kind || '';
+  setMarkup('resource-info', `<strong>${resource ? resourceNames[resource.kind] : 'Gathering orders'}</strong>
+    ${resource ? `<span>${Math.floor(resource.amount).toLocaleString('en-US')} ${resource.kind} remaining · ${count} of your workers assigned</span>` : ''}
+    ${!resource && gathering.length ? '<span>Assigned resource is outside current vision.</span>' : ''}
+    ${summary.length ? `<span>${summary.join(' / ')}</span>` : ''}
+    <span>${gathering.length ? 'Carried resources are credited at your Hearthhold.' : workers.length ? 'Right-click to gather, or use Command on touch.' : 'Select workers, then right-click or Command-tap to gather.'}</span>`);
+}
 function setMode(value) {
   mode = value;
   $('order-mode').hidden = !mode;
@@ -182,6 +224,7 @@ function command(value) {
 }
 function renderSelection() {
   if (!view) return;
+  renderResources();
   $('drop-item').hidden = true;
   const entities = selectedEntities(), e = entities[0];
   const own = e?.owner === view.you;
@@ -191,7 +234,7 @@ function renderSelection() {
     setMarkup('selection-list', ''); setMarkup('inventory', ''); setMarkup('commands', '');
     return;
   }
-  const name = e.kind === 'hero' ? HEROES[e.archetype].name : (BUILDINGS[e.kind] || UNITS[e.kind] || { name: e.kind === 'gold' ? 'Gold deposit' : 'Timber grove' }).name;
+  const name = e.kind === 'hero' ? HEROES[e.archetype].name : (BUILDINGS[e.kind] || UNITS[e.kind] || { name: resourceNames[e.kind] }).name;
   $('selection-summary').innerHTML = `<h3>${safe(name)} ${e.kind === 'hero' ? `<small>· Level ${e.level}</small>` : entities.length > 1 ? `<small>+${entities.length - 1}</small>` : ''}</h3>
     <p>${e.type === 'resource' ? `${Math.floor(e.amount)} ${e.kind} remaining` : `${Math.ceil(e.hp)} / ${e.maxHp} health ${e.construction ? `· Building: ${Math.ceil(e.construction)}s` : ''}`}${e.remembered ? ' · Last seen, not live' : ''}</p>
     ${e.type !== 'resource' ? `<div class="meter"><i style="width:${Math.max(0, e.hp / e.maxHp * 100)}%"></i></div>` : ''}
@@ -264,6 +307,11 @@ canvas.addEventListener('pointerdown', event => {
 });
 canvas.addEventListener('pointermove', event => {
   const point = scene.point(event);
+  if (view && point && event.pointerType === 'mouse' && !event.buttons) {
+    const hit = scene.hit(point), id = hit?.type === 'resource' ? hit.id : null;
+    if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
+    canvas.style.cursor = id === null ? '' : 'pointer';
+  }
   if (mode?.action === 'build' && point) scene.ghost.position.set(point.x, 0.5, point.z);
   const gesture = input.move(event);
   if (gesture?.type === 'pan') scene.panPixels(gesture.dx, gesture.dy);
@@ -320,10 +368,24 @@ canvas.addEventListener('pointerup', event => {
     select(hit?.type ? [...(gesture.additive ? selected : []), hit.id] : []);
   }
 });
-function cancelGesture() { input.reset(); $('selection-box').hidden = true; scene.keys.clear(); }
+function clearResourceHover() {
+  canvas.style.cursor = '';
+  if (hoveredResource !== null) { hoveredResource = null; renderResources(); }
+}
+function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
+window.addEventListener('pointermove', event => {
+  const active = view && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
+  scene.edge = active ? edgePan(event, innerWidth, innerHeight) : { x: 0, z: 0 };
+  if (scene.edge.x || scene.edge.z) clearResourceHover();
+});
+window.addEventListener('pointerdown', stopEdgePan);
+window.addEventListener('pointerout', event => { if (!event.relatedTarget) stopEdgePan(); });
+canvas.addEventListener('pointerleave', clearResourceHover);
+function cancelGesture() { input.reset(); $('selection-box').hidden = true; scene.keys.clear(); stopEdgePan(); clearResourceHover(); }
 canvas.addEventListener('pointercancel', cancelGesture);
 canvas.addEventListener('lostpointercapture', event => { if (input.pointers.has(event.pointerId)) cancelGesture(); });
 window.addEventListener('keydown', event => {
+  stopEdgePan(); clearResourceHover();
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName) || document.querySelector('dialog[open]')) return;
   if (!view || !$('welcome').hidden || !$('lobby').hidden) return;
   const key = event.key.toLowerCase(), units = selectedUnits(), first = selectedEntities()[0];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PointerInput } from '../client/input.js';
+import { PointerInput, edgePan } from '../client/input.js';
 
 const pointer = (id, x, y, extra = {}) => ({ pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0, shiftKey: false, ...extra });
 describe('unified touch and mouse input', () => {
@@ -10,6 +10,24 @@ describe('unified touch and mouse input', () => {
     input.down(pointer(1, 10, 10), 'command');
     expect(input.move(pointer(1, 50, 20))).toMatchObject({ type: 'pan' });
     expect(input.up(pointer(1, 50, 20))).toBe(null);
+  });
+
+  describe('desktop edge scrolling', () => {
+    const mouse = (x, y, extra = {}) => ({ clientX: x, clientY: y, pointerType: 'mouse', buttons: 0, ...extra });
+    it.each([
+      [1, 400, -1, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
+    ])('pans at viewport edges, not in the center (%i, %i)', (x, y, dx, dz) => {
+      expect(edgePan(mouse(x, y), 1000, 800)).toEqual({ x: dx, z: dz });
+    });
+    it('keeps diagonal scrolling at the same speed', () => {
+      const direction = edgePan(mouse(1, 1), 1000, 800);
+      expect(direction.x).toBeLessThan(0); expect(direction.z).toBeLessThan(0);
+      expect(Math.hypot(direction.x, direction.z)).toBeCloseTo(1);
+    });
+    it('ignores touch, dragging, and positions outside the window', () => {
+      for (const event of [mouse(1, 1, { pointerType: 'touch' }), mouse(1, 1, { buttons: 1 }), mouse(-1, 1), mouse(1000, 1)])
+        expect(edgePan(event, 1000, 800)).toEqual({ x: 0, z: 0 });
+    });
   });
   it('never sends a tap after either finger of a pinch releases', () => {
     const input = new PointerInput();

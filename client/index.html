@@ -33,7 +33,7 @@
       <div class="eyebrow">YOUR NEXT CAMPAIGN</div>
       <h2>Gather your company</h2>
       <p class="muted">Three rivals. A contested shore. Your story.</p>
-      <label>Commander name <input id="player-name" value="Wayfarer" maxlength="24" autocomplete="nickname"></label>
+      <label>Commander name (required) <input id="player-name" maxlength="24" autocomplete="nickname" required></label>
       <label>Your oathbound hero <select id="hero-select"><option value="warden">Ashwarden — Vanguard</option><option value="mage">Cinderweaver — Spellcaster</option><option value="tide">Tidekeeper — Support</option></select></label>
       <p id="hero-description" class="hero-description"></p>
       <label>Battle format <select id="mode"><option value="ffa">Three-way free-for-all · 1v1v1</option><option value="teams">Unequal alliances · 2v1</option></select></label>
@@ -44,6 +44,7 @@
       <button id="forget-button" class="quiet wide" hidden>Forget saved connection</button>
       <details class="server-settings"><summary>Connection settings</summary><label>Game server (WebSocket URL)<input id="server-url" spellcheck="false" aria-label="Game server URL"></label><p class="muted">The Pages site needs a running game server. All matches, including AI practice, use it.</p></details>
       <p id="setup-error" role="alert"></p>
+      <a id="report-issue" class="issue-link" href="https://github.com/richardharris84/red-dragon/issues/new" target="_blank" rel="noopener noreferrer">Report an issue on GitHub<small>GitHub sign-in required · opens a new tab</small></a>
     </section>
   </main>
   <section id="lobby" class="overlay" hidden>
@@ -59,6 +60,7 @@
   <div id="battle-banner" hidden aria-live="polite"></div>
   <div id="order-mode" hidden></div>
   <div id="selection-box" hidden></div>
+  <aside id="resource-info" aria-label="Resource information" hidden></aside>
   <nav id="touch-controls" aria-label="Touch battlefield controls" hidden>
     <button data-quick="command">Command</button><button data-quick="selectArea">Select area</button>
     <button data-quick="army">Army</button><button data-quick="workers">Workers</button>
@@ -78,10 +80,10 @@
   <div id="toast" role="status" hidden></div>
   <dialog id="help">
     <div class="eyebrow">THE WAYFARER'S FIELD GUIDE</div><h2>Make the island yours</h2>
-    <p><b>Begin:</b> Select workers and right-click a visible gold deposit or tree. Resources are carried back to your Hearthhold.</p>
-    <p><b>Build:</b> Select a worker, choose a building, then click clear, explored land. Build an Ember Foundry for armies and Lodges for supply. Workers must stay at the site.</p>
+    <p><b>Begin:</b> Select workers and right-click a visible gold deposit or tree. Hover or select a resource to see its type and remaining amount. Assigned resources are highlighted; the resource panel shows your selected workers' gathering orders and carried gold or lumber. Resources are credited when carried back to your Hearthhold.</p>
+    <p><b>Build:</b> Select a worker, choose a building, then click clear, explored land. Build an Armory for armies and Lodges for supply. Workers must stay at the site.</p>
     <p><b>Command:</b> Click or drag to select. Shift adds to selection. Right-click moves, gathers, attacks, or picks up an item. A then click issues attack-move; S stops. Ctrl+1–9 saves a control group; 1–9 recalls it.</p>
-    <p><b>Camera:</b> Arrows or middle-drag to pan, wheel to zoom, minimap to jump. WASD also pans when nothing is selected. Space centers your hero. Escape cancels a targeting mode.</p>
+    <p><b>Camera:</b> Move the mouse to the game window's edges to scroll. Arrows or middle-drag also pan, wheel zooms, and the minimap jumps. Edge scrolling stops while dragging, using dialogs, or outside the window. WASD also pans when nothing is selected. Space centers your hero. Escape cancels a targeting mode.</p>
     <p><b>Touch:</b> Tap to select, drag to pan, pinch to zoom. Command makes your next tap move, attack, gather or pick up an item. Select Area changes a drag into army selection. Use the Hero/Workers/Army shortcuts and Map toggle. Both portrait and landscape are supported.</p>
     <p><b>Hero:</b> Choose skill upgrades with + buttons. Q/W/E/R target learned active skills. Earn experience in combat. Level 6 unlocks the ultimate. Your Sanctuary revives fallen heroes.</p>
     <p><b>Items:</b> Move near the central trader to buy equipment or consumables. Click an inventory slot to use a consumable; Shift-click to drop. Equipment applies passively. Fallen heroes drop carried items.</p>
@@ -95,6 +97,7 @@
     <p>Closing this tab pauses an active match until you return. Keep your browser's local data to retain your reconnect key.</p>
     <button id="resign-button">Resign (during active play)</button>
     <button id="sound-button">Enable sound and sea ambience</button>
+    <a id="menu-report-issue" class="issue-link" href="https://github.com/richardharris84/red-dragon/issues/new" target="_blank" rel="noopener noreferrer">Report an issue on GitHub<small>GitHub sign-in required · opens a new tab</small></a>
     <button id="abandon-button" class="danger">Permanently abandon match</button>
     <button id="close-menu" class="primary">Return</button>
   </dialog>
