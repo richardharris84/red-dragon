@@ -1,6 +1,6 @@
 const STORAGE = 'red-dragon-audio-v1';
 
-function heroicMusic(context) {
+async function heroicMusic(context) {
   const rate = Math.min(context.sampleRate, 22050), beat = 60 / 84;
   const buffer = context.createBuffer(1, Math.ceil(32 * beat * rate), rate), samples = buffer.getChannelData(0);
   const note = (midi, at, beats, level, voice) => {
@@ -18,7 +18,8 @@ function heroicMusic(context) {
     [43, 50, 55, 58], [50, 57, 62, 65], [46, 53, 58, 62], [45, 52, 57, 61]];
   const melody = [[74, 77, 76, 69], [70, 74, 77, 74], [77, 81, 79, 77], [76, 72, 74, 76],
     [79, 77, 74, 70], [74, 81, 77, 76], [77, 74, 70, 74], [73, 76, 69, 73]];
-  chords.forEach((chord, bar) => {
+  for (const [bar, chord] of chords.entries()) {
+    await new Promise(resolve => setTimeout(resolve, 0));
     chord.forEach(pitch => note(pitch, bar * 4, 4, 0.035, 'pad'));
     melody[bar].forEach((pitch, step) => note(pitch, bar * 4 + step, step === 3 ? 0.8 : 0.85, 0.18, 'lead'));
     for (let step = 0; step < 8; step++) note(chord[step % chord.length] + 12, bar * 4 + step / 2, 0.4, 0.075, 'pluck');
@@ -31,7 +32,7 @@ function heroicMusic(context) {
         samples[start + i] += drum * envelope * 0.07;
       }
     }
-  });
+  }
   return buffer;
 }
 
@@ -70,13 +71,16 @@ export class Soundscape {
       const ocean = this.context.createBufferSource(), filter = this.context.createBiquadFilter();
       ocean.buffer = buffer; ocean.loop = true; filter.type = 'lowpass'; filter.frequency.value = 380;
       ocean.connect(filter); filter.connect(this.master); ocean.start();
-      const music = this.context.createBufferSource(), musicGain = this.context.createGain();
-      music.buffer = heroicMusic(this.context); music.loop = true; musicGain.gain.value = 0.28;
-      music.connect(musicGain); musicGain.connect(this.master); music.start();
+      this.musicReady = heroicMusic(this.context).then(buffer => {
+        const music = this.context.createBufferSource(), musicGain = this.context.createGain();
+        music.buffer = buffer; music.loop = true; musicGain.gain.value = 0.28;
+        music.connect(musicGain); musicGain.connect(this.master); music.start();
+      });
     }
     if (!this.context) return;
     const running = this.enabled && !document.hidden;
     if (running) await this.context.resume(); else await this.context.suspend();
+    await this.musicReady;
     if (running !== (this.enabled && !document.hidden)) await this.sync();
   }
   play(kind) {

@@ -21,9 +21,19 @@ beforeEach(() => {
   Audio = vi.fn(function () { return context; });
   vi.stubGlobal('window', { AudioContext: Audio });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('default sound and sea ambience', () => {
+  it('yields the first interaction before composing music and never duplicates pending initialization', async () => {
+    vi.useFakeTimers();
+    const sound = new Soundscape(error);
+    const activation = sound.unlock();
+    await sound.unlock();
+    expect(context.createBufferSource).toHaveBeenCalledTimes(1);
+    await vi.runAllTimersAsync();
+    await activation;
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
+  });
   it('waits for activation, creates one ocean and music loop for rapid interactions, and obeys visibility', async () => {
     const sound = new Soundscape(error);
     expect(sound.enabled).toBe(true);
