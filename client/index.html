@@ -44,9 +44,26 @@
       <button id="forget-button" class="quiet wide" hidden>Forget saved connection</button>
       <details class="server-settings"><summary>Connection settings</summary><label>Game server (WebSocket URL)<input id="server-url" spellcheck="false" aria-label="Game server URL"></label><p class="muted">The Pages site needs a running game server. All matches, including AI practice, use it.</p></details>
       <p id="setup-error" role="alert"></p>
+      <button id="ask-josh-button" class="quiet wide">Ask Josh the Dragon</button>
       <a id="report-issue" class="issue-link" href="https://github.com/richardharris84/red-dragon/issues/new" target="_blank" rel="noopener noreferrer">Report an issue on GitHub<small>GitHub sign-in required · opens a new tab</small></a>
     </section>
   </main>
+  <dialog id="josh" aria-labelledby="josh-title">
+    <div class="eyebrow">WORDS FROM THE RED WINGS</div>
+    <h2 id="josh-title">Ask Josh the Dragon</h2>
+    <p class="muted">Ask a short question. Josh gives playful, rule-based advice, not AI answers. The server runs classic cowsay; replies time out after 10 seconds.</p>
+    <p class="muted">Josh remembers every unique reply, including a word from your question. Do not enter personal or sensitive information.</p>
+    <form id="josh-form">
+      <label for="josh-question">Your question</label>
+      <input id="josh-question" maxlength="240" required placeholder="How do I gather gold?" autocomplete="off">
+      <button id="josh-submit" type="submit" class="primary">Ask Josh</button>
+    </form>
+    <p id="josh-message" role="status" aria-live="polite"></p>
+    <p id="josh-error" role="alert"></p>
+    <pre id="josh-art" aria-hidden="true" hidden></pre>
+    <p class="muted"><a href="https://github.com/tnalpgge/rank-amateur-cowsay/tree/99058032db7cafbc507a3fbe8cae6be2d9f65ee3" target="_blank" rel="noopener noreferrer">Classic cowsay dragon source and GPLv3 license</a></p>
+    <button id="close-josh" class="quiet" type="button">Return to the island</button>
+  </dialog>
   <section id="lobby" class="overlay" hidden>
     <div class="panel lobby-panel">
       <div class="eyebrow">THE COMPANY ASSEMBLES</div>

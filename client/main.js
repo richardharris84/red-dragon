@@ -3,6 +3,7 @@ import { Battlefield } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
+import { askJosh } from './josh.js';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
 
@@ -25,6 +26,32 @@ function toast(message) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6500);
 }
 const scene = new Battlefield($('world'), toast);
+let joshRequest = null;
+$('ask-josh-button').addEventListener('click', () => $('josh').showModal());
+$('close-josh').addEventListener('click', () => $('josh').close());
+$('josh').addEventListener('close', () => joshRequest?.abort());
+$('josh-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (joshRequest) return;
+  const request = new AbortController();
+  joshRequest = request;
+  $('josh-submit').disabled = true; $('josh-form').setAttribute('aria-busy', 'true');
+  $('josh-error').textContent = ''; $('josh-art').hidden = true;
+  $('josh-message').textContent = 'Josh is thinking... Replies time out after 10 seconds.';
+  try {
+    const reply = await askJosh($('server-url').value.trim(), $('josh-question').value.trim(), request.signal);
+    if (!request.signal.aborted) {
+      $('josh-message').textContent = reply.message; $('josh-art').textContent = reply.art; $('josh-art').hidden = false;
+    }
+  } catch (error) {
+    $('josh-message').textContent = '';
+    if (!request.signal.aborted) $('josh-error').textContent = error.name === 'TimeoutError' || error.name === 'AbortError' ?
+      'Josh did not answer within 10 seconds. The server may be waking up; please try again.' : error instanceof TypeError ?
+        'Could not reach Josh. Check Connection settings; the server may be waking up or need an update.' : `Josh could not answer: ${error.message}`;
+  } finally {
+    joshRequest = null; $('josh-submit').disabled = false; $('josh-form').removeAttribute('aria-busy');
+  }
+});
 try { $('player-name').value = localStorage.getItem(commanderNameKey) || ''; }
 catch { toast('Your saved commander name could not be read. Enter a name to continue.'); }
 function rememberCommanderName(name) {

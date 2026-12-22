@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { MatchStore } from './store.js';
 import { GameService } from './service.js';
+import { createJoshHandler } from './josh.js';
 
 export async function startServer(options = {}) {
   const port = options.port ?? Number(process.env.PORT || 3001);
@@ -15,7 +16,9 @@ export async function startServer(options = {}) {
   if (!Number.isInteger(maxRooms) || maxRooms < 1) throw new Error('MAX_ROOMS must be a positive integer.');
   const store = new MatchStore(options.database ?? process.env.DATABASE_PATH ?? './data/matches.sqlite', maxRooms);
   const service = new GameService(store, options);
+  const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
   const http = createServer((request, response) => {
+    if (request.url === '/ask-josh') { void askJosh(request, response); return; }
     const healthy = ![...service.rooms.values()].some(room => room.fault);
     response.writeHead(request.url === '/healthz' ? (healthy ? 200 : 503) : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify(request.url === '/healthz' ? { ok: healthy, service: 'red-dragon-isles', version: 1 } : { error: 'Not found' }));

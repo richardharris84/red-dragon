@@ -4,7 +4,7 @@ services:
     runtime: node
     numInstances: 1
     autoDeployTrigger: 'off'
-    buildCommand: npm ci --omit=dev
+    buildCommand: npm ci --omit=dev && perl -c server/vendor/cowsay/cowsay
     startCommand: node server/index.js
     healthCheckPath: /healthz
     envVars:

@@ -9,6 +9,14 @@
 @media(max-width:760px){.overlay{flex-direction:column;align-items:center;justify-content:flex-start}.welcome-art{display:none}.setup{width:min(100%,390px)}#topbar{gap:9px;padding:0 9px}.brand{font-size:10px}.brand-mark{display:none}.top-actions{gap:4px}#connection{display:none}.top-actions button{font-size:9px;padding:6px}#quality{display:none}#resources{font-size:10px;gap:8px}#resources small{font-size:8px}#hud{grid-template-columns:155px 1fr;height:245px}.minimap-panel{display:none}.selection-panel{padding:10px}.command-panel{padding:10px}#slots{grid-template-columns:1fr}.lobby-panel{width:100%;padding:20px}.lobby-heading{display:block}.lobby-footer{flex-wrap:wrap}#toast{bottom:260px}}
 
 :root { --header: 64px; --battle-panel: 238px; }
+#ask-josh-button { margin-top: 12px; color: var(--gold); }
+#josh { width: min(680px, calc(100vw - 24px)); }
+#josh-form input { width: 100%; margin-bottom: 12px; }
+#josh-form button { min-height: 44px; margin-left: 0; }
+#josh-error { color: #ffb6a4; }
+#josh-art { max-width: 100%; max-height: 300px; overflow: auto; font: 11px/1.2 monospace; color: #f0c793; background: #102127; padding: 10px; }
+#josh-message { overflow-wrap: anywhere; }
+#josh a { color: var(--gold); }
 body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 #order-mode { pointer-events: none; }
 #resource-info { position: fixed; top: calc(var(--header) + 12px); left: 12px; max-width: min(300px, calc(100vw - 24px)); padding: 10px 13px; background: #10272aee; border: 1px solid #8eac98; border-radius: 5px; z-index: 2; pointer-events: none; box-shadow: 0 4px 15px #0004; }
