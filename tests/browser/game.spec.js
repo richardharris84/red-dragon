@@ -99,7 +99,9 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
   expect(await page.evaluate(() => window.renderErrors)).toEqual([]);
   expect(errors).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('dragon-preview.png') });
-  console.log('Dragon preview geometry:', await page.evaluate(() => window.dragonPreview.performance()));
+  const previewSample = await page.evaluate(() => window.dragonPreview.performance());
+  expect(previewSample.drawCalls).toBeLessThan(60);
+  console.log('Dragon preview geometry:', previewSample);
   await page.evaluate(() => {
     const units = ['worker', 'guard', 'ranger', 'mender', 'ram'].map((kind, i) => ({
       id: i + 1, type: 'unit', kind, owner: 0, x: 40 + i * 4, z: 46, radius: 0.7,

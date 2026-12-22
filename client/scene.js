@@ -4,6 +4,7 @@ import { paintedGround, paintedWater } from './textures.js';
 import dragonSkinUrl from './assets/dragon-scales.jpg';
 import { attachCharacter, animateCharacter, releaseCharacter } from './characters.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceHeight } from './terrain.js';
 
 const materials = new Map(), geometries = new Map();
@@ -42,6 +43,31 @@ function material(color, options = {}) {
   return materials.get(key);
 }
 function geometry(key, make) { if (!geometries.has(key)) geometries.set(key, make()); return geometries.get(key); }
+function batchStaticMeshes(group, key) {
+  const batches = new Map();
+  for (const mesh of group.children) {
+    if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || mesh === group.userData.banner) continue;
+    const batch = batches.get(mesh.material) || [];
+    batch.push(mesh); batches.set(mesh.material, batch);
+  }
+  for (const [material, meshes] of batches) {
+    if (meshes.length < 2) continue;
+    const merged = geometry(`${key}:${material.uuid}`, () => {
+      const parts = meshes.map(mesh => {
+        mesh.updateMatrix();
+        return (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()).applyMatrix4(mesh.matrix);
+      });
+      const result = mergeGeometries(parts);
+      for (const part of parts) part.dispose();
+      if (!result) throw new Error('Static artwork geometry could not be combined.');
+      return result;
+    });
+    const combined = new THREE.Mesh(merged, material);
+    combined.castShadow = meshes.some(mesh => mesh.castShadow);
+    combined.receiveShadow = meshes.some(mesh => mesh.receiveShadow);
+    group.remove(...meshes); group.add(combined);
+  }
+}
 function box(group, size, point, color, options) {
   const mesh = new THREE.Mesh(geometry(`box${size}`, () => new THREE.BoxGeometry(...size)), material(color, options));
   mesh.position.set(...point); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); return mesh;
@@ -136,12 +162,14 @@ function dragon(group, elder) {
       bone.position.copy(vector).multiplyScalar(0.5); bone.scale.y = vector.length();
       bone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vector.normalize()); wing.add(bone);
     }
+    batchStaticMeshes(wing, `dragon:${elder}:wing:${sign}`);
     body.add(wing); wing.userData.wing = sign;
     (group.userData.wings ||= []).push(wing);
   }
   const tail = new THREE.Mesh(geometry('dragonTail', () => new THREE.ConeGeometry(0.65, 4.2, 10)), skinMaterial);
   tail.position.set(0, 1.3, -3); tail.rotation.x = -Math.PI / 2; tail.castShadow = true; body.add(tail);
   for (let i = 0; i < 6; i++) cone(body, 0.22, elder ? 0.95 : 0.7, [0, 2.95 - i * 0.12, 1 - i * 0.65], '#eab675');
+  batchStaticMeshes(body, `dragon:${elder}:body`);
 }
 function makeEntity(e, onError) {
   const group = new THREE.Group(), color = e.owner < 0 ? '#c87853' : COLORS[e.owner];
@@ -196,6 +224,7 @@ function makeEntity(e, onError) {
     box(group, [0.13, 2.2, 0.13], [r * 0.8, 4, r * 0.6], '#cfb780');
     group.userData.banner = box(group, [1.1, 0.65, 0.1], [r * 0.8 + 0.5, 4.6, r * 0.6], color);
     architecture(group, r, e.kind, color);
+    batchStaticMeshes(group, `building:${e.kind}:${color}`);
   } else if (e.kind === 'dragon' || e.kind === 'elder') dragon(group, e.kind === 'elder');
   else if (e.kind === 'prowler') {
     const body = sphere(group, 0.8, [0, 0.9, 0], '#9a8772'); body.scale.z = 1.5;
@@ -345,11 +374,16 @@ export class Battlefield {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.computeVertexNormals();
     const terrain = new THREE.Mesh(geometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
     terrain.receiveShadow = true; this.scene.add(terrain);
+    const rocks = new THREE.InstancedMesh(geometry('coastalRock', () => new THREE.IcosahedronGeometry(1, 0)), material('#7a8a7b'), 85);
+    const rockTransform = new THREE.Object3D();
     for (let i = 0; i < 85; i++) {
       const a = i * 2.39996, r = 43 + Math.sin(a * 5) * 2;
-      const rock = sphere(this.scene, 0.7 + (i % 4) * 0.3, [48 + Math.cos(a) * r, 0.2, 48 + Math.sin(a) * r], '#7a8a7b');
-      rock.scale.set(1.3, 0.8, 0.8);
+      const size = 0.7 + (i % 4) * 0.3;
+      rockTransform.position.set(48 + Math.cos(a) * r, 0.2, 48 + Math.sin(a) * r);
+      rockTransform.scale.set(1.3 * size, 0.8 * size, 0.8 * size); rockTransform.updateMatrix();
+      rocks.setMatrixAt(i, rockTransform.matrix);
     }
+    rocks.castShadow = true; this.scene.add(rocks);
     const trader = new THREE.Group();
     box(trader, [3, 0.6, 2.4], [0, 0.5, 0], '#7c6244');
     for (const x of [-1.4, 1.4]) for (const z of [-1, 1]) box(trader, [0.12, 2.3, 0.12], [x, 1.6, z], '#9b7a50');

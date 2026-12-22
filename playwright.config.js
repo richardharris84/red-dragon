@@ -14,7 +14,7 @@ export default defineConfig({
     launchOptions: { timeout: 20000 },
     actionTimeout: 10000,
     screenshot: 'only-on-failure',
-    trace: 'retain-on-failure',
+    trace: { mode: 'retain-on-failure', screenshots: false, snapshots: false },
   },
   webServer: [
     { command: 'node server/index.js', url: 'http://127.0.0.1:3101/healthz', timeout: 30000, env: { PORT: '3101', HOST: '127.0.0.1', DATABASE_PATH: ':memory:', ALLOWED_ORIGINS: 'http://127.0.0.1:5178' } },
