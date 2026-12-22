@@ -1,0 +1,7 @@
+{
+  "name": "@red-dragon/shared",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": { "zod": "^3.25.76" }
+}

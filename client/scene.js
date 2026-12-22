@@ -1,0 +1,364 @@
+import * as THREE from 'three';
+import { SIZE, GRID, CELL, STARTS, TRADER, COLORS, BUILDINGS, HEROES, land } from '../shared/content.js';
+import { paintedGround, paintedWater } from './textures.js';
+
+const materials = new Map(), geometries = new Map();
+const vision = { texture: { value: null }, enabled: { value: 0 } };
+function withVision(material) {
+  material.onBeforeCompile = shader => {
+    shader.uniforms.islandVision = vision.texture; shader.uniforms.islandFogEnabled = vision.enabled;
+    shader.vertexShader = `varying vec3 vIslandPosition;\n${shader.vertexShader}`.replace('#include <project_vertex>', '#include <project_vertex>\nvIslandPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nvarying vec3 vIslandPosition;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
+      #include <dithering_fragment>
+      vec2 islandUV = vec2(vIslandPosition.x / 96.0, 1.0 - vIslandPosition.z / 96.0);
+      float shade = texture2D(islandVision, clamp(islandUV, 0.0, 1.0)).a * islandFogEnabled;
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.035, 0.085, 0.09), shade * 0.94);
+    `);
+  };
+  material.customProgramCacheKey = () => 'island-vision-1';
+  return material;
+}
+function material(color, options = {}) {
+  const key = `${color}:${JSON.stringify(options)}`;
+  if (!materials.has(key)) materials.set(key, withVision(new THREE.MeshStandardMaterial({ color, roughness: 0.88, flatShading: true, ...options })));
+  return materials.get(key);
+}
+function geometry(key, make) { if (!geometries.has(key)) geometries.set(key, make()); return geometries.get(key); }
+function box(group, size, point, color, options) {
+  const mesh = new THREE.Mesh(geometry(`box${size}`, () => new THREE.BoxGeometry(...size)), material(color, options));
+  mesh.position.set(...point); mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); return mesh;
+}
+function cone(group, radius, height, point, color, segments = 5) {
+  const mesh = new THREE.Mesh(geometry(`cone${radius},${height},${segments}`, () => new THREE.ConeGeometry(radius, height, segments)), material(color));
+  mesh.position.set(...point); mesh.castShadow = true; group.add(mesh); return mesh;
+}
+function sphere(group, radius, point, color) {
+  const mesh = new THREE.Mesh(geometry(`sphere${radius}`, () => new THREE.IcosahedronGeometry(radius, 0)), material(color));
+  mesh.position.set(...point); mesh.castShadow = true; group.add(mesh); return mesh;
+}
+
+function dragon(group, elder) {
+  const red = elder ? '#a92f2c' : '#c74637', scale = elder ? 1.35 : 1;
+  const body = new THREE.Group(); group.add(body); body.scale.setScalar(scale);
+  const torso = sphere(body, 1.25, [0, 1.6, 0], red); torso.scale.z = 1.6;
+  const head = sphere(body, 0.85, [0, 2.15, 1.8], '#db6849'); head.scale.z = 1.3;
+  box(body, [0.85, 0.45, 1.2], [0, 1.9, 2.5], '#ba4a37');
+  for (const sign of [-1, 1]) {
+    sphere(body, 0.12, [sign * 0.45, 2.4, 2.34], '#ffdf78');
+    const horn = cone(body, 0.2, 1.1, [sign * 0.6, 2.95, 1.6], '#e0cf9a'); horn.rotation.z = sign * -0.5;
+    for (const z of [-0.8, 0.8]) box(body, [0.45, 1.2, 0.5], [sign * 0.8, 0.65, z], '#8f2f29');
+    const wing = new THREE.Group();
+    wing.position.set(sign * 0.9, 2.1, -0.5);
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0); shape.lineTo(sign * 3.8, 0.9); shape.lineTo(sign * 2.9, -1.5); shape.lineTo(sign * 1.8, -0.8); shape.lineTo(sign * 0.7, -1.3);
+    const membrane = new THREE.Mesh(new THREE.ShapeGeometry(shape), material('#df7950', { side: THREE.DoubleSide }));
+    membrane.rotation.x = -Math.PI / 2; wing.add(membrane);
+    const bone = box(wing, [4, 0.12, 0.16], [sign * 1.8, 0.03, -0.4], '#82352d'); bone.rotation.y = -sign * 0.22;
+    body.add(wing); wing.userData.wing = sign;
+  }
+  const tail = cone(body, 0.65, 3.5, [0, 1.3, -2.6], red); tail.rotation.x = -Math.PI / 2;
+  for (let i = 0; i < 4; i++) cone(body, 0.22, 0.65, [0, 2.7 - i * 0.1, 0.8 - i * 0.7], '#eab675');
+}
+function makeEntity(e) {
+  const group = new THREE.Group(), color = e.owner < 0 ? '#c87853' : COLORS[e.owner];
+  if (e.type === 'resource') {
+    if (e.kind === 'gold') {
+      for (let i = 0; i < 4; i++) {
+        const rock = sphere(group, 1.1, [Math.cos(i * 2) * 0.7, 0.6, Math.sin(i * 2) * 0.7], i % 2 ? '#f0ce76' : '#9d8b63');
+        rock.scale.y = 0.9 + i * 0.3;
+      }
+    } else {
+      box(group, [0.45, 2.5, 0.45], [0, 1.2, 0], '#655140');
+      if (e.id % 3) {
+        cone(group, 1.7, 3.4, [0, 3.1, 0], '#426c54');
+        cone(group, 1.3, 2.7, [0, 4.2, 0], '#608566');
+      } else {
+        sphere(group, 1.7, [-0.5, 3.3, 0], '#69875b');
+        sphere(group, 1.5, [0.7, 4.1, 0.2], '#87a36b');
+        sphere(group, 1.3, [-0.3, 4.7, -0.3], '#9cb878');
+      }
+      const scale = 0.83 + (e.id % 5) * 0.07; group.scale.setScalar(scale);
+    }
+  } else if (e.type === 'building') {
+    const r = BUILDINGS[e.kind].radius;
+    box(group, [r * 2, 0.6, r * 2], [0, 0.3, 0], '#666c62');
+    box(group, [r * 1.6, 2.5, r * 1.5], [0, 1.8, 0], '#cfb99a');
+    box(group, [0.8, 1.4, 0.12], [0, 1, r * 0.77], '#423f37');
+    if (e.kind === 'tower') {
+      box(group, [1.7, 3.3, 1.7], [0, 3.5, 0], '#9a9b88');
+      cone(group, 1.8, 1.5, [0, 5.5, 0], color, 4);
+    } else {
+      const roof = cone(group, r * 1.5, 2.1, [0, 3.9, 0], '#854b3d', 4); roof.rotation.y = Math.PI / 4;
+      box(group, [r * 1.7, 0.35, 0.15], [0, 2.9, r * 0.8], color);
+      if (e.kind === 'keep') {
+        box(group, [1.6, 4.2, 1.6], [-r * 0.7, 2.4, -r * 0.5], '#b6ac8c');
+        cone(group, 1.5, 2, [-r * 0.7, 5.5, -r * 0.5], color, 4);
+      }
+      if (e.kind === 'sanctuary') sphere(group, 0.7, [0, 5.3, 0], '#b3e4db');
+      if (e.kind === 'barracks') box(group, [0.8, 2.4, 0.8], [r * 0.65, 4, -r * 0.5], '#5d5c53');
+    }
+    box(group, [0.13, 2.2, 0.13], [r * 0.8, 4, r * 0.6], '#cfb780');
+    box(group, [1.1, 0.65, 0.1], [r * 0.8 + 0.5, 4.6, r * 0.6], color);
+  } else if (e.kind === 'dragon' || e.kind === 'elder') dragon(group, e.kind === 'elder');
+  else if (e.kind === 'prowler') {
+    const body = sphere(group, 0.8, [0, 0.9, 0], '#9a8772'); body.scale.z = 1.5;
+    sphere(group, 0.55, [0, 1.3, 1], '#b8a382');
+    for (const x of [-0.4, 0.4]) for (const z of [-0.6, 0.6]) box(group, [0.2, 0.8, 0.2], [x, 0.4, z], '#655345');
+  } else if (e.kind === 'ram') {
+    box(group, [1.4, 0.8, 2.2], [0, 0.8, 0], '#96724a');
+    for (const x of [-0.85, 0.85]) for (const z of [-0.7, 0.7]) sphere(group, 0.45, [x, 0.5, z], '#454d48');
+    const arm = box(group, [0.3, 0.3, 2.7], [0, 1.5, 0], color); arm.rotation.x = -0.3;
+  } else {
+    const hero = e.kind === 'hero', scale = hero ? 1.3 : 1;
+    const body = new THREE.Group(); body.scale.setScalar(scale); group.add(body);
+    box(body, [0.75, 0.9, 0.5], [0, 1.1, 0], color);
+    sphere(body, 0.36, [0, 1.85, 0], '#e1c59e');
+    for (const x of [-0.22, 0.22]) box(body, [0.25, 0.7, 0.28], [x, 0.35, 0], '#4a5351');
+    box(body, [0.18, 0.8, 0.2], [-0.52, 1.1, 0.1], '#d7bd99');
+    box(body, [0.18, 0.8, 0.2], [0.52, 1.1, 0.1], '#d7bd99');
+    if (hero) {
+      const cape = box(body, [0.9, 1.25, 0.1], [0, 1.1, -0.35], HEROES[e.archetype].color); cape.rotation.x = -0.2;
+      cone(body, 0.5, 0.7, [0, 2.2, 0], '#d7ba70', 5);
+    }
+    if (e.kind === 'ranger') {
+      const bow = new THREE.Mesh(geometry('bow', () => new THREE.TorusGeometry(0.55, 0.07, 4, 8, Math.PI)), material('#e0c591'));
+      bow.position.set(0.7, 1.2, 0); body.add(bow);
+    } else if (['mender', 'worker'].includes(e.kind) || (hero && e.archetype !== 'warden')) {
+      box(body, [0.12, 2.1, 0.12], [0.7, 1.1, 0.2], '#c3a97a');
+      sphere(body, 0.25, [0.7, 2.1, 0.2], e.kind === 'worker' ? '#9a9f8f' : '#83ddcf');
+    } else {
+      box(body, [0.15, 1.2, 0.15], [0.7, 1.4, 0.4], '#d9e0d5');
+      box(body, [0.5, 0.8, 0.2], [-0.65, 1.2, 0.25], '#667c82');
+    }
+  }
+  if (e.type !== 'resource') {
+    const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
+    const bar = new THREE.Group();
+    const height = e.type === 'building' ? 7 : ['dragon', 'elder'].includes(e.kind) ? 5 : 3.3;
+    bar.position.y = height;
+    box(bar, [1.7, 0.13, 0.12], [0, 0, 0], '#253e36');
+    const fill = box(bar, [1.6, 0.1, 0.15], [0, 0.02, 0.03], e.owner < 0 ? '#dc7862' : '#a2d4a0');
+    group.add(bar); group.userData.health = fill;
+  }
+  return group;
+}
+
+export class Battlefield {
+  constructor(container, onError) {
+    this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null;
+    this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.frameTimes = [];
+    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
+    this.scene.fog = new THREE.Fog('#24494f', 100, 230);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 350);
+    try { this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); }
+    catch (error) { onError(`WebGL could not start: ${error.message}`); throw error; }
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.15;
+    container.append(this.renderer.domElement);
+    this.scene.add(new THREE.HemisphereLight('#d5e5de', '#4b5c42', 2.4));
+    const sun = new THREE.DirectionalLight('#ffe4b9', 3.3);
+    sun.position.set(15, 70, 30); sun.target.position.set(48, 0, 48);
+    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 180 });
+    sun.shadow.bias = -0.001; this.sun = sun; this.scene.add(sun, sun.target);
+    this.terrain();
+    this.entityRoot = new THREE.Group(); this.scene.add(this.entityRoot);
+    this.effectRoot = new THREE.Group(); this.scene.add(this.effectRoot);
+    this.ray = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this.ghost = new THREE.Mesh(new THREE.RingGeometry(2, 2.15, 40), new THREE.MeshBasicMaterial({ color: '#e5c084', side: THREE.DoubleSide }));
+    this.ghost.rotation.x = -Math.PI / 2; this.ghost.position.y = 0.45; this.ghost.visible = false; this.scene.add(this.ghost);
+    this.clock = new THREE.Clock();
+    new ResizeObserver(() => this.resize()).observe(container);
+    this.resize();
+    this.preview();
+    if (matchMedia('(pointer: coarse)').matches) this.quality('low');
+    this.renderer.setAnimationLoop(() => this.render());
+  }
+  terrain() {
+    this.waterTexture = paintedWater();
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(450, 450), withVision(new THREE.MeshStandardMaterial({ map: this.waterTexture, roughness: 0.4, metalness: 0.08 })));
+    sea.rotation.x = -Math.PI / 2; sea.position.set(48, -0.3, 48); this.scene.add(sea);
+    const positions = [], uvs = [];
+    for (let wz = 0; wz < SIZE; wz++) for (let wx = 0; wx < SIZE; wx++) {
+      if (!land(wx + 0.5, wz + 0.5)) continue;
+      for (const [dx, dz] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) {
+        positions.push(wx + dx, 0.15, wz + dz); uvs.push((wx + dx) / SIZE, 1 - (wz + dz) / SIZE);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.computeVertexNormals();
+    const terrain = new THREE.Mesh(geometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
+    terrain.receiveShadow = true; this.scene.add(terrain);
+    for (let i = 0; i < 85; i++) {
+      const a = i * 2.39996, r = 43 + Math.sin(a * 5) * 2;
+      const rock = sphere(this.scene, 0.7 + (i % 4) * 0.3, [48 + Math.cos(a) * r, 0.2, 48 + Math.sin(a) * r], '#7a8a7b');
+      rock.scale.set(1.3, 0.8, 0.8);
+    }
+    const trader = new THREE.Group();
+    box(trader, [3, 0.6, 2.4], [0, 0.5, 0], '#7c6244');
+    for (const x of [-1.4, 1.4]) for (const z of [-1, 1]) box(trader, [0.12, 2.3, 0.12], [x, 1.6, z], '#9b7a50');
+    const tent = cone(trader, 2.4, 1.2, [0, 3, 0], '#d8ae6d', 4); tent.rotation.y = Math.PI / 4;
+    sphere(trader, 0.45, [0, 1.4, 0], '#69d3cb');
+    trader.position.set(TRADER.x, 0.2, TRADER.z); this.scene.add(trader);
+    this.fogData = new Uint8Array(GRID * GRID * 4);
+    this.fogTexture = new THREE.DataTexture(this.fogData, GRID, GRID, THREE.RGBAFormat);
+    this.fogTexture.magFilter = THREE.LinearFilter; this.fogTexture.minFilter = THREE.LinearFilter;
+    vision.texture.value = this.fogTexture;
+    this.fog = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshBasicMaterial({ map: this.fogTexture, transparent: true, depthWrite: false }));
+    this.fog.rotation.x = -Math.PI / 2; this.fog.position.set(48, 0.3, 48); this.fog.renderOrder = 1; this.fog.visible = false; this.scene.add(this.fog);
+  }
+  preview() {
+    const examples = [
+      ...STARTS.map((p, i) => ({ id: -i - 1, type: 'building', kind: 'keep', owner: i, ...p, radius: 3 })),
+      { id: -10, type: 'unit', kind: 'elder', owner: -1, x: 48, z: 39, radius: 3 },
+    ];
+    for (let i = 0; i < 40; i++) {
+      const a = i * 2.3999, r = 23 + i % 3 * 5;
+      examples.push({ id: -20 - i, type: 'resource', kind: 'lumber', owner: -1, x: 48 + Math.cos(a) * r, z: 48 + Math.sin(a) * r });
+    }
+    for (const e of examples) { const model = makeEntity(e); model.position.set(e.x, 0.2, e.z); this.entityRoot.add(model); this.models.set(e.id, model); }
+    this.target.set(48, 0, 42); this.zoom = 77;
+  }
+  setView(view) {
+    const first = !this.view;
+    this.view = view; this.fog.visible = false; vision.enabled.value = 1;
+    if (first) { this.target.set(STARTS[view.you].x, 0, STARTS[view.you].z + 4); this.zoom = 34; }
+    const ids = new Set(view.entities.map(e => e.id));
+    for (const [id, model] of this.models) if (!ids.has(id)) {
+      model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
+    }
+    for (const e of view.entities) {
+      let model = this.models.get(e.id);
+      if (!model) {
+        model = makeEntity(e); model.position.set(e.x, 0.2, e.z);
+        this.models.set(e.id, model); this.entityRoot.add(model);
+      }
+      model.userData.entity = e;
+      model.userData.destination = { x: e.x, z: e.z };
+      if (model.userData.ring) model.userData.ring.visible = this.selected.has(e.id);
+      if (model.userData.health) model.userData.health.scale.x = Math.max(0, e.hp / e.maxHp);
+      if (e.type === 'building') model.scale.y = e.construction ? Math.max(0.2, 1 - e.construction / BUILDINGS[e.kind].time) : 1;
+      model.visible = !e.remembered || e.type === 'building';
+    }
+    const lootIds = new Set(view.items.map(item => item.id));
+    for (const [id, model] of this.loot) if (!lootIds.has(id)) { this.entityRoot.remove(model); this.loot.delete(id); }
+    for (const item of view.items) if (!this.loot.has(item.id)) {
+      const model = new THREE.Group();
+      const crystal = sphere(model, 0.6, [0, 0.75, 0], '#e7c7ff'); crystal.scale.y = 1.5;
+      box(model, [1.1, 0.15, 1.1], [0, 0.12, 0], '#755b99');
+      model.position.set(item.x, 0.2, item.z); model.userData.item = item;
+      this.loot.set(item.id, model); this.entityRoot.add(model);
+    }
+    for (let z = 0; z < GRID; z++) for (let x = 0; x < GRID; x++) {
+      const fog = view.fog[z * GRID + x], index = ((GRID - 1 - z) * GRID + x) * 4;
+      this.fogData[index] = 8; this.fogData[index + 1] = 25; this.fogData[index + 2] = 30;
+      this.fogData[index + 3] = !land(x * CELL + 1, z * CELL + 1) || fog === 2 ? 0 : fog === 1 ? 155 : 245;
+    }
+    this.fogTexture.needsUpdate = true;
+    while (this.effectRoot.children.length) {
+      const child = this.effectRoot.children[0]; this.effectRoot.remove(child);
+      child.geometry.dispose(); child.material.dispose();
+    }
+    for (const e of view.effects) {
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, e.radius - 0.2), e.radius, 36), new THREE.MeshBasicMaterial({ color: e.kind === 'heal' ? '#89e4ba' : '#ffae65', side: THREE.DoubleSide, transparent: true, opacity: 0.7 }));
+      mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, 0.5, e.z); this.effectRoot.add(mesh);
+    }
+    for (const p of view.projectiles) {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 4), new THREE.MeshBasicMaterial({ color: p.color === 'red' ? '#ff7950' : '#ffe0a2' }));
+      mesh.position.set(p.x, 1.8, p.z); this.effectRoot.add(mesh);
+    }
+  }
+  setSelection(ids) {
+    this.selected = new Set(ids);
+    for (const [id, model] of this.models) if (model.userData.ring) model.userData.ring.visible = this.selected.has(id);
+  }
+  point(event) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set((event.clientX - rect.left) / rect.width * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    this.ray.setFromCamera(this.pointer, this.camera);
+    const result = new THREE.Vector3();
+    return this.ray.ray.intersectPlane(this.ground, result) ? { x: result.x, z: result.z } : null;
+  }
+  hit(point, touch = false) {
+    if (!this.view || !point) return null;
+    for (const intersection of this.ray.intersectObjects(this.entityRoot.children, true)) {
+      let model = intersection.object;
+      while (model && !model.userData.entity && !model.userData.item) model = model.parent;
+      if (model?.userData.entity && !model.userData.entity.remembered) return model.userData.entity;
+      if (model?.userData.item) return model.userData.item;
+    }
+    const tolerance = touch ? 2 : 1;
+    const entities = this.view.entities.filter(e => !e.remembered && Math.hypot(e.x - point.x, e.z - point.z) <= (e.radius || 0.8) + tolerance);
+    entities.sort((a, b) => Math.hypot(a.x - point.x, a.z - point.z) - Math.hypot(b.x - point.x, b.z - point.z));
+    if (entities.length) return entities[0];
+    return this.view.items.find(e => Math.hypot(e.x - point.x, e.z - point.z) < 1.8) || null;
+  }
+  screenPoint(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const point = new THREE.Vector3(e.x, 1, e.z).project(this.camera);
+    return { x: rect.left + (point.x + 1) / 2 * rect.width, y: rect.top + (1 - point.y) / 2 * rect.height };
+  }
+  center(point) { this.target.set(point.x, 0, point.z); }
+  panPixels(dx, dy) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const a = this.point({ clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 });
+    const b = this.point({ clientX: rect.left + rect.width / 2 + dx, clientY: rect.top + rect.height / 2 + dy });
+    if (a && b) { this.target.x += a.x - b.x; this.target.z += a.z - b.z; }
+  }
+  pinchZoom(ratio, x, y) {
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    const before = this.point({ clientX: x, clientY: y });
+    this.zoom = THREE.MathUtils.clamp(this.zoom / ratio, 19, 95);
+    this.updateCamera();
+    const after = this.point({ clientX: x, clientY: y });
+    if (before && after) { this.target.x += before.x - after.x; this.target.z += before.z - after.z; }
+  }
+  reset() {
+    for (const model of this.models.values()) model.userData.ring?.material.dispose();
+    this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
+    this.fog.visible = false; vision.enabled.value = 0; this.preview();
+  }
+  resize() {
+    const { width, height } = this.container.getBoundingClientRect();
+    this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
+  }
+  quality(value) {
+    this.renderer.setPixelRatio(value === 'low' ? 1 : Math.min(devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = value !== 'low'; this.resize();
+  }
+  updateCamera() {
+    this.camera.position.set(this.target.x, this.zoom * 1.15, this.target.z + this.zoom * 0.9);
+    this.camera.lookAt(this.target); this.camera.updateMatrixWorld();
+  }
+  render() {
+    const elapsed = this.clock.getDelta(), dt = Math.min(0.1, elapsed), time = this.clock.elapsedTime;
+    if (elapsed > 0) { this.frameTimes.push(elapsed * 1000); if (this.frameTimes.length > 300) this.frameTimes.shift(); }
+    const speed = this.zoom * dt * 0.65;
+    if (this.keys.has('ArrowLeft') || this.keys.has('a')) this.target.x -= speed;
+    if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
+    if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
+    if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
+    this.target.x = THREE.MathUtils.clamp(this.target.x, 2, 94); this.target.z = THREE.MathUtils.clamp(this.target.z, 2, 94);
+    this.updateCamera();
+    this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
+    for (const model of this.models.values()) {
+      const e = model.userData.entity, dest = model.userData.destination;
+      if (dest) {
+        const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
+        model.position.x += dx * Math.min(1, dt * 14); model.position.z += dz * Math.min(1, dt * 14);
+        if (e.type === 'unit' && Math.hypot(dx, dz) > 0.08) model.rotation.y = Math.atan2(dx, dz);
+        if (e.type === 'unit' && e.kind !== 'ram') model.position.y = 0.2 + (Math.hypot(dx, dz) > 0.08 ? Math.sin(time * 12 + e.id) * 0.08 : 0);
+      }
+      model.traverse(child => { if (child.userData.wing) child.rotation.z = Math.sin(time * 2) * 0.12 * child.userData.wing; });
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+  performance() {
+    const samples = [...this.frameTimes].sort((a, b) => a - b);
+    return { medianMs: samples[Math.floor(samples.length / 2)], p95Ms: samples[Math.floor(samples.length * 0.95)], drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, width: this.container.clientWidth, height: this.container.clientHeight, pixelRatio: this.renderer.getPixelRatio() };
+  }
+}

@@ -1,0 +1,56 @@
+import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { WebSocketServer } from 'ws';
+import { MatchStore } from './store.js';
+import { GameService } from './service.js';
+
+export async function startServer(options = {}) {
+  const port = options.port ?? Number(process.env.PORT || 3001);
+  const host = options.host ?? process.env.HOST ?? '127.0.0.1';
+  const origins = options.origins ?? (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173').split(',').map(s => s.trim());
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be a valid port number.');
+  if (process.env.NODE_ENV === 'production' && !process.env.ALLOWED_ORIGINS && !options.origins) throw new Error('Set ALLOWED_ORIGINS to your exact Pages origin.');
+  const maxRooms = options.maxRooms ?? Number(process.env.MAX_ROOMS || 100);
+  if (!Number.isInteger(maxRooms) || maxRooms < 1) throw new Error('MAX_ROOMS must be a positive integer.');
+  const store = new MatchStore(options.database ?? process.env.DATABASE_PATH ?? './data/matches.sqlite', maxRooms);
+  const service = new GameService(store, options);
+  const http = createServer((request, response) => {
+    const healthy = ![...service.rooms.values()].some(room => room.fault);
+    response.writeHead(request.url === '/healthz' ? (healthy ? 200 : 503) : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    response.end(JSON.stringify(request.url === '/healthz' ? { ok: healthy, service: 'red-dragon-isles', version: 1 } : { error: 'Not found' }));
+  });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: false });
+  http.on('upgrade', (request, socket, head) => {
+    if (request.url !== '/ws' || !origins.includes(request.headers.origin)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
+    }
+    wss.handleUpgrade(request, socket, head, client => service.attach(client));
+  });
+  await new Promise((resolveListen, reject) => {
+    http.once('error', reject);
+    http.listen(port, host, resolveListen);
+  });
+  return {
+    http, store, service, port: http.address().port,
+    close: async () => {
+      service.close();
+      await new Promise(resolveClose => wss.close(resolveClose));
+      await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
+      store.close();
+    },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const app = await startServer();
+  console.log(`Red Dragon Isles server listening on port ${app.port}`);
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    await app.close();
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}

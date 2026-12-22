@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: red-dragon-server
+    runtime: node
+    numInstances: 1
+    autoDeployTrigger: 'off'
+    buildCommand: npm ci --omit=dev
+    startCommand: node server/index.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: '22'
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATABASE_PATH
+        value: /var/data/matches.sqlite
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MAX_ROOMS
+        value: '100'
+    disk:
+      name: red-dragon-saves
+      mountPath: /var/data
+      sizeGB: 1

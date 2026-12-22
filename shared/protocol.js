@@ -1,0 +1,30 @@
+import { z } from 'zod';
+import { SIZE } from './content.js';
+
+const point = z.object({ x: z.number().finite().min(0).max(SIZE), z: z.number().finite().min(0).max(SIZE) });
+const id = z.number().int().positive();
+const hero = z.enum(['warden', 'mage', 'tide']);
+const code = z.string().regex(/^[A-Z0-9]{6}$/);
+const command = z.discriminatedUnion('action', [
+  z.object({ action: z.enum(['move', 'attackMove']), ids: z.array(id).min(1).max(80), point }),
+  z.object({ action: z.enum(['attack', 'gather', 'pickup', 'construct']), ids: z.array(id).min(1).max(80), target: id }),
+  z.object({ action: z.enum(['stop']), ids: z.array(id).min(1).max(80) }),
+  z.object({ action: z.literal('build'), ids: z.array(id).min(1).max(10), kind: z.enum(['keep', 'lodge', 'barracks', 'sanctuary', 'tower']), point }),
+  z.object({ action: z.literal('train'), building: id, kind: z.enum(['worker', 'guard', 'ranger', 'ram', 'mender', 'hero']) }),
+  z.object({ action: z.literal('upgrade'), building: id }),
+  z.object({ action: z.literal('learn'), hero: id, skill: z.number().int().min(0).max(3) }),
+  z.object({ action: z.literal('cast'), hero: id, skill: z.number().int().min(0).max(3), point }),
+  z.object({ action: z.literal('buy'), hero: id, item: z.enum(['salve', 'draught', 'boots', 'edge', 'charm', 'pearl']) }),
+  z.object({ action: z.enum(['use', 'drop']), hero: id, slot: z.number().int().min(0).max(5) }),
+]);
+export const messageSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('create'), name: z.string().trim().min(1).max(24), hero, mode: z.enum(['ffa', 'teams']) }),
+  z.object({ type: z.literal('join'), code, name: z.string().trim().min(1).max(24), hero }),
+  z.object({ type: z.literal('resume'), code, token: z.string().min(32).max(128) }),
+  z.object({ type: z.literal('configure'), slot: z.number().int().min(0).max(2), controller: z.enum(['open', 'ai', 'human']), hero, team: z.number().int().min(0).max(2) }),
+  z.object({ type: z.literal('profile'), name: z.string().trim().min(1).max(24), hero }),
+  z.object({ type: z.literal('ready'), ready: z.boolean() }),
+  z.object({ type: z.literal('synced'), tick: z.number().int().nonnegative() }),
+  z.object({ type: z.enum(['start', 'leave', 'abandon', 'resign']) }),
+  z.object({ type: z.literal('command'), seq: z.number().int().positive(), command }),
+]);

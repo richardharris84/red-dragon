@@ -1,0 +1,130 @@
+# Red Dragon Isles
+
+An original, browser-based island RTS built with JavaScript and Three.js. Three commanders gather resources, build strongholds, lead heroes, and challenge neutral red dragons.
+
+**Development build:** the game is being playtested, not presented as a finished AAA production. Mobile browser emulation does not certify performance on a physical phone.
+
+## Play locally
+
+Use Node.js 22 LTS (Node 20.19+ also runs the current development build).
+
+```powershell
+npm ci
+npm run server
+```
+
+In another terminal:
+
+```powershell
+npm run dev
+```
+
+Open <http://127.0.0.1:5173>. Create a room, change unused slots to **Computer (AI)**, click **Ready**, then **Set sail**. All three slots must be filled. Other people can join the same server with the room code before the match starts.
+
+The local defaults bind to loopback. A phone cannot reach your computer through its own `localhost`. Use an approved HTTPS frontend and WSS server deployment for internet/mobile multiplayer.
+
+## Modes and controls
+
+- **FFA:** three distinct teams, 1v1v1.
+- **Alliances:** two teams, 2v1. Each slot has the same starting resources; there is no hidden handicap.
+- Human or computer players can occupy any slot. Allied vision is shared; resources and control are not.
+- Destroy all of an opponent's buildings to eliminate them. The last surviving team wins.
+
+### Desktop
+
+Click or drag to select; Shift adds units. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Arrows or middle-drag pan; wheel zooms; **Space** finds your hero. WASD pans when nothing is selected.
+
+Construction requires clear ground, including no units under the footprint. To resume an interrupted building, select workers and right-click it (or use **Command** then tap on touch).
+
+Heroes learn skills with the `+` buttons and cast learned active skills using **Q/W/E/R** and a target click. Equipment is passive; click consumables to use, Shift-click items to drop. The neutral trader sells items when your hero is nearby.
+
+### Mobile / touch
+
+Both portrait and landscape are supported:
+
+- Tap selects; drag pans; two fingers pinch to zoom.
+- **Command** makes the next tap a contextual move/attack/gather/pickup order.
+- **Select area** makes a drag select your army instead of moving the camera.
+- **Army**, **Workers** and **Hero** provide quick selection.
+- **Map** toggles the minimap. Panel tabs expose orders, hero abilities, and items.
+- Choose an inventory slot and use **Drop selected item** to drop equipment.
+- **Cancel** clears an armed order. A pan, pinch or cancelled gesture does not issue a tap command.
+
+The in-game menu includes optional original synthesized sound cues and sea ambience, plus graphics settings for slower devices. Audio stays off until enabled and suspends while the page is hidden.
+
+## Heroes and objectives
+
+Choose Ashwarden (frontline), Cinderweaver (caster), or Tidekeeper (support). Earn experience and skill points up to level 10; ultimates unlock at level 6. Revive a fallen hero at an Oath Sanctuary. Fallen heroes drop their inventory.
+
+Red-dragon bosses award **gold and lumber only**; they cannot be recruited. Neutral camps are dangerous, including to unfinished construction.
+
+## Pause and reconnect
+
+The Node server owns the simulation. Clients never calculate authoritative damage, economy, item ownership or movement, and do not receive hidden live enemy state.
+
+When a required human disconnects, the match pauses after socket-close or heartbeat detection. Their slot is reserved **indefinitely**: there is no automatic AI takeover or expiry. Eliminated spectators do not block play.
+
+Reopen the same browser/site and choose **Reconnect to saved match**. Your private reconnect key is stored locally, not in the invite link. Clearing browser data or forgetting the key can make that human slot unrecoverable. Do not share browser storage or private keys.
+
+The server checkpoints active matches and saves paused matches to SQLite. After a server restart, a match resumes from its last durable checkpoint only after all required humans reconnect. Recent actions may roll back. Offline time does not advance gameplay. Disk-write failures halt the match visibly rather than pretending it is safely saved.
+
+The original room creator can explicitly abandon/delete a saved room. No automated cleanup removes paused games. If storage reaches capacity, new rooms are rejected until the operator increases capacity or an authorized user explicitly abandons a room.
+
+## Configuration
+
+Copy values from [.env.example](.env.example) into your environment. The Node process does not automatically load `.env`; export values in your terminal, use your host's environment settings, or use Node's `--env-file` option.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT`, `HOST` | Server port/bind address. Local defaults: `3001`, `127.0.0.1`. |
+| `DATABASE_PATH` | SQLite file, **on persistent storage in production**. |
+| `ALLOWED_ORIGINS` | Comma-separated exact browser origins, with scheme, no path/trailing slash. Required in production. |
+| `MAX_ROOMS` | Durable saved-room capacity; default 100. Not a performance guarantee. |
+| `VITE_SERVER_URL` | Public `wss://…/ws` endpoint baked into the client build. Never put secrets in `VITE_` variables. |
+| `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
+
+## GitHub Pages + Render
+
+1. Publish the repository and enable GitHub Pages with **GitHub Actions** as its source.
+2. Provision the Render Node service described in [render.yaml](render.yaml), including its **paid persistent disk**. The blueprint does not itself authorize a purchase.
+3. Configure `ALLOWED_ORIGINS` as `https://richardharris84.github.io` (or your exact custom-domain origin), without `/red-dragon`.
+4. Configure the repository Actions variable `GAME_SERVER_URL` with the resulting `wss://YOUR-SERVICE.onrender.com/ws`.
+5. Run the **Validate and deploy** workflow. It builds with `/red-dragon/` for the project site.
+6. Verify `/healthz`, a complete HTTPS/WSS match, disconnect/rejoin, and restart recovery before calling the hosted game ready.
+
+Without a configured server, Pages is only a static frontend and cannot run multiplayer or AI practice. The interface displays this limitation explicitly. Render's normal filesystem is ephemeral; putting the database outside the disk mount loses saves on redeploy.
+
+Vercel is an optional frontend alternative, not required. Its current Functions support WebSockets, but duration limits and external-state coordination make it a poor drop-in replacement for this continuous single-instance simulation.
+
+### Backups and operations
+
+`npm run backup -- PATH_TO_BACKUP.sqlite` uses SQLite's online backup API for a consistent backup. Set `DATABASE_PATH` to the live mounted database. Back up to separate durable storage; the same disk is not disaster recovery. Protect backups because they include private session metadata. Stop the service before restoring a database.
+
+Run one server instance per SQLite disk. Save/protocol versions are checked; incompatible saves must be migrated or opened with a compatible release, not silently discarded. Maintenance can interrupt connections; reconnect/recovery is supported, not zero downtime.
+
+Server authority limits forged commands and hidden-information leaks, but cannot prevent collusion or all cheating. This release has no ranked matchmaking, accounts, naval gameplay, campaigns, native app package, or offline mode.
+
+## Validation
+
+```powershell
+npm run lint
+npm test
+npm run build
+npm run test:browser
+```
+
+Browser tests launch their own temporary server/site and clean them up. On Windows they use installed Edge. On Linux/CI, install the declared Playwright Chromium browser with `npx playwright install --with-deps chromium`.
+
+Use a focused selector while developing, for example `npm test -- tests\input.test.js` or `npm run test:browser -- --grep "desktop playable"`. Browser screenshots go to ignored test output, not the source tree.
+
+## Original work and references
+
+All game models, map layout, names, UI and effects in this repository are original procedural work. No Warcraft III game code, models, textures, audio, replay data or saved-game data is bundled.
+
+- [Three.js](https://threejs.org/) — renderer, MIT.
+- [Craft Anything](https://github.com/storytold/craft-anything) — study/build/check workflow reference; not a runtime dependency.
+- [Three.js topics](https://github.com/topics/threejs), [games](https://github.com/topics/threejs-game), [examples](https://github.com/topics/three-js-example).
+- [CloudAI-X](https://github.com/cloudai-x/threejs-skills), [Full Stack Skills](https://github.com/full-stack-skills/threejs-skills), [Alton47](https://github.com/alton47/threejs-skills) — consulted documentation, not installed agent instructions.
+- Google Fonts serves Cinzel and DM Sans when available; local serif/sans-serif fallbacks remain usable without it.
+
+Third-party packages retain their respective licenses. GitHub achievements are incidental to genuine development and are not guaranteed.
