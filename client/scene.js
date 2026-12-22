@@ -369,10 +369,10 @@ export class Battlefield {
         positions.push(wx + dx, surfaceHeight(wx + dx, wz + dz), wz + dz); uvs.push((wx + dx) / SIZE, 1 - (wz + dz) / SIZE);
       }
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); geometry.computeVertexNormals();
-    const terrain = new THREE.Mesh(geometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
+    const terrainGeometry = new THREE.BufferGeometry();
+    terrainGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    terrainGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); terrainGeometry.computeVertexNormals();
+    const terrain = new THREE.Mesh(terrainGeometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
     terrain.receiveShadow = true; this.scene.add(terrain);
     const rocks = new THREE.InstancedMesh(geometry('coastalRock', () => new THREE.IcosahedronGeometry(1, 0)), material('#7a8a7b'), 85);
     const rockTransform = new THREE.Object3D();
