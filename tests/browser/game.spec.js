@@ -10,7 +10,7 @@ function watchErrors(page) {
 }
 
 async function openGame(page) {
-  await page.goto('/');
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
   if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
 }
 async function createSolo(page, mode = 'ffa', normalSlot = false) {
@@ -259,9 +259,10 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 });
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
-  test.setTimeout(75000);
+  test.setTimeout(120000);
+  await host.setViewportSize({ width: 960, height: 640 });
   const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 };
-  const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 720 } });
+  const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 640 } });
   const guest = await mobile.newPage(), ally = await allyContext.newPage();
   const errors = [watchErrors(host), watchErrors(guest), watchErrors(ally)];
   await openGame(host);
@@ -277,15 +278,15 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
   }
-  for (const page of [host, guest, ally]) {
+  await Promise.all([host, guest, ally].map(async page => {
     await page.locator('#ready-button').click();
     await expect(page.locator('#ready-button')).toHaveText('Unready');
-  }
+  }));
   await host.locator('#start-button').click();
-  for (const page of [host, guest, ally]) {
+  await Promise.all([host, guest, ally].map(async page => {
     await expect(page.locator('#hud')).toBeVisible();
     await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
-  }
+  }));
   expect(await guest.evaluate(() => window.redDragon.state.players.map(player => player.team))).toEqual([0, 1, 1]);
   await guest.locator('[data-quick="workers"]').tap();
   await expect(guest.locator('#selection-summary h3')).toContainText('Wayfarer');

@@ -6,6 +6,7 @@ export default defineConfig({
   globalTimeout: 300000,
   workers: 1,
   fullyParallel: false,
+  reporter: 'list',
   use: {
     baseURL: 'http://127.0.0.1:5178',
     headless: true,
