@@ -363,7 +363,8 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const code = await host.locator('#lobby-code').textContent();
   for (const [page, name] of [[guest, 'Touch commander'], [ally, 'Ally']]) {
     await openGame(page);
-    await page.locator('#player-name').fill(name);
+    await expect(page.locator('#welcome')).toBeVisible({ timeout: 30000 });
+    await page.locator('#player-name').fill(name, { timeout: 30000 });
     await page.locator('#room-code').fill(code);
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
