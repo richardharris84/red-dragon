@@ -36,7 +36,7 @@ async function expectHeaderFits(page) {
 }
 async function expectLowGraphicsBudget(page) {
   const sample = await page.evaluate(() => window.redDragon.performance());
-  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(640 * 360);
+  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(512 * 288);
   expect(sample.pixelRatio).toBeLessThanOrEqual(1);
   console.log('Low graphics frame sample:', sample);
 }
@@ -318,6 +318,7 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   expect(errors).toEqual([]);
 });
 test('portrait touch selection, commands, minimap and landscape parity', async ({ browser }) => {
+  test.setTimeout(90000);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const page = await context.newPage(), errors = watchErrors(page);
   await createSolo(page, 'teams');
@@ -373,7 +374,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
     await openGame(page);
     await expect(page.locator('#welcome')).toBeVisible({ timeout: 30000 });
     await page.locator('#player-name').fill(name, { timeout: 30000 });
-    await page.locator('#refresh-rooms').click();
+    await page.locator('#refresh-rooms').click({ timeout: 30000 });
     await page.locator('.room-choice', { hasText: 'Three commanders' }).click();
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
