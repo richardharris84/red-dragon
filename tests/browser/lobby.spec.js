@@ -25,8 +25,13 @@ test('discovers and joins a password-protected island room without entering a co
   await guest.locator('#join-password').fill('swordfish');
   await guest.locator('#join-button').click();
   await expect(guest.locator('#lobby')).toBeVisible();
-  await host.locator('#ready-button').click();
+  await host.locator('details[data-island="0"] summary').click();
+  await host.evaluate(() => { window.originalLobbySummary = document.querySelector('details[data-island="0"] summary'); });
   await guest.locator('#ready-button').click();
+  await expect(host.locator('[data-slot="1"][data-field="controller"]').locator('..').locator('..').locator('.slot-status')).toContainText('Ready');
+  expect(await host.evaluate(() => window.originalLobbySummary === document.querySelector('details[data-island="0"] summary'))).toBe(true);
+  await expect(host.locator('details[data-island="0"]')).toHaveAttribute('open', '');
+  await host.locator('#ready-button').click();
   await expect(host.locator('#ready-button')).toHaveText('Unready');
   await expect(guest.locator('#ready-button')).toHaveText('Unready');
   await host.locator('#start-button').click();

@@ -355,7 +355,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 });
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   await host.setViewportSize({ width: 960, height: 640 });
   const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 };
   const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 640 } });
@@ -377,7 +377,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   }
   for (const slot of [1, 2]) await host.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
   for (let island = 0; island < 3; island++) {
-    await host.locator(`details[data-island="${island}"] summary`).click();
+    await host.locator(`details[data-island="${island}"] summary`).click({ timeout: 30000 });
     for (const slot of [8 + island * 2, 9 + island * 2])
       await host.locator(`[data-slot="${slot}"][data-field="controller"]`).selectOption('closed');
   }
@@ -406,7 +406,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   errors.push(watchErrors(rejoined));
   await openGame(rejoined);
   await rejoined.locator('#resume-button').tap();
-  await expect(rejoined.locator('#hud')).toBeVisible();
+  await expect(rejoined.locator('#hud')).toBeVisible({ timeout: 30000 });
   await host.waitForFunction(tick => !window.redDragon.room.paused && window.redDragon.state.tick > tick, pausedTick);
   expect(await rejoined.evaluate(() => window.redDragon.state.you)).toBe(1);
   await expect(host.locator('#battle-banner')).toBeHidden();

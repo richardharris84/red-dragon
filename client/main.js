@@ -230,7 +230,6 @@ function renderLobby() {
   if (room.multi) {
     $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has a separate island.`;
     const creator = room.you === room.creator;
-    const expanded = new Set([...$('slots').querySelectorAll('details[open]')].map(element => element.dataset.island));
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
       const options = humanSlot ? ['human', 'open', 'closed'] : ['ai', 'closed'];
@@ -252,11 +251,27 @@ function renderLobby() {
         </select></label>` : ''}
       </article>`;
     };
-    $('slots').innerHTML = Array.from({ length: 8 }, (_, island) => `
+    const template = document.createElement('template');
+    template.innerHTML = Array.from({ length: 8 }, (_, island) => `
       <section class="island-slot"><h3>Island ${island + 1}</h3>
         ${slotCard(island, 'HUMAN')}
-        ${room.slots[island].controller === 'human' ? `<details data-island="${island}" ${expanded.has(String(island)) ? 'open' : ''}><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
+        ${room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
       </section>`).join('');
+    const container = $('slots');
+    if (!container.firstElementChild?.classList.contains('island-slot')) container.replaceChildren(template.content);
+    else for (const [index, desired] of [...template.content.children].entries()) {
+      const current = container.children[index];
+      const oldHuman = current.querySelector(':scope > article'), newHuman = desired.querySelector(':scope > article');
+      if (oldHuman.outerHTML !== newHuman.outerHTML) oldHuman.replaceWith(newHuman);
+      const oldDetails = current.querySelector(':scope > details'), newDetails = desired.querySelector(':scope > details');
+      if (!oldDetails && newDetails) current.append(newDetails);
+      else if (oldDetails && !newDetails) oldDetails.remove();
+      else if (oldDetails && newDetails) {
+        const oldCards = oldDetails.querySelectorAll(':scope > article'), newCards = newDetails.querySelectorAll(':scope > article');
+        for (let i = 0; i < oldCards.length; i++)
+          if (oldCards[i].outerHTML !== newCards[i].outerHTML) oldCards[i].replaceWith(newCards[i]);
+      }
+    }
     $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
     $('start-button').hidden = !creator;
     return;
