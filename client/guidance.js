@@ -107,7 +107,7 @@ export function availableTips(view) {
       case 'cast': return Boolean(hero && HEROES[hero.archetype].abilities.some((ability, i) => !ability.passive && hero.skills[i] &&
         !hero.cds[i] && hero.mana >= ability.mana && (['heal', 'renew'].includes(ability.effect) || foes.some(e => distance(e, hero) <= ability.range))));
       case 'pickup': return hero && hero.inventory.length < 6 && view.items.length > 0;
-      case 'buy': return hero && hero.inventory.length < 6 && distance(hero, TRADER) <= 9 && Object.values(ITEMS).some(afford);
+      case 'buy': return hero && hero.inventory.length < 6 && (view.traders || [TRADER]).some(trader => distance(hero, trader) <= 9) && Object.values(ITEMS).some(afford);
       case 'use': return hero?.inventory.some(item => ITEMS[item].effect);
       case 'drop': return hero?.inventory.length > 0;
       default: return false;

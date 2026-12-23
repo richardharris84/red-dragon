@@ -77,7 +77,8 @@ export function animateCharacter(group, dt, moving, entity) {
   const rig = group.userData.rig;
   if (!rig) return;
   group.userData.castLeft = Math.max(0, (group.userData.castLeft || 0) - dt);
-  const state = group.userData.castLeft > 0 ? 'cast' : moving ? 'walk' : ['gather', 'construct'].includes(entity?.order?.action) ? 'work' :
+  group.userData.attackLeft = Math.max(0, (group.userData.attackLeft || 0) - dt);
+  const state = group.userData.castLeft > 0 ? 'cast' : group.userData.attackLeft > 0 ? 'attack' : moving ? 'walk' : ['gather', 'construct'].includes(entity?.order?.action) ? 'work' :
     entity?.order?.action === 'attack' ? 'attack' : 'idle';
   if (state !== rig.state) {
     const next = rig.actions[state], previous = rig.actions[rig.state];

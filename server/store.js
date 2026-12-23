@@ -1,8 +1,52 @@
 import Database from 'better-sqlite3';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { VERSION } from '../shared/content.js';
+import { VERSION, CELL } from '../shared/content.js';
+import { MAX_WORLD_SIZE } from '../shared/islands.js';
 const joshSeeds = JSON.parse(readFileSync(new URL('./josh-seeds.json', import.meta.url), 'utf8'));
+const DATABASE_VERSION = 2;
+
+export class RetiredMatchError extends Error {
+  constructor() {
+    super('This match was retired by the island redesign. Its saved record has been preserved.');
+    this.name = 'RetiredMatchError';
+  }
+}
+
+function explorationLength(game) {
+  const { width, height } = game.map;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < CELL || height < CELL ||
+      width > MAX_WORLD_SIZE || height > MAX_WORLD_SIZE || width % CELL || height % CELL)
+    throw new Error('Invalid saved map dimensions.');
+  return width / CELL * (height / CELL);
+}
+function encodeExploration(game) {
+  const length = explorationLength(game);
+  if (!Array.isArray(game.explored) || game.explored.length !== game.players.length)
+    throw new Error('Invalid saved exploration grids.');
+  return game.explored.map(grid => {
+    if (!Array.isArray(grid) || grid.length !== length) throw new Error('Invalid saved exploration grid length.');
+    const bytes = Buffer.alloc(Math.ceil(length / 8));
+    for (let i = 0; i < length; i++) {
+      if (grid[i] !== 0 && grid[i] !== 1) throw new Error('Invalid saved exploration value.');
+      if (grid[i]) bytes[i >> 3] |= 1 << (i & 7);
+    }
+    return bytes.toString('base64');
+  });
+}
+function decodeExploration(game) {
+  const length = explorationLength(game), packed = game.exploredPacked;
+  if (!Array.isArray(packed) || packed.length !== game.players.length) throw new Error('Invalid packed exploration grids.');
+  game.explored = packed.map(value => {
+    if (typeof value !== 'string') throw new Error('Invalid packed exploration grid.');
+    const bytes = Buffer.from(value, 'base64');
+    if (bytes.length !== Math.ceil(length / 8) || bytes.toString('base64') !== value)
+      throw new Error('Invalid packed exploration grid length.');
+    if (length % 8 && (bytes.at(-1) >> (length % 8))) throw new Error('Invalid packed exploration padding.');
+    return Array.from({ length }, (_, i) => (bytes[i >> 3] >> (i & 7)) & 1);
+  });
+  delete game.exploredPacked;
+}
 
 export class MatchStore {
   constructor(path, maxRooms = 100) {
@@ -11,29 +55,75 @@ export class MatchStore {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = FULL');
     const version = this.db.pragma('user_version', { simple: true });
-    if (version !== 0 && version !== VERSION) {
+    if (![0, 1, DATABASE_VERSION].includes(version)) {
       this.db.close();
       throw new Error(`Unsupported database version ${version}; restore a compatible server or migrate the database.`);
     }
-    this.db.exec('CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)');
-    this.db.exec('CREATE TABLE IF NOT EXISTS josh_messages (message TEXT PRIMARY KEY, word TEXT NOT NULL, art TEXT NOT NULL, created_at TEXT NOT NULL)');
-    this.db.transaction(() => { for (const reply of joshSeeds) this.saveJosh(reply); })();
-    this.db.pragma(`user_version = ${VERSION}`);
+    try {
+      this.db.transaction(() => {
+        if (version === 0) {
+          this.db.exec('CREATE TABLE IF NOT EXISTS rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL, match_version INTEGER NOT NULL)');
+        } else if (version === 1) {
+          this.db.exec('ALTER TABLE rooms ADD COLUMN match_version INTEGER');
+          const update = this.db.prepare('UPDATE rooms SET match_version = ? WHERE code = ?');
+          const next = this.db.prepare('SELECT code, data FROM rooms WHERE match_version IS NULL LIMIT 1');
+          let row;
+          while ((row = next.get())) {
+            const room = JSON.parse(row.data);
+            if (!Number.isInteger(room.version) || room.version < 1) throw new Error(`Invalid saved match version for room ${row.code}.`);
+            update.run(room.version, row.code);
+          }
+          this.db.prepare('DELETE FROM rooms WHERE match_version < ?').run(VERSION);
+        }
+        if (!this.db.pragma('table_info(rooms)').some(column => column.name === 'match_version'))
+          throw new Error('Unrecognized rooms schema; the database was not changed.');
+        this.db.exec('CREATE TABLE IF NOT EXISTS josh_messages (message TEXT PRIMARY KEY, word TEXT NOT NULL, art TEXT NOT NULL, created_at TEXT NOT NULL)');
+        for (const reply of joshSeeds) this.saveJosh(reply);
+        this.db.pragma(`user_version = ${DATABASE_VERSION}`);
+      })();
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.maxRooms = maxRooms;
   }
-  hasCapacity() { return this.db.prepare('SELECT COUNT(*) AS count FROM rooms').get().count < this.maxRooms; }
+  hasCapacity() { return this.db.prepare('SELECT COUNT(*) AS count FROM rooms WHERE match_version = ?').get(VERSION).count < this.maxRooms; }
+  listLobbies() {
+    return this.db.prepare(`SELECT code,
+      COALESCE(json_extract(data, '$.roomName'), json_extract(data, '$.slots[0].name') || '''s room') AS name,
+      json_extract(data, '$.slots[0].name') AS host,
+      json_type(data, '$.passwordHash') IS NOT NULL AS protected,
+      COALESCE(json_extract(data, '$.multi'), 0) AS multi,
+      (SELECT count(*) FROM json_each(rooms.data, '$.slots') WHERE json_extract(value, '$.controller') = 'human') AS humans,
+      CASE WHEN json_extract(data, '$.multi') THEN
+        (SELECT count(*) FROM json_each(rooms.data, '$.slots') WHERE CAST(key AS INTEGER) < 8 AND json_extract(value, '$.controller') IN ('human', 'open'))
+      ELSE json_array_length(data, '$.slots') END AS capacity
+      FROM rooms WHERE match_version = ? AND json_extract(data, '$.status') = 'lobby'
+      ORDER BY updated_at DESC LIMIT 100`).all(VERSION).map(row => ({ ...row, protected: Boolean(row.protected), multi: Boolean(row.multi) }));
+  }
   exists(code) { return Boolean(this.db.prepare('SELECT 1 FROM rooms WHERE code = ?').get(code)); }
   save(room) {
+    if (room.version !== VERSION || (room.game && room.game.version !== VERSION)) throw new Error('Cannot save a match with an incompatible version.');
+    const existing = this.db.prepare('SELECT match_version FROM rooms WHERE code = ?').get(room.code);
+    if (existing && existing.match_version !== VERSION) throw new RetiredMatchError();
     if (!this.exists(room.code) && !this.hasCapacity()) throw new Error('Match storage is full. Ask the operator to increase capacity; no saved games were deleted.');
-    this.db.prepare('INSERT INTO rooms (code, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(code) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at')
-      .run(room.code, JSON.stringify(room), new Date().toISOString());
+    let data = room;
+    if (room.game?.map) {
+      const game = { ...room.game, exploredPacked: encodeExploration(room.game) };
+      delete game.explored;
+      data = { ...room, game };
+    }
+    this.db.prepare('INSERT INTO rooms (code, data, updated_at, match_version) VALUES (?, ?, ?, ?) ON CONFLICT(code) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at')
+      .run(room.code, JSON.stringify(data), new Date().toISOString(), VERSION);
   }
   load(code) {
-    const row = this.db.prepare('SELECT data FROM rooms WHERE code = ?').get(code);
+    const row = this.db.prepare('SELECT data, match_version FROM rooms WHERE code = ?').get(code);
     if (!row) return null;
+    if (row.match_version !== VERSION) throw new RetiredMatchError();
     const room = JSON.parse(row.data);
     if (room.version !== VERSION || (room.game && room.game.version !== VERSION))
       throw new Error('This saved match requires a different server version. It has not been reset.');
+    if (room.game && 'exploredPacked' in room.game) decodeExploration(room.game);
     return room;
   }
   delete(code) { this.db.prepare('DELETE FROM rooms WHERE code = ?').run(code); }

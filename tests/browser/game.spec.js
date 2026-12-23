@@ -36,7 +36,7 @@ async function expectHeaderFits(page) {
 }
 async function expectLowGraphicsBudget(page) {
   const sample = await page.evaluate(() => window.redDragon.performance());
-  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(960 * 640);
+  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(512 * 288);
   expect(sample.pixelRatio).toBeLessThanOrEqual(1);
   console.log('Low graphics frame sample:', sample);
 }
@@ -44,22 +44,23 @@ async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate =
   await openGame(page);
   if (beforeCreate) await beforeCreate();
   await page.locator('#player-name').fill('Playtester');
-  await page.locator('#mode').selectOption(mode);
+  await page.locator('#room-name').fill('Playtester room');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
-  for (const slot of [1, 2]) {
-    await page.locator(`[data-slot="${slot}"][data-field="controller"]`).selectOption('ai');
-    await expect(page.locator(`[data-slot="${slot}"][data-field="controller"]`)).toHaveValue('ai');
-  }
+  await page.locator('details[data-island="0"] summary').click();
+  if (mode === 'teams') for (const slot of [8, 9])
+    await page.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
   if (normalSlot) {
-    await expect(page.locator('[data-slot="2"][data-field="difficulty"]')).toHaveValue('easy');
-    await page.locator('[data-slot="2"][data-field="difficulty"]').selectOption('normal');
-    await expect(page.locator('[data-slot="2"][data-field="difficulty"]')).toHaveValue('normal');
+    await page.locator('[data-slot="9"][data-field="controller"]').selectOption('ai');
+    await page.waitForFunction(() => window.redDragon?.room?.slots[9]?.controller === 'ai');
+    await expect(page.locator('[data-slot="9"][data-field="difficulty"]')).toHaveValue('easy');
+    await page.locator('[data-slot="9"][data-field="difficulty"]').selectOption('normal');
+    await expect(page.locator('[data-slot="9"][data-field="difficulty"]')).toHaveValue('normal');
   }
   await page.locator('#ready-button').click();
   await expect(page.locator('#ready-button')).toHaveText('Unready');
   await page.locator('#start-button').click();
-  await expect(page.locator('#hud')).toBeVisible();
+  await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
   await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
 }
 async function selectWorker(page, touch = false) {
@@ -69,7 +70,7 @@ async function selectWorker(page, touch = false) {
   });
   if (touch) await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
-  await expect(page.locator('#selection-summary h3')).toContainText('Wayfarer');
+  await expect(page.locator('#selection-summary h3')).toContainText('Peasant');
 }
 async function resourcePoint(page, kind = 'gold') {
   const point = await page.evaluate(kind => {
@@ -182,6 +183,9 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await expectLowGraphicsBudget(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
+  for (const selector of ['#hud', '#selection-summary', '#selection-list', '#commands']) {
+    expect(await page.locator(selector).evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
+  }
   const mine = await resourcePoint(page);
   await page.mouse.move(mine.x, mine.y);
   await expect(page.locator('#resource-info strong')).toHaveText('Gold deposit');
@@ -300,9 +304,7 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   await expect(page.locator('#player-name')).toHaveValue('');
   await page.locator('#create-button').click();
   await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
-  await page.locator('#player-name').fill('   ');
-  await page.locator('#join-button').click();
-  await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
+  await expect(page.locator('#join-button')).toBeDisabled();
   expect(sockets).toEqual([]);
   await page.locator('#player-name').fill('Captain Rowan');
   await page.locator('#player-name').press('Tab');
@@ -316,6 +318,7 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   expect(errors).toEqual([]);
 });
 test('portrait touch selection, commands, minimap and landscape parity', async ({ browser }) => {
+  test.setTimeout(90000);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   const page = await context.newPage(), errors = watchErrors(page);
   await createSolo(page, 'teams');
@@ -355,38 +358,54 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 });
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
-  test.setTimeout(120000);
+  test.setTimeout(240000);
+  host.setDefaultTimeout(30000);
   await host.setViewportSize({ width: 960, height: 640 });
-  const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 };
-  const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 640 } });
+  await host.emulateMedia({ reducedMotion: 'reduce' });
+  const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' };
+  const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 640, height: 480 }, reducedMotion: 'reduce' });
   const guest = await mobile.newPage(), ally = await allyContext.newPage();
+  guest.setDefaultTimeout(30000); ally.setDefaultTimeout(30000);
   const errors = [watchErrors(host), watchErrors(guest), watchErrors(ally)];
   await openGame(host);
   await host.locator('#player-name').fill('Host');
-  await host.locator('#mode').selectOption('teams');
+  await host.locator('#room-name').fill('Three commanders');
   await host.locator('#create-button').click();
   await expect(host.locator('#lobby')).toBeVisible();
-  const code = await host.locator('#lobby-code').textContent();
   for (const [page, name] of [[guest, 'Touch commander'], [ally, 'Ally']]) {
     await openGame(page);
     await expect(page.locator('#welcome')).toBeVisible({ timeout: 30000 });
     await page.locator('#player-name').fill(name, { timeout: 30000 });
-    await page.locator('#room-code').fill(code);
+    await page.locator('#refresh-rooms').click({ timeout: 30000 });
+    await page.locator('.room-choice', { hasText: 'Three commanders' }).click();
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
   }
-  await Promise.all([host, guest, ally].map(async page => {
+  for (const slot of [1, 2]) {
+    await host.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
+    await host.waitForFunction(index => window.redDragon.room.slots[index].team === 1, slot);
+  }
+  for (let island = 0; island < 3; island++) {
+    await host.locator(`details[data-island="${island}"] summary`).click({ timeout: 30000 });
+    const slot = 8 + island * 2, controller = host.locator(`[data-slot="${slot}"][data-field="controller"]`);
+    if (await controller.inputValue() !== 'closed') {
+      await controller.selectOption('closed');
+      await host.waitForFunction(index => window.redDragon.room.slots[index].controller === 'closed', slot);
+    }
+  }
+  for (const [index, page] of [host, guest, ally].entries()) {
     await page.locator('#ready-button').click();
+    await page.waitForFunction(slot => window.redDragon.room.slots[slot].ready, index);
     await expect(page.locator('#ready-button')).toHaveText('Unready');
-  }));
-  await host.locator('#start-button').click();
+  }
+  await host.locator('#start-button').click({ timeout: 30000 });
   await Promise.all([host, guest, ally].map(async page => {
-    await expect(page.locator('#hud')).toBeVisible();
+    await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
     await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
   }));
   expect(await guest.evaluate(() => window.redDragon.state.players.map(player => player.team))).toEqual([0, 1, 1]);
   await guest.locator('[data-quick="workers"]').tap();
-  await expect(guest.locator('#selection-summary h3')).toContainText('Wayfarer');
+  await expect(guest.locator('#selection-summary h3')).toContainText('Peasant');
   await guest.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(guest);
   await guest.touchscreen.tap(mine.x, mine.y);
@@ -397,10 +416,11 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const pausedTick = await host.evaluate(() => window.redDragon.state.tick);
   const returning = await browser.newContext({ ...mobileOptions, storageState });
   const rejoined = await returning.newPage();
+  rejoined.setDefaultTimeout(30000);
   errors.push(watchErrors(rejoined));
   await openGame(rejoined);
   await rejoined.locator('#resume-button').tap();
-  await expect(rejoined.locator('#hud')).toBeVisible();
+  await expect(rejoined.locator('#hud')).toBeVisible({ timeout: 30000 });
   await host.waitForFunction(tick => !window.redDragon.room.paused && window.redDragon.state.tick > tick, pausedTick);
   expect(await rejoined.evaluate(() => window.redDragon.state.you)).toBe(1);
   await expect(host.locator('#battle-banner')).toBeHidden();

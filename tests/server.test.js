@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../server/index.js';
 import { MatchStore } from '../server/store.js';
+import { VERSION } from '../shared/content.js';
+import Database from 'better-sqlite3';
 
 const apps = [], clients = [], dirs = [];
 afterEach(async () => {
@@ -62,6 +64,126 @@ async function startSolo(app, mode = 'ffa') {
   return { ...setup, runtime };
 }
 describe('durable authoritative sessions', () => {
+  it('starts separate islands with closed slots and reconnects a remapped human', async () => {
+    const app = await server(), host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Isles' });
+    const session = await host.wait(m => m.type === 'session');
+    host.send({ type: 'configure', slot: 1, controller: 'closed', hero: 'warden', team: 1 });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[1].controller === 'closed');
+    host.send({ type: 'configure', slot: 9, controller: 'closed', hero: 'warden', team: 9 });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[9].controller === 'closed');
+    const guest = await client(app);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    const credentials = await guest.wait(m => m.type === 'session');
+    expect(credentials.slot).toBe(2);
+    host.send({ type: 'ready', ready: true });
+    guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[2].ready);
+    host.send({ type: 'start' });
+    const initial = await guest.wait(m => m.type === 'state');
+    expect(initial.room.you).toBe(1);
+    expect(initial.state.players).toHaveLength(4);
+    expect(initial.state.map.islands).toHaveLength(2);
+    const runtime = app.service.rooms.get(session.code);
+    expect(runtime.data.game.players.filter(player => player.controller === 'human')).toHaveLength(2);
+    const aiIslandIds = runtime.data.game.players.flatMap((player, index) => player.controller === 'ai' ?
+      runtime.data.game.map.islands.filter(island => island.sites.some(site =>
+        site.x === runtime.data.game.starts[index].x && site.z === runtime.data.game.starts[index].z)).map(island => island.id) : []);
+    expect(aiIslandIds).toHaveLength(2);
+    expect(new Set(aiIslandIds).size).toBe(2);
+    const lastCell = runtime.data.game.explored[0].length - 1;
+    runtime.data.game.explored[0][lastCell] = 1;
+    app.store.save(runtime.data);
+    const row = app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get(session.code);
+    const packed = JSON.parse(row.data);
+    expect(packed.game.explored).toBeUndefined();
+    expect(packed.game.exploredPacked).toHaveLength(4);
+    expect(app.store.load(session.code).game.explored).toEqual(runtime.data.game.explored);
+    packed.game.exploredPacked[0] = 'invalid';
+    app.store.db.prepare('UPDATE rooms SET data = ? WHERE code = ?').run(JSON.stringify(packed), session.code);
+    expect(() => app.store.load(session.code)).toThrow(/packed exploration/);
+    app.store.db.prepare('UPDATE rooms SET data = ? WHERE code = ?').run(row.data, session.code);
+    const guestServerSocket = [...app.service.sessions].find(([, connection]) => connection.code === session.code && connection.slot === 1)[0];
+    const closed = new Promise(resolve => guestServerSocket.once('close', resolve));
+    guest.socket.close(); await closed;
+    const returning = await client(app);
+    returning.send({ type: 'resume', code: session.code, token: credentials.token });
+    const restored = await returning.wait(m => m.type === 'state');
+    expect(restored.room.you).toBe(1);
+    expect(restored.state.you).toBe(1);
+  });
+  it.each([5, 6, 7, 8])('starts %i humans with one computer each on the 3x3 map', async humanCount => {
+    const app = await server(), host = await client(app), humans = [host];
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Eight banners' });
+    const session = await host.wait(m => m.type === 'session');
+    for (let i = 1; i < humanCount; i++) {
+      const peer = await client(app); humans.push(peer);
+      peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
+      expect((await peer.wait(m => m.type === 'session')).slot).toBe(i);
+    }
+    for (const peer of humans) peer.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots.slice(0, humanCount).every(slot => slot.ready));
+    host.send({ type: 'start' });
+    const started = await host.wait(m => m.type === 'state');
+    expect(started.state.players).toHaveLength(humanCount * 2);
+    expect(started.state.map.islands).toHaveLength(9);
+    expect(started.state.map.islands[4].empty).toBe(true);
+    const last = await humans[humanCount - 1].wait(m => m.type === 'state');
+    expect(last.state.you).toBe(humanCount - 1);
+    for (const peer of humans) {
+      const state = await peer.wait(m => m.type === 'state');
+      peer.send({ type: 'synced', tick: state.state.tick });
+    }
+    await host.wait(m => m.type === 'state' && !m.room.paused);
+    for (let i = 0; i < 4; i++) app.service.tick();
+    const updates = await Promise.all(humans.map(peer => peer.wait(m => m.type === 'state' && m.state.tick > 0)));
+    expect(updates.every(update => update.state.tick <= 4)).toBe(true);
+  });
+  it('records simulation-step timings only when capacity metrics are enabled', async () => {
+    const app = await server({ capacityMetrics: true });
+    const { host } = await startSolo(app);
+    app.service.tick();
+    expect(app.service.stepSamples).toHaveLength(1);
+    expect(app.service.stepSamples[0]).toBeGreaterThanOrEqual(0);
+    host.socket.terminate();
+  });
+  it('lists persisted lobbies and verifies room passwords without exposing secrets', async () => {
+    const app = await server();
+    const host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', roomName: 'Dragon Cove', password: 'a secret password' });
+    const session = await host.wait(m => m.type === 'session');
+    const browser = await client(app);
+    browser.send({ type: 'list' });
+    const listing = await browser.wait(m => m.type === 'rooms');
+    expect(listing.rooms).toContainEqual({ code: session.code, name: 'Dragon Cove', host: 'Host', protected: true, multi: false, humans: 1, capacity: 3 });
+    expect(JSON.stringify(listing)).not.toContain('a secret password');
+    expect(JSON.stringify(listing)).not.toContain(session.token);
+    expect(JSON.stringify(listing)).not.toContain('passwordHash');
+    browser.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await browser.wait(m => m.code === 'PASSWORD_REQUIRED');
+    browser.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage', password: 'wrong' });
+    await browser.wait(m => m.code === 'INVALID_PASSWORD');
+    browser.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage', password: 'a secret password' });
+    const guest = await browser.wait(m => m.type === 'session');
+    expect(guest.slot).toBe(1);
+    expect(JSON.stringify(app.store.load(session.code))).not.toContain('a secret password');
+  });
+  it('assigns concurrent password joins to distinct open slots without reopening closed slots', async () => {
+    const app = await server(), host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Concurrent', password: 'shared password' });
+    const session = await host.wait(m => m.type === 'session');
+    for (let slot = 3; slot < 8; slot++) {
+      host.send({ type: 'configure', slot, controller: 'closed', hero: 'warden', team: slot });
+      await host.wait(m => m.type === 'lobby' && m.room.slots[slot].controller === 'closed');
+    }
+    const guests = await Promise.all([client(app), client(app), client(app)]);
+    for (let i = 0; i < guests.length; i++)
+      guests[i].send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage', password: 'shared password' });
+    const results = await Promise.all(guests.map(peer => peer.wait(m => m.type === 'session' || m.type === 'error')));
+    expect(results.filter(result => result.type === 'session').map(result => result.slot).sort()).toEqual([1, 2]);
+    expect(results.filter(result => result.type === 'error').map(result => result.message)).toEqual(['Room is full.']);
+    expect(app.store.load(session.code).slots.slice(3, 8).every(slot => slot.controller === 'closed')).toBe(true);
+  });
   it.each([['ffa', 3], ['teams', 3], ['ffa', 2], ['teams', 2]])('runs %s with %i humans and pauses for a missing guest', async (mode, humanCount) => {
     const app = await server(), { host, session, runtime } = await room(app, mode);
     const humans = [host], credentials = [session];
@@ -199,9 +321,46 @@ describe('durable authoritative sessions', () => {
   });
   it('bounds storage without deleting paused matches', () => {
     const store = new MatchStore(':memory:', 1);
-    store.save({ version: 1, code: 'AAAAAA' });
-    expect(() => store.save({ version: 1, code: 'BBBBBB' })).toThrow(/full/);
+    store.save({ version: VERSION, code: 'AAAAAA' });
+    expect(() => store.save({ version: VERSION, code: 'BBBBBB' })).toThrow(/full/);
     expect(store.load('AAAAAA').code).toBe('AAAAAA');
     store.close();
+  });
+  it('deletes old matches while preserving Josh replies', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-migration-')); dirs.push(dir);
+    const path = join(dir, 'matches.sqlite'), original = JSON.stringify({ version: 1, code: 'AAAAAA', secret: 'preserved' });
+    const current = JSON.stringify({ version: VERSION, code: 'BBBBBB' });
+    const db = new Database(path);
+    db.exec(`CREATE TABLE rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE josh_messages (message TEXT PRIMARY KEY, word TEXT NOT NULL, art TEXT NOT NULL, created_at TEXT NOT NULL);
+      PRAGMA user_version = 1;`);
+    db.prepare('INSERT INTO rooms VALUES (?, ?, ?)').run('AAAAAA', original, 'old');
+    db.prepare('INSERT INTO rooms VALUES (?, ?, ?)').run('BBBBBB', current, 'old');
+    db.prepare('INSERT INTO josh_messages VALUES (?, ?, ?, ?)').run('An old reply', 'old', 'dragon', 'old');
+    db.close();
+    const app = await server({ database: path, maxRooms: 2 });
+    expect(app.store.db.pragma('user_version', { simple: true })).toBe(2);
+    expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM rooms').get().count).toBe(1);
+    expect(app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get('BBBBBB').data).toBe(current);
+    expect(app.store.loadJosh('An old reply')).toMatchObject({ word: 'old', art: 'dragon' });
+    expect(app.store.hasCapacity()).toBe(true);
+    expect(app.store.load('AAAAAA')).toBeNull();
+    const { session } = await room(app);
+    expect(session.code).not.toBe('AAAAAA');
+  });
+  it('rolls back migration if an old match cannot be classified', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-migration-')); dirs.push(dir);
+    const path = join(dir, 'matches.sqlite');
+    let db = new Database(path);
+    db.exec(`CREATE TABLE rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO rooms VALUES ('AAAAAA', '{}', 'old');
+      PRAGMA user_version = 1;`);
+    db.close();
+    expect(() => new MatchStore(path)).toThrow(/Invalid saved match version/);
+    db = new Database(path);
+    expect(db.pragma('user_version', { simple: true })).toBe(1);
+    expect(db.pragma('table_info(rooms)').some(column => column.name === 'match_version')).toBe(false);
+    expect(db.prepare('SELECT data FROM rooms').get().data).toBe('{}');
+    db.close();
   });
 });

@@ -1,11 +1,30 @@
 import { VERSION, STEP, SIZE, CELL, GRID, STARTS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS, distance, land, cellIndex } from '../shared/content.js';
 import { blockedCells, findPath, spatialIndex } from './navigation.js';
+import { clearPlacement } from '../shared/placement.js';
+import { createIslandLayout, mapLand } from '../shared/islands.js';
+import { packFog } from '../shared/fog.js';
 
 const enemy = (a, b) => a.team !== b.team && (a.team >= 0 || b.team >= 0) && ['unit', 'building'].includes(b.type) && b.hp > 0;
 const alive = e => e.hp > 0;
 const ownerEntities = (s, player) => s.entities.filter(e => e.owner === player && alive(e));
 const fail = message => ({ ok: false, error: message });
 const success = { ok: true };
+const gridWidth = s => s.map ? s.map.width / CELL : GRID;
+const gridHeight = s => s.map ? s.map.height / CELL : GRID;
+const worldLand = (s, x, z) => s.map ? mapLand(s.map, x, z) : land(x, z);
+const worldCell = (s, x, z) => s.map ?
+  Math.max(0, Math.min(gridHeight(s) - 1, Math.floor(z / CELL))) * gridWidth(s) +
+    Math.max(0, Math.min(gridWidth(s) - 1, Math.floor(x / CELL))) : cellIndex(x, z);
+const playerStart = (s, player) => s.starts ? s.starts[player] : STARTS[player];
+const traders = s => s.traders || [TRADER];
+const publicMaps = new WeakMap();
+const visionCache = new WeakMap();
+function publicMap(map) {
+  if (!publicMaps.has(map)) publicMaps.set(map, {
+    ...map, islands: map.islands.map(({ id, x, z, empty }) => ({ id, x, z, empty })),
+  });
+  return publicMaps.get(map);
+}
 function milestone(s, owner, action) {
   const player = s.players[owner];
   if (!player || player.controller !== 'human') return;
@@ -39,16 +58,38 @@ export function spawnBuilding(s, owner, kind, point, complete = true) {
     construction: complete ? 0 : d.time, queue: [],
   });
 }
-export function createGame(slots, seed = 16427) {
+export function createGame(slots, seed = 16427, options = {}) {
+  let map, starts, centers;
+  if (options.multiIsland) {
+    const humanCount = slots.filter(slot => slot.controller === 'human').length;
+    map = createIslandLayout(humanCount, seed);
+    const occupied = map.islands.filter(island => !island.empty);
+    const groups = occupied.map(() => []);
+    for (const [index, slot] of slots.entries()) {
+      if (!Number.isInteger(slot.island) || !groups[slot.island] || !['human', 'ai'].includes(slot.controller))
+        throw new Error('Each participant must have a valid occupied island.');
+      groups[slot.island].push(index);
+    }
+    if (groups.some(group => group.length > 3 ||
+        (group.length > 0 && group.filter(index => slots[index].controller === 'human').length !== 1)))
+      throw new Error('Each occupied island needs one human and at most two computers.');
+    starts = Array(slots.length); centers = Array(slots.length);
+    groups.forEach((group, i) => group.forEach((player, site) => {
+      starts[player] = occupied[i].sites[site]; centers[player] = occupied[i];
+    }));
+  }
+  const width = map ? map.width / CELL : GRID, height = map ? map.height / CELL : GRID;
   const s = {
     version: VERSION, tick: 0, nextId: 1, seed, winner: null, entities: [], items: [], projectiles: [], effects: [],
     players: slots.map((slot, i) => ({ id: i, name: slot.name, team: slot.team, controller: slot.controller, hero: slot.hero, difficulty: slot.difficulty || 'normal', gold: 450, lumber: 250, upgrade: 0, eliminated: false, heroDead: null })),
-    explored: slots.map(() => Array(GRID * GRID).fill(0)), memory: slots.map(() => ({})),
-    ai: slots.map(() => ({ next: 20, wave: 0, scout: 0 })),
+    explored: slots.map(() => Array(width * height).fill(0)), memory: slots.map(() => ({})),
+    ai: slots.map((_, i) => ({ next: 20 + (map ? (i % 20) * 2 : 0), wave: 0, scout: 0 })),
+    ...(map ? { map, starts, traders: map.islands.map(island => ({ x: island.x, z: island.z + 17 })) } : {}),
   };
-  STARTS.forEach((start, i) => {
-    const dx = (48 - start.x) / distance(start, { x: 48, z: 48 });
-    const dz = (48 - start.z) / distance(start, { x: 48, z: 48 });
+  (starts || STARTS).forEach((start, i) => {
+    const center = centers ? centers[i] : { x: 48, z: 48 };
+    const dx = (center.x - start.x) / distance(start, center);
+    const dz = (center.z - start.z) / distance(start, center);
     const p = (forward, side) => ({ x: start.x + dx * forward - dz * side, z: start.z + dz * forward + dx * side });
     spawnBuilding(s, i, 'keep', start);
     spawnBuilding(s, i, 'lodge', p(0, -7));
@@ -58,19 +99,23 @@ export function createGame(slots, seed = 16427) {
     add(s, { type: 'resource', kind: 'gold', ...p(9, -10), hp: 1, amount: 14000, radius: 1.4, owner: -1, team: -1 });
     for (let j = 0; j < 16; j++) {
       const point = p(8 + Math.floor(j / 4) * 2.5, 9 + j % 4 * 2.5);
-      if (land(point.x, point.z)) add(s, { type: 'resource', kind: 'lumber', ...point, hp: 1, amount: 350, radius: 0.8, owner: -1, team: -1 });
+      if (worldLand(s, point.x, point.z)) add(s, { type: 'resource', kind: 'lumber', ...point, hp: 1, amount: 350, radius: 0.8, owner: -1, team: -1 });
     }
   });
-  for (const point of [{ x: 30, z: 39 }, { x: 66, z: 39 }, { x: 48, z: 73 }]) {
+  const camps = map ? map.islands.map(island => ({ x: island.x, z: island.z - 10 })) : [{ x: 30, z: 39 }, { x: 66, z: 39 }, { x: 48, z: 73 }];
+  for (const point of camps) {
     for (let j = 0; j < 3; j++) {
       const at = { x: point.x + (j - 1) * 2, z: point.z };
       spawnUnit(s, -1, 'prowler', at, { home: { ...at } });
     }
     add(s, { type: 'resource', kind: 'gold', x: point.x, z: point.z + 4, hp: 1, amount: 7000, radius: 1.4, owner: -1, team: -1 });
   }
-  for (const point of [{ x: 33, z: 49 }, { x: 63, z: 49 }])
+  const dragons = map ? map.islands.map(island => ({ x: island.x, z: island.z })) : [{ x: 33, z: 49 }, { x: 63, z: 49 }];
+  for (const point of dragons)
     spawnUnit(s, -1, 'dragon', point, { home: { ...point } });
-  spawnUnit(s, -1, 'elder', { x: 48, z: 39 }, { home: { x: 48, z: 39 } });
+  const elderIsland = map?.islands.find(island => island.empty);
+  const elder = elderIsland ? { x: elderIsland.x, z: elderIsland.z + 8 } : map ? null : { x: 48, z: 39 };
+  if (elder) spawnUnit(s, -1, 'elder', elder, { home: { ...elder } });
   updateVision(s);
   return s;
 }
@@ -108,36 +153,66 @@ function pay(player, definition) {
   player.lumber -= definition.lumber;
   return true;
 }
-function visionGrid(s, player) {
-  const result = new Uint8Array(GRID * GRID);
+function visionGrid(s, player, marked = null) {
+  const width = gridWidth(s), height = gridHeight(s);
   const team = s.players[player].team;
-  for (const e of s.entities) {
-    if (e.team !== team || e.owner < 0 || !alive(e)) continue;
-    const r = (e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind]).sight;
-    for (let z = Math.max(0, Math.floor((e.z - r) / CELL)); z <= Math.min(GRID - 1, Math.floor((e.z + r) / CELL)); z++)
-      for (let x = Math.max(0, Math.floor((e.x - r) / CELL)); x <= Math.min(GRID - 1, Math.floor((e.x + r) / CELL)); x++)
-        if (Math.hypot(x * CELL + 1 - e.x, z * CELL + 1 - e.z) <= r) result[z * GRID + x] = 1;
+  let teams = visionCache.get(s);
+  if (!teams) { teams = new Map(); visionCache.set(s, teams); }
+  const cached = teams.get(team), sources = [];
+  let unchanged = Boolean(cached);
+  for (const entity of s.entities) {
+    if (entity.team !== team || entity.owner < 0 || !alive(entity)) continue;
+    const previous = cached?.sources[sources.length];
+    if (!previous || previous.id !== entity.id || previous.x !== entity.x || previous.z !== entity.z ||
+        previous.kind !== entity.kind || previous.type !== entity.type) unchanged = false;
+    sources.push({ id: entity.id, x: entity.x, z: entity.z, kind: entity.kind, type: entity.type });
   }
+  if (unchanged && sources.length === cached.sources.length) {
+    if (marked) for (const index of cached.marked) marked.push(index);
+    return cached.grid;
+  }
+  const result = new Uint8Array(width * height), cells = [];
+  for (const e of sources) {
+    const r = (e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind]).sight;
+    for (let z = Math.max(0, Math.floor((e.z - r) / CELL)); z <= Math.min(height - 1, Math.floor((e.z + r) / CELL)); z++) {
+      const dz = z * CELL + 1 - e.z, remaining = r * r - dz * dz;
+      if (remaining < 0) continue;
+      const reach = Math.sqrt(remaining);
+      for (let x = Math.max(0, Math.floor((e.x - reach - 1) / CELL)); x <= Math.min(width - 1, Math.ceil((e.x + reach - 1) / CELL)); x++)
+        if ((x * CELL + 1 - e.x) ** 2 <= remaining) {
+          const index = z * width + x;
+          if (!result[index]) cells.push(index);
+          result[index] = 1;
+        }
+    }
+  }
+  teams.set(team, { grid: result, marked: cells, sources });
+  if (marked) for (const index of cells) marked.push(index);
   return result;
 }
 export function updateVision(s) {
   const teamCache = new Map();
   for (const player of s.players) {
-    let grid = teamCache.get(player.team);
-    if (!grid) { grid = visionGrid(s, player.id); teamCache.set(player.team, grid); }
-    for (let i = 0; i < grid.length; i++) if (grid[i]) s.explored[player.id][i] = 1;
+    let vision = teamCache.get(player.team);
+    if (!vision) {
+      const marked = [], grid = visionGrid(s, player.id, marked);
+      vision = { grid, marked }; teamCache.set(player.team, vision);
+    }
+    const { grid, marked } = vision;
+    for (const index of marked) s.explored[player.id][index] = 1;
     for (const e of s.entities) {
-      if (!grid[cellIndex(e.x, e.z)] || e.type !== 'building' || e.team === player.team) continue;
+      if (!grid[worldCell(s, e.x, e.z)] || e.type !== 'building' || e.team === player.team) continue;
       s.memory[player.id][e.id] = publicEntity(s, e, false);
     }
     for (const [id, e] of Object.entries(s.memory[player.id]))
-      if (grid[cellIndex(e.x, e.z)] && !s.entities.some(current => current.id === Number(id) && alive(current))) delete s.memory[player.id][id];
+      if (grid[worldCell(s, e.x, e.z)] && !s.entities.some(current => current.id === Number(id) && alive(current))) delete s.memory[player.id][id];
   }
 }
-function visible(s, player, entity) { return entity.team === s.players[player].team || Boolean(visionGrid(s, player)[cellIndex(entity.x, entity.z)]); }
+function visible(s, player, entity) { return entity.team === s.players[player].team || Boolean(visionGrid(s, player)[worldCell(s, entity.x, entity.z)]); }
 function publicEntity(s, e, own) {
   const definition = e.type === 'resource' ? null : stats(s, e);
   const value = { id: e.id, type: e.type, kind: e.kind, x: e.x, z: e.z, owner: e.owner, team: e.team, radius: e.radius, hp: e.hp, maxHp: definition?.hp || 1 };
+  if (e.attackTick !== undefined) value.attackTick = e.attackTick;
   if (e.type === 'resource') value.amount = e.amount;
   if (e.type === 'building') value.construction = e.construction;
   if (own) {
@@ -153,12 +228,13 @@ function publicEntity(s, e, own) {
 }
 export function snapshot(s, player) {
   const grid = visionGrid(s, player), team = s.players[player].team;
-  const seen = e => grid[cellIndex(e.x, e.z)];
+  const seen = e => grid[worldCell(s, e.x, e.z)];
   const entities = s.entities.filter(e => alive(e) && (e.team === team || seen(e))).map(e => publicEntity(s, e, e.owner === player));
   for (const memory of Object.values(s.memory[player]))
-    if (!grid[cellIndex(memory.x, memory.z)]) entities.push({ ...memory, remembered: true });
+    if (!grid[worldCell(s, memory.x, memory.z)]) entities.push({ ...memory, remembered: true });
   return {
     tick: s.tick, winner: s.winner, you: player,
+    ...(s.map ? { map: publicMap(s.map), traders: s.traders } : {}),
     players: s.players.map(p => ({
       id: p.id, name: p.name, team: p.team, controller: p.controller, hero: p.hero, eliminated: p.eliminated,
       ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
@@ -166,21 +242,22 @@ export function snapshot(s, player) {
     entities, items: s.items.filter(seen),
     projectiles: s.projectiles.filter(p => seen(p) && seen(p.targetPoint)).map(p => ({ id: p.id, x: p.x, z: p.z, targetPoint: p.targetPoint, color: p.color })),
     effects: s.effects.filter(seen),
-    fog: Array.from(grid, (v, i) => v ? 2 : s.explored[player][i] ? 1 : 0),
+    ...(s.map ? { fogPacked: packFog(grid, s.explored[player]) } :
+      { fog: Array.from(grid, (v, i) => v ? 2 : s.explored[player][i] ? 1 : 0) }),
   };
 }
 function owned(s, player, id) { return s.entities.find(e => e.id === id && e.owner === player && alive(e)); }
 export function placement(s, kind, point) {
-  const r = BUILDINGS[kind].radius;
-  if (![[-r, -r], [-r, r], [r, -r], [r, r], [0, 0]].every(([dx, dz]) => land(point.x + dx, point.z + dz))) return false;
-  if (distance(point, TRADER) < r + 4) return false;
-  return !s.entities.some(e => alive(e) && distance(e, point) < e.radius + r + (e.type === 'unit' ? 0.25 : 1));
+  return clearPlacement(kind, point, s.entities.filter(alive), s.map, traders(s));
 }
 function resetOrder(e, order) { e.order = order; e.path = []; e.pathAge = 0; }
 
 export function applyCommand(s, playerId, c) {
   const player = s.players[playerId];
   if (!player || player.eliminated || s.winner !== null) return fail('This player cannot issue commands.');
+  if (c.point && (!Number.isFinite(c.point.x) || !Number.isFinite(c.point.z) ||
+      c.point.x < 0 || c.point.z < 0 || c.point.x > (s.map?.width || SIZE) || c.point.z > (s.map?.height || SIZE)))
+    return fail('The target is outside the battlefield.');
   if (['move', 'attackMove', 'attack', 'gather', 'pickup', 'construct', 'stop', 'build'].includes(c.action)) {
     const units = [...new Set(c.ids)].map(id => owned(s, playerId, id));
     if (units.some(e => !e || e.type !== 'unit')) return fail('Select your own living units.');
@@ -196,8 +273,9 @@ export function applyCommand(s, playerId, c) {
       return success;
     }
     if (c.action === 'move' || c.action === 'attackMove') {
-      if (!land(c.point.x, c.point.z)) return fail('Ground units cannot cross deep water.');
-      units.forEach((e, i) => resetOrder(e, { action: c.action, point: { x: Math.max(1, Math.min(SIZE - 1, c.point.x + (i % 3 - 1) * 1.2)), z: Math.max(1, Math.min(SIZE - 1, c.point.z + Math.floor(i / 3) * 1.2)) } }));
+      if (!worldLand(s, c.point.x, c.point.z)) return fail('Ground units cannot cross deep water.');
+      const width = s.map?.width || SIZE, height = s.map?.height || SIZE;
+      units.forEach((e, i) => resetOrder(e, { action: c.action, point: { x: Math.max(1, Math.min(width - 1, c.point.x + (i % 3 - 1) * 1.2)), z: Math.max(1, Math.min(height - 1, c.point.z + Math.floor(i / 3) * 1.2)) } }));
       return success;
     }
     if (c.action === 'pickup') {
@@ -212,7 +290,7 @@ export function applyCommand(s, playerId, c) {
       return fail('Select workers and your own unfinished building.');
     if (c.action === 'gather' && (target.type !== 'resource' || units.some(e => e.kind !== 'worker'))) return fail('Only workers can gather resources.');
     if (c.action === 'attack' && !enemy(units[0], target)) return fail('You cannot attack this target.');
-    units.forEach(e => resetOrder(e, { action: c.action, target: target.id })); return success;
+    units.forEach(e => resetOrder(e, { action: c.action, target: target.id, ...(c.action === 'gather' ? { resource: target.kind } : {}) })); return success;
   }
   if (c.action === 'train' || c.action === 'upgrade') {
     const building = owned(s, playerId, c.building);
@@ -260,7 +338,7 @@ export function applyCommand(s, playerId, c) {
     return success;
   }
   if (c.action === 'buy') {
-    if (distance(hero, TRADER) > 9) return fail('Move your hero near the neutral trader.');
+    if (!traders(s).some(trader => distance(hero, trader) <= 9)) return fail('Move your hero near the neutral trader.');
     if (hero.inventory.length >= 6) return fail('Inventory is full.');
     if (player.gold < ITEMS[c.item].gold) return fail('Not enough gold.');
     player.gold -= ITEMS[c.item].gold; hero.inventory.push(c.item); return success;
@@ -315,7 +393,7 @@ function walk(s, e, goal, stop, blocked) {
   e.pathAge -= STEP;
   const key = `${Math.floor(goal.x / CELL)},${Math.floor(goal.z / CELL)}`;
   if (e.pathAge <= 0 || e.pathGoal !== key) {
-    e.path = findPath(e, goal, blocked, stop);
+    e.path = findPath(e, goal, blocked, stop, s.map);
     e.pathAge = 1 + (e.id % 5) * 0.07; e.pathGoal = key;
   }
   const next = e.path[0];
@@ -333,6 +411,7 @@ function combat(s, e, target, blocked) {
   }
   if (e.cooldown > 0) return;
   e.cooldown = def.cooldown;
+  e.attackTick = s.tick;
   let amount = def.damage;
   if (e.kind === 'ram' && target.type === 'building') amount *= 3;
   if (def.range > 4) {
@@ -341,7 +420,20 @@ function combat(s, e, target, blocked) {
 }
 function gathering(s, e, target, blocked) {
   if (!target || target.amount <= 0) {
-    if (!e.carry) { resetOrder(e, null); return; }
+    if (!e.carry) {
+      if (e.order.resource === 'lumber') {
+        const trees = s.entities.filter(t => t.type === 'resource' && t.kind === 'lumber' && t.amount > 0 &&
+          s.explored[e.owner][worldCell(s, t.x, t.z)]).sort((a, b) => distance(a, e) - distance(b, e));
+        const next = trees.find(tree => {
+          const stop = tree.radius + 3.5;
+          if (distance(e, tree) <= stop) return true;
+          const path = findPath(e, tree, blocked, stop, s.map);
+          return path.length && distance(path[path.length - 1], tree) <= stop;
+        });
+        if (next) { resetOrder(e, { action: 'gather', target: next.id, resource: 'lumber' }); return; }
+      }
+      resetOrder(e, null); return;
+    }
   }
   if (e.carry && (e.carry.amount >= 20 || !target || target.amount <= 0)) {
     const keeps = s.entities.filter(b => b.owner === e.owner && b.kind === 'keep' && !b.construction && alive(b));
@@ -362,21 +454,36 @@ function gathering(s, e, target, blocked) {
 }
 function aiTurn(s, player) {
   const state = s.ai[player.id];
+  if (player.eliminated) return;
+  const base = playerStart(s, player.id);
+  const combatUnits = ownerEntities(s, player.id).filter(e => e.type === 'unit' && e.kind !== 'worker');
+  const reserveCount = Math.ceil(combatUnits.length * 0.2);
+  const reserves = [...combatUnits].sort((a, b) => Number(Boolean(b.baseReserve)) - Number(Boolean(a.baseReserve)) ||
+    distance(a, base) - distance(b, base) || a.id - b.id).slice(0, reserveCount);
+  const reserveIds = new Set(reserves.map(e => e.id));
+  for (const unit of combatUnits) unit.baseReserve = reserveIds.has(unit.id);
+  for (const unit of reserves) {
+    const defensiveOrder = unit.order?.action === 'attackMove' && distance(unit.order.point, base) < 22;
+    if (!defensiveOrder && distance(unit, base) > 8) {
+      if (unit.order?.action !== 'move' || distance(unit.order.point, base) > 1)
+        resetOrder(unit, { action: 'move', point: { ...base } });
+    } else if (!defensiveOrder && unit.order) resetOrder(unit, null);
+  }
   if (player.difficulty === 'easy' && !player.eliminated && s.tick < state.next) {
-    const seen = visionGrid(s, player.id);
-    const threat = s.entities.find(e => alive(e) && e.owner >= 0 && enemy({ team: player.team }, e) &&
-      distance(e, STARTS[player.id]) < 22 && seen[cellIndex(e.x, e.z)]);
+    const candidates = s.entities.filter(e => alive(e) && e.owner >= 0 && enemy({ team: player.team }, e) && distance(e, base) < 22);
+    const seen = candidates.length ? visionGrid(s, player.id) : null;
+    const threat = candidates.find(e => seen[worldCell(s, e.x, e.z)]);
     if (threat) {
       const defenders = ownerEntities(s, player.id).filter(e => e.type === 'unit' && e.kind !== 'worker' &&
         !(e.order?.action === 'attackMove' && distance(e.order.point, threat) < 2));
       if (defenders.length) applyCommand(s, player.id, { action: 'attackMove', ids: defenders.map(e => e.id), point: { x: threat.x, z: threat.z } });
     }
   }
-  if (s.tick < state.next || player.eliminated) return;
+  if (s.tick < state.next) return;
   state.next = s.tick + (player.difficulty === 'easy' ? 80 : 40);
   const own = ownerEntities(s, player.id), units = own.filter(e => e.type === 'unit'), buildings = own.filter(e => e.type === 'building');
   const seen = visionGrid(s, player.id);
-  const resources = s.entities.filter(e => e.type === 'resource' && e.amount > 0 && seen[cellIndex(e.x, e.z)]);
+  const resources = s.entities.filter(e => e.type === 'resource' && e.amount > 0 && seen[worldCell(s, e.x, e.z)]);
   units.filter(e => e.kind === 'worker').forEach((worker, i) => {
     if (worker.order?.action === 'construct' && s.entities.some(e => e.id === worker.order.target && e.construction > 0)) return;
     const kind = i % 3 === 0 ? 'lumber' : 'gold';
@@ -392,12 +499,12 @@ function aiTurn(s, player) {
   else if (!buildings.some(e => e.kind === 'sanctuary')) build = 'sanctuary';
   else if (!buildings.some(e => e.kind === 'tower') && s.tick > 2400) build = 'tower';
   if (worker && build && player.gold >= BUILDINGS[build].gold && player.lumber >= BUILDINGS[build].lumber) {
-    const start = STARTS[player.id];
+    const start = base;
     let placed = false;
     for (let radius = 7; radius <= 18 && !placed; radius += 3)
       for (let j = 0; j < 12 && !placed; j++) {
         const point = { x: start.x + Math.cos(j * Math.PI / 6) * radius, z: start.z + Math.sin(j * Math.PI / 6) * radius };
-        if (seen[cellIndex(point.x, point.z)] && placement(s, build, point))
+        if (seen[worldCell(s, point.x, point.z)] && placement(s, build, point))
           placed = applyCommand(s, player.id, { action: 'build', ids: [worker.id], kind: build, point }).ok;
       }
   }
@@ -415,18 +522,19 @@ function aiTurn(s, player) {
       applyCommand(s, player.id, { action: 'upgrade', building: building.id });
   }
   const army = units.filter(e => e.kind !== 'worker');
-  const threats = s.entities.filter(e => alive(e) && seen[cellIndex(e.x, e.z)] && enemy({ team: player.team }, e) && e.owner >= 0)
-    .sort((a, b) => distance(a, STARTS[player.id]) - distance(b, STARTS[player.id]));
-  const defense = threats.find(e => distance(e, STARTS[player.id]) < 22);
+  const threats = s.entities.filter(e => alive(e) && seen[worldCell(s, e.x, e.z)] && enemy({ team: player.team }, e) && e.owner >= 0)
+    .sort((a, b) => distance(a, base) - distance(b, base));
+  const defense = threats.find(e => distance(e, base) < 22);
   const raidAllowed = player.difficulty !== 'easy' || s.tick >= 6000;
   let goal = defense || (raidAllowed && army.length >= 7 ? threats[0] : null);
   if (!goal && raidAllowed && army.length >= 7) {
-    const starts = STARTS.filter((_, i) => s.players[i].team !== player.team && !s.players[i].eliminated);
+    const starts = (s.starts || STARTS).filter((_, i) => s.players[i].team !== player.team && !s.players[i].eliminated);
     goal = starts[state.scout % Math.max(1, starts.length)];
     if (goal && army.some(e => distance(e, goal) < 5)) state.scout++;
   }
-  if (!goal && army.length >= 3) goal = s.entities.find(e => e.kind === 'prowler' && seen[cellIndex(e.x, e.z)]);
-  if (goal) applyCommand(s, player.id, { action: 'attackMove', ids: army.map(e => e.id), point: { x: goal.x, z: goal.z } });
+  if (!goal && army.length >= 3) goal = s.entities.find(e => e.kind === 'prowler' && seen[worldCell(s, e.x, e.z)]);
+  const dispatched = defense ? army : army.filter(e => !e.baseReserve);
+  if (goal && dispatched.length) applyCommand(s, player.id, { action: 'attackMove', ids: dispatched.map(e => e.id), point: { x: goal.x, z: goal.z } });
   for (const hero of army.filter(e => e.kind === 'hero')) {
     if (hero.points) {
       const skill = hero.level >= 6 && !hero.skills[3] ? 3 : [0, 1, 2].find(i => hero.skills[i] < Math.min(3, Math.ceil(hero.level / 2)));
@@ -435,11 +543,11 @@ function aiTurn(s, player) {
     for (let slot = hero.inventory.length - 1; slot >= 0; slot--)
       if ((hero.inventory[slot] === 'salve' && hero.hp < stats(s, hero).hp * 0.65) || (hero.inventory[slot] === 'draught' && hero.mana < 50))
         applyCommand(s, player.id, { action: 'use', hero: hero.id, slot });
-    const loot = s.items.find(item => seen[cellIndex(item.x, item.z)] && distance(item, hero) < 7);
-    if (loot && hero.inventory.length < 6) applyCommand(s, player.id, { action: 'pickup', ids: [hero.id], target: loot.id });
-    if (distance(hero, TRADER) < 9 && hero.inventory.length < 6 && !hero.inventory.includes('salve'))
+    const loot = s.items.find(item => seen[worldCell(s, item.x, item.z)] && distance(item, hero) < 7);
+    if (!hero.baseReserve && loot && hero.inventory.length < 6) applyCommand(s, player.id, { action: 'pickup', ids: [hero.id], target: loot.id });
+    if (traders(s).some(trader => distance(hero, trader) < 9) && hero.inventory.length < 6 && !hero.inventory.includes('salve'))
       applyCommand(s, player.id, { action: 'buy', hero: hero.id, item: 'salve' });
-    const targets = s.entities.filter(e => alive(e) && enemy(hero, e) && seen[cellIndex(e.x, e.z)]).sort((a, b) => distance(a, hero) - distance(b, hero));
+    const targets = s.entities.filter(e => alive(e) && enemy(hero, e) && seen[worldCell(s, e.x, e.z)]).sort((a, b) => distance(a, hero) - distance(b, hero));
     const injured = army.find(e => e.hp < stats(s, e).hp * 0.65 && distance(hero, e) < 10);
     for (let skill = 0; skill < 4; skill++) {
       const def = HEROES[hero.archetype].abilities[skill];
@@ -455,7 +563,11 @@ export function stepGame(s) {
   s.tick++;
   for (const player of s.players) if (player.controller === 'ai') aiTurn(s, player);
   const blocked = blockedCells(s), nearby = spatialIndex(s.entities.filter(alive));
-  const grids = new Map(s.players.map(p => [p.id, visionGrid(s, p.id)]));
+  const teamGrids = new Map(), grids = new Map();
+  for (const player of s.players) {
+    if (!teamGrids.has(player.team)) teamGrids.set(player.team, visionGrid(s, player.id));
+    grids.set(player.id, teamGrids.get(player.team));
+  }
   for (const e of s.entities) {
     if (!alive(e) || e.type === 'resource') continue;
     e.cooldown = Math.max(0, e.cooldown - STEP);
@@ -523,11 +635,12 @@ export function stepGame(s) {
       }
     }
     const grid = e.owner < 0 ? null : grids.get(e.owner);
-    let target = e.order?.action === 'attack' ? s.entities.find(t => t.id === e.order.target && enemy(e, t) && (!grid || grid[cellIndex(t.x, t.z)])) : null;
+    let target = e.order?.action === 'attack' ? s.entities.find(t => t.id === e.order.target && enemy(e, t) && (!grid || grid[worldCell(s, t.x, t.z)])) : null;
     if (!target) {
       const range = e.owner < 0 ? 12 : Math.max(9, stats(s, e).range + 2);
-      target = nearby(e, range + 4).filter(t => t !== e && enemy(e, t) && distance(t, e) < range + t.radius && (!grid || grid[cellIndex(t.x, t.z)])).sort((a, b) => distance(a, e) - distance(b, e))[0];
+      target = nearby(e, range + 4).filter(t => t !== e && enemy(e, t) && distance(t, e) < range + t.radius && (!grid || grid[worldCell(s, t.x, t.z)])).sort((a, b) => distance(a, e) - distance(b, e))[0];
     }
+    if (target && e.baseReserve && distance(target, playerStart(s, e.owner)) >= 22) target = null;
     if (target) combat(s, e, target, blocked);
     else if (e.type === 'unit' && e.order?.action === 'attackMove') {
       if (walk(s, e, e.order.point, 1.5, blocked)) resetOrder(e, null);
@@ -553,7 +666,7 @@ export function stepGame(s) {
     const push = Math.min(0.12, (min - d) / 2), dx = (e.x - other.x) / d * push, dz = (e.z - other.z) / d * push;
     for (const [unit, sign] of [[e, 1], [other, -1]]) {
       const x = unit.x + dx * sign, z = unit.z + dz * sign;
-      if (land(x, z) && !blocked.has(cellIndex(x, z))) { unit.x = x; unit.z = z; }
+      if (worldLand(s, x, z) && !blocked.has(worldCell(s, x, z))) { unit.x = x; unit.z = z; }
     }
   }
   s.entities = s.entities.filter(e => e.hp > 0 && (e.type !== 'resource' || e.amount > 0));
@@ -572,7 +685,7 @@ function findSpawn(s, building, blocked) {
   for (let r = building.radius + 2; r < building.radius + 7; r += 2)
     for (let j = 0; j < 12; j++) {
       const point = { x: building.x + Math.cos(j * Math.PI / 6) * r, z: building.z + Math.sin(j * Math.PI / 6) * r };
-      if (land(point.x, point.z) && !blocked.has(cellIndex(point.x, point.z)) && !s.entities.some(e => e.type === 'unit' && distance(e, point) < 1)) return point;
+      if (worldLand(s, point.x, point.z) && !blocked.has(worldCell(s, point.x, point.z)) && !s.entities.some(e => e.type === 'unit' && distance(e, point) < 1)) return point;
     }
   return null;
 }

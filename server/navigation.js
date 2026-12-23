@@ -1,46 +1,127 @@
 import { CELL, GRID, land } from '../shared/content.js';
+import { islandLand, mapLand } from '../shared/islands.js';
+
+// Match terrain is immutable; dynamic obstacles are tracked separately.
+const terrainByMap = new WeakMap();
 
 export function blockedCells(state, ignore = 0) {
   const blocked = new Set();
+  const width = state.map ? state.map.width / CELL : GRID;
+  const height = state.map ? state.map.height / CELL : GRID;
   for (const e of state.entities) {
     if (e.id === ignore || e.hp <= 0 || !['building', 'resource'].includes(e.type)) continue;
     const r = e.type === 'building' ? e.radius + 0.4 : 0.8;
     for (let z = Math.floor((e.z - r) / CELL); z <= Math.floor((e.z + r) / CELL); z++)
       for (let x = Math.floor((e.x - r) / CELL); x <= Math.floor((e.x + r) / CELL); x++)
-        if (x >= 0 && z >= 0 && x < GRID && z < GRID && Math.hypot(x * CELL + 1 - e.x, z * CELL + 1 - e.z) <= r + 0.6) blocked.add(z * GRID + x);
+        if (x >= 0 && z >= 0 && x < width && z < height && Math.hypot(x * CELL + 1 - e.x, z * CELL + 1 - e.z) <= r + 0.6) blocked.add(z * width + x);
   }
   return blocked;
 }
 
-export function findPath(start, end, blocked, stop = 0) {
+export function findPath(start, end, blocked, stop = 0, map = null, useBridges = true) {
+  if (map && useBridges) {
+    const first = map.islands.find(island => islandLand(island, start.x, start.z));
+    const last = map.islands.find(island => islandLand(island, end.x, end.z));
+    if (first && last && first !== last) {
+      const queue = [first.id], previousIsland = new Map([[first.id, null]]);
+      for (let i = 0; i < queue.length && !previousIsland.has(last.id); i++) {
+        const id = queue[i];
+        for (const bridge of map.bridges) {
+          const next = bridge.from === id ? bridge.to : bridge.to === id ? bridge.from : null;
+          if (next === null || previousIsland.has(next)) continue;
+          previousIsland.set(next, { id, bridge }); queue.push(next);
+        }
+      }
+      if (previousIsland.has(last.id)) {
+        const bridges = [];
+        for (let id = last.id; id !== first.id;) {
+          const step = previousIsland.get(id);
+          bridges.push(step.bridge); id = step.id;
+        }
+        bridges.reverse();
+        const waypoints = bridges.map(bridge => {
+          const a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
+          return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+        });
+        waypoints.push(end);
+        const route = [];
+        let current = start, complete = true;
+        for (let i = 0; i < waypoints.length; i++) {
+          const goal = waypoints[i], distance = i === waypoints.length - 1 ? stop : 1.5;
+          if (Math.hypot(current.x - goal.x, current.z - goal.z) <= distance) continue;
+          const segment = findPath(current, goal, blocked, distance, map, false);
+          const reached = segment.at(-1);
+          if (!reached || Math.hypot(reached.x - goal.x, reached.z - goal.z) > distance) { complete = false; break; }
+          route.push(...segment); current = reached;
+        }
+        if (complete) return route;
+      }
+    }
+  }
+  const width = map ? map.width / CELL : GRID, height = map ? map.height / CELL : GRID;
+  const walkable = (x, z) => map ? mapLand(map, x, z) : land(x, z);
+  let terrain = map ? terrainByMap.get(map) : null;
+  if (map && !terrain) {
+    terrain = new Uint8Array(width * height);
+    terrainByMap.set(map, terrain);
+  }
+  const walkableCell = (x, z) => {
+    if (!terrain) return walkable(x * CELL + 1, z * CELL + 1);
+    const index = z * width + x;
+    if (!terrain[index]) terrain[index] = walkable(x * CELL + 1, z * CELL + 1) ? 2 : 1;
+    return terrain[index] === 2;
+  };
   const sx = Math.floor(start.x / CELL), sz = Math.floor(start.z / CELL);
   const ex = Math.floor(end.x / CELL), ez = Math.floor(end.z / CELL);
-  const origin = sz * GRID + sx;
-  const target = ez * GRID + ex;
-  if (!land(end.x, end.z)) return [];
-  const open = [origin], previous = new Map(), cost = new Map([[origin, 0]]);
-  const score = new Map([[origin, Math.hypot(sx - ex, sz - ez)]]);
+  const origin = sz * width + sx;
+  const target = ez * width + ex;
+  if (!walkable(end.x, end.z)) return [];
+  const open = [], previous = new Map(), cost = new Map([[origin, 0]]);
+  const enqueue = (index, score) => {
+    let at = open.length;
+    open.push({ index, score });
+    while (at > 0) {
+      const parent = Math.floor((at - 1) / 2);
+      if (open[parent].score <= score) break;
+      open[at] = open[parent]; at = parent;
+    }
+    open[at] = { index, score };
+  };
+  const dequeue = () => {
+    const first = open[0], last = open.pop();
+    if (open.length) {
+      let at = 0;
+      while (at * 2 + 1 < open.length) {
+        let child = at * 2 + 1;
+        if (child + 1 < open.length && open[child + 1].score < open[child].score) child++;
+        if (open[child].score >= last.score) break;
+        open[at] = open[child]; at = child;
+      }
+      open[at] = last;
+    }
+    return first.index;
+  };
+  enqueue(origin, Math.hypot(sx - ex, sz - ez));
   const closed = new Set();
   let best = origin, bestDistance = Infinity;
-  while (open.length && closed.size < GRID * GRID) {
-    let at = 0;
-    for (let i = 1; i < open.length; i++) if (score.get(open[i]) < score.get(open[at])) at = i;
-    const current = open.splice(at, 1)[0];
+  while (open.length && closed.size < width * height) {
+    const current = dequeue();
     if (closed.has(current)) continue;
     closed.add(current);
-    const x = current % GRID, z = Math.floor(current / GRID);
+    const x = current % width, z = Math.floor(current / width);
     const h = Math.hypot(x - ex, z - ez);
     if (h < bestDistance) { bestDistance = h; best = current; }
     if (current === target || Math.hypot(x * CELL + 1 - end.x, z * CELL + 1 - end.z) <= stop || (stop === 0 && blocked.has(target) && h < 1.5)) break;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const nx = x + dx, nz = z + dz, next = nz * GRID + nx;
-      if (nx < 0 || nz < 0 || nx >= GRID || nz >= GRID || closed.has(next) || blocked.has(next) ||
-        !land(nx * CELL + 1, nz * CELL + 1)) continue;
-      if (dx && dz && (blocked.has(z * GRID + nx) || blocked.has(nz * GRID + x))) continue;
+      const nx = x + dx, nz = z + dz, next = nz * width + nx;
+      if (nx < 0 || nz < 0 || nx >= width || nz >= height || closed.has(next) || blocked.has(next) ||
+        !walkableCell(nx, nz)) continue;
+      if (dx && dz && (blocked.has(z * width + nx) || blocked.has(nz * width + x) ||
+          (map && (!walkableCell(nx, z) || !walkableCell(x, nz))))) continue;
       const value = cost.get(current) + Math.hypot(dx, dz);
       if (value >= (cost.get(next) ?? Infinity)) continue;
-      previous.set(next, current); cost.set(next, value); score.set(next, value + Math.hypot(nx - ex, nz - ez));
-      open.push(next);
+      previous.set(next, current); cost.set(next, value);
+      enqueue(next, value + Math.hypot(nx - ex, nz - ez));
     }
   }
   if (best === origin) {
@@ -48,7 +129,7 @@ export function findPath(start, end, blocked, stop = 0) {
     return blocked.has(origin) ? [] : [{ x: sx * CELL + 1, z: sz * CELL + 1 }];
   }
   const path = [];
-  for (let at = best; at !== origin; at = previous.get(at)) path.push({ x: at % GRID * CELL + 1, z: Math.floor(at / GRID) * CELL + 1 });
+  for (let at = best; at !== origin; at = previous.get(at)) path.push({ x: at % width * CELL + 1, z: Math.floor(at / width) * CELL + 1 });
   return path.reverse();
 }
 

@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import { MatchStore } from './store.js';
 import { GameService } from './service.js';
 import { createJoshHandler } from './josh.js';
+import { VERSION } from '../shared/content.js';
 
 export async function startServer(options = {}) {
   const port = options.port ?? Number(process.env.PORT || 3001);
@@ -21,7 +22,7 @@ export async function startServer(options = {}) {
     if (request.url === '/ask-josh') { void askJosh(request, response); return; }
     const healthy = ![...service.rooms.values()].some(room => room.fault);
     response.writeHead(request.url === '/healthz' ? (healthy ? 200 : 503) : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    response.end(JSON.stringify(request.url === '/healthz' ? { ok: healthy, service: 'red-dragon-isles', version: 1 } : { error: 'Not found' }));
+    response.end(JSON.stringify(request.url === '/healthz' ? { ok: healthy, service: 'red-dragon-isles', version: VERSION } : { error: 'Not found' }));
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: false });
   http.on('upgrade', (request, socket, head) => {

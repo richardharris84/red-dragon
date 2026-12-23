@@ -1,19 +1,22 @@
 import * as THREE from 'three';
-import { SIZE, GRID, CELL, STARTS, TRADER, COLORS, BUILDINGS, HEROES, land } from '../shared/content.js';
+import { SIZE, CELL, STARTS, TRADER, COLORS, BUILDINGS, HEROES, land } from '../shared/content.js';
 import { paintedGround, paintedWater } from './textures.js';
 import dragonSkinUrl from './assets/dragon-scales.jpg';
 import { attachCharacter, animateCharacter, releaseCharacter } from './characters.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceHeight } from './terrain.js';
+import { updateBuildingOcclusion, releaseBuildingOcclusion } from './occlusion.js';
+import { mapLand } from '../shared/islands.js';
 
 const materials = new Map(), geometries = new Map();
 let dragonSkin;
-const vision = { texture: { value: null }, enabled: { value: 0 } };
+const vision = { texture: { value: null }, enabled: { value: 0 }, size: { value: new THREE.Vector2(SIZE, SIZE) } };
 const atmosphere = { time: { value: 0 }, strength: { value: 0.12 } };
 function withVision(material) {
   material.onBeforeCompile = shader => {
     shader.uniforms.islandVision = vision.texture; shader.uniforms.islandFogEnabled = vision.enabled;
+    shader.uniforms.islandMapSize = vision.size;
     shader.uniforms.islandMistTime = atmosphere.time; shader.uniforms.islandMistStrength = atmosphere.strength;
     shader.vertexShader = `uniform float islandMistTime;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
       vec4 islandWorld = vec4(transformed, 1.0);
@@ -26,15 +29,15 @@ function withVision(material) {
         + 0.15 * sin(vIslandPosition.z * 0.23 - islandMistTime * 0.08);
       float mistDistance = smoothstep(8.0, 60.0, distance(cameraPosition, vIslandPosition));
       vIslandMist = mistBand * mistNoise * mistDistance;`);
-    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nuniform float islandMistStrength;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
+    shader.fragmentShader = `uniform sampler2D islandVision;\nuniform float islandFogEnabled;\nuniform vec2 islandMapSize;\nuniform float islandMistStrength;\nvarying vec3 vIslandPosition;\nvarying float vIslandMist;\n${shader.fragmentShader}`.replace('#include <dithering_fragment>', `
       #include <dithering_fragment>
       gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.45, 0.61, 0.65), vIslandMist * islandMistStrength);
-      vec2 islandUV = vec2(vIslandPosition.x / 96.0, 1.0 - vIslandPosition.z / 96.0);
+      vec2 islandUV = vec2(vIslandPosition.x / islandMapSize.x, 1.0 - vIslandPosition.z / islandMapSize.y);
       float shade = texture2D(islandVision, clamp(islandUV, 0.0, 1.0)).a * islandFogEnabled;
       gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.035, 0.085, 0.09), shade * 0.94);
     `);
   };
-  material.customProgramCacheKey = () => 'island-vision-3';
+  material.customProgramCacheKey = () => 'island-vision-4';
   return material;
 }
 function material(color, options = {}) {
@@ -225,6 +228,13 @@ function makeEntity(e, onError) {
     group.userData.banner = box(group, [1.1, 0.65, 0.1], [r * 0.8 + 0.5, 4.6, r * 0.6], color);
     architecture(group, r, e.kind, color);
     batchStaticMeshes(group, `building:${e.kind}:${color}`);
+    const bounds = new THREE.Box3().setFromObject(group);
+    const extent = Math.hypot(Math.max(Math.abs(bounds.min.x), Math.abs(bounds.max.x)),
+      Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)));
+    const artwork = new THREE.Group();
+    artwork.add(...group.children.slice());
+    artwork.scale.x = artwork.scale.z = Math.min(1, r / extent);
+    group.add(artwork); group.userData.artwork = artwork;
   } else if (e.kind === 'dragon' || e.kind === 'elder') dragon(group, e.kind === 'elder');
   else if (e.kind === 'prowler') {
     const body = sphere(group, 0.8, [0, 0.9, 0], '#9a8772'); body.scale.z = 1.5;
@@ -288,6 +298,8 @@ function makeEntity(e, onError) {
       box(arms[0], [0.6, 0.85, 0.22], [-0.13, -0.3, 0.3], color);
     }
   }
+  if (e.type === 'unit' && e.owner >= 0)
+    box(group, [0.55, 0.7, 0.12], [0, e.kind === 'ram' ? 1.4 : 1.7, e.kind === 'ram' ? 1.1 : 0.6], color);
   const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
   if (e.type === 'resource') ring.material.color.set(e.kind === 'gold' ? '#f5cb68' : '#71dba6');
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
@@ -335,7 +347,7 @@ export class Battlefield {
     this.effectRoot = new THREE.Group(); this.scene.add(this.effectRoot);
     if (cinematic) this.cinematicSet();
     this.ray = new THREE.Raycaster(); this.pointer = new THREE.Vector2(); this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    this.ghost = new THREE.Mesh(new THREE.RingGeometry(2, 2.15, 40), new THREE.MeshBasicMaterial({ color: '#e5c084', side: THREE.DoubleSide }));
+    this.ghost = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.MeshBasicMaterial({ color: '#e5c084', side: THREE.DoubleSide, transparent: true, opacity: 0.45, depthWrite: false }));
     this.ghost.rotation.x = -Math.PI / 2; this.ghost.position.y = 0.45; this.ghost.visible = false; this.scene.add(this.ghost);
     this.clock = new THREE.Clock();
     new ResizeObserver(() => this.resize()).observe(container);
@@ -345,6 +357,15 @@ export class Battlefield {
     this.renderer.setAnimationLoop(() => this.render());
   }
   terrain() {
+    const map = this.map, width = map?.width || SIZE, height = map?.height || SIZE;
+    const gridWidth = width / CELL, gridHeight = height / CELL;
+    const ground = (x, z) => map ? mapLand(map, x, z) : land(x, z);
+    const root = new THREE.Group();
+    this.terrainRoot = root; this.scene.add(root);
+    vision.size.value.set(width, height);
+    this.landCells = new Uint8Array(gridWidth * gridHeight);
+    for (let z = 0; z < gridHeight; z++) for (let x = 0; x < gridWidth; x++)
+      this.landCells[z * gridWidth + x] = ground(x * CELL + 1, z * CELL + 1) ? 1 : 0;
     this.waterTexture = paintedWater();
     const seaMaterial = withVision(new THREE.MeshStandardMaterial({ map: this.waterTexture, color: '#6faaaa', roughness: 0.28, metalness: 0.18 }));
     const visionShader = seaMaterial.onBeforeCompile;
@@ -359,21 +380,23 @@ export class Battlefield {
             -0.0217 * cos(position.z * 0.31 - islandSeaTime * 0.5)));`);
     };
     seaMaterial.customProgramCacheKey = () => 'island-sea-1';
-    const seaGeometry = new THREE.PlaneGeometry(450, 450, 64, 64); seaGeometry.rotateX(-Math.PI / 2);
+    const seaGeometry = new THREE.PlaneGeometry(Math.max(450, width + 200), Math.max(450, height + 200), 64, 64); seaGeometry.rotateX(-Math.PI / 2);
     const sea = new THREE.Mesh(seaGeometry, seaMaterial);
-    sea.position.set(48, -0.3, 48); this.scene.add(sea);
+    sea.position.set(width / 2, -0.3, height / 2); root.add(sea);
     const positions = [], uvs = [];
-    for (let wz = 0; wz < SIZE; wz++) for (let wx = 0; wx < SIZE; wx++) {
-      if (!land(wx + 0.5, wz + 0.5)) continue;
+    for (let wz = 0; wz < height; wz++) for (let wx = 0; wx < width; wx++) {
+      if (!ground(wx + 0.5, wz + 0.5)) continue;
       for (const [dx, dz] of [[0, 0], [0, 1], [1, 0], [1, 0], [0, 1], [1, 1]]) {
-        positions.push(wx + dx, surfaceHeight(wx + dx, wz + dz), wz + dz); uvs.push((wx + dx) / SIZE, 1 - (wz + dz) / SIZE);
+        positions.push(wx + dx, map ? 0.15 : surfaceHeight(wx + dx, wz + dz), wz + dz); uvs.push((wx + dx) / width, 1 - (wz + dz) / height);
       }
     }
     const terrainGeometry = new THREE.BufferGeometry();
     terrainGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     terrainGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); terrainGeometry.computeVertexNormals();
-    const terrain = new THREE.Mesh(terrainGeometry, withVision(new THREE.MeshStandardMaterial({ map: paintedGround(), roughness: 1, side: THREE.DoubleSide })));
-    terrain.receiveShadow = true; this.scene.add(terrain);
+    const groundTexture = paintedGround(map);
+    const terrainMaterial = withVision(new THREE.MeshStandardMaterial({ map: groundTexture, roughness: 1, side: THREE.DoubleSide }));
+    const terrain = new THREE.Mesh(terrainGeometry, terrainMaterial);
+    terrain.receiveShadow = true; root.add(terrain);
     const rocks = new THREE.InstancedMesh(geometry('coastalRock', () => new THREE.IcosahedronGeometry(1, 0)), material('#7a8a7b'), 85);
     const rockTransform = new THREE.Object3D();
     for (let i = 0; i < 85; i++) {
@@ -383,19 +406,36 @@ export class Battlefield {
       rockTransform.scale.set(1.3 * size, 0.8 * size, 0.8 * size); rockTransform.updateMatrix();
       rocks.setMatrixAt(i, rockTransform.matrix);
     }
-    rocks.castShadow = true; this.scene.add(rocks);
-    const trader = new THREE.Group();
-    box(trader, [3, 0.6, 2.4], [0, 0.5, 0], '#7c6244');
-    for (const x of [-1.4, 1.4]) for (const z of [-1, 1]) box(trader, [0.12, 2.3, 0.12], [x, 1.6, z], '#9b7a50');
-    const tent = cone(trader, 2.4, 1.2, [0, 3, 0], '#d8ae6d', 4); tent.rotation.y = Math.PI / 4;
-    sphere(trader, 0.45, [0, 1.4, 0], '#69d3cb');
-    trader.position.set(TRADER.x, surfaceHeight(TRADER.x, TRADER.z) + 0.05, TRADER.z); this.scene.add(trader);
-    this.fogData = new Uint8Array(GRID * GRID * 4);
-    this.fogTexture = new THREE.DataTexture(this.fogData, GRID, GRID, THREE.RGBAFormat);
+    rocks.castShadow = true; if (!map) root.add(rocks);
+    for (const point of this.mapTraders || [TRADER]) {
+      const trader = new THREE.Group();
+      box(trader, [3, 0.6, 2.4], [0, 0.5, 0], '#7c6244');
+      for (const x of [-1.4, 1.4]) for (const z of [-1, 1]) box(trader, [0.12, 2.3, 0.12], [x, 1.6, z], '#9b7a50');
+      const tent = cone(trader, 2.4, 1.2, [0, 3, 0], '#d8ae6d', 4); tent.rotation.y = Math.PI / 4;
+      sphere(trader, 0.45, [0, 1.4, 0], '#69d3cb');
+      trader.position.set(point.x, surfaceHeight(point.x, point.z, map) + 0.05, point.z); root.add(trader);
+    }
+    if (map) for (const bridge of map.bridges) {
+      const a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
+      const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz) - 128;
+      if (length <= 0) continue;
+      const deck = box(root, [length, 0.25, bridge.width], [(a.x + b.x) / 2, 0.23, (a.z + b.z) / 2], '#9b7955');
+      deck.rotation.y = -Math.atan2(dz, dx); deck.receiveShadow = true;
+    }
+    this.fogData = new Uint8Array(gridWidth * gridHeight * 4);
+    this.fogTexture = new THREE.DataTexture(this.fogData, gridWidth, gridHeight, THREE.RGBAFormat);
     this.fogTexture.magFilter = THREE.LinearFilter; this.fogTexture.minFilter = THREE.LinearFilter;
     vision.texture.value = this.fogTexture;
-    this.fog = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshBasicMaterial({ map: this.fogTexture, transparent: true, depthWrite: false }));
-    this.fog.rotation.x = -Math.PI / 2; this.fog.position.set(48, 0.3, 48); this.fog.renderOrder = 1; this.fog.visible = false; this.scene.add(this.fog);
+    const fogGeometry = new THREE.PlaneGeometry(width, height), fogMaterial = new THREE.MeshBasicMaterial({ map: this.fogTexture, transparent: true, depthWrite: false });
+    this.fog = new THREE.Mesh(fogGeometry, fogMaterial);
+    this.fog.rotation.x = -Math.PI / 2; this.fog.position.set(width / 2, 0.3, height / 2); this.fog.renderOrder = 1; this.fog.visible = false; root.add(this.fog);
+    this.terrainResources = [this.waterTexture, seaMaterial, seaGeometry, groundTexture, terrainMaterial, terrainGeometry, this.fogTexture, fogGeometry, fogMaterial];
+  }
+  replaceTerrain(map, traders) {
+    this.scene.remove(this.terrainRoot);
+    for (const resource of this.terrainResources) resource.dispose();
+    this.map = map || null; this.mapTraders = traders || null;
+    this.terrain();
   }
   preview() {
     const examples = [
@@ -466,20 +506,28 @@ export class Battlefield {
   }
   setView(view) {
     const first = !this.view;
+    if (first && view.map) this.replaceTerrain(view.map, view.traders);
     this.view = view; this.fog.visible = false; vision.enabled.value = 1;
     if (this.introRoot && !this.celebrating) { this.introRoot.visible = false; this.entityRoot.visible = true; }
-    if (first) { this.target.set(STARTS[view.you].x, 0, STARTS[view.you].z + 4); this.zoom = 34; }
+    if (first) {
+      const start = view.map ? view.entities.find(e => e.owner === view.you && e.kind === 'keep') : STARTS[view.you];
+      if (start) this.target.set(start.x, 0, start.z + 4);
+      this.zoom = 34;
+    }
     const ids = new Set(view.entities.map(e => e.id));
     for (const [id, model] of this.models) if (!ids.has(id)) {
-      releaseCharacter(model); model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
+      releaseBuildingOcclusion(model); releaseCharacter(model); model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
     }
     for (const e of view.entities) {
       let model = this.models.get(e.id);
       if (!model) {
-        model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z) + 0.05, e.z);
+        model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.05, e.z);
         this.models.set(e.id, model); this.entityRoot.add(model);
       }
       if (e.kind === 'hero' && model.userData.entity?.mana - e.mana > 10) model.userData.castLeft = 1;
+      if (!this.reducedMotion.matches && model.userData.entity && e.attackTick !== undefined &&
+          view.tick - e.attackTick <= 4 && e.attackTick !== model.userData.entity.attackTick)
+        model.userData.attackLeft = 0.65;
       model.userData.entity = e;
       model.userData.destination = { x: e.x, z: e.z };
       if (model.userData.ring) model.userData.ring.visible = this.selected.has(e.id);
@@ -493,13 +541,14 @@ export class Battlefield {
       const model = new THREE.Group();
       const crystal = sphere(model, 0.6, [0, 0.75, 0], '#e7c7ff'); crystal.scale.y = 1.5;
       box(model, [1.1, 0.15, 1.1], [0, 0.12, 0], '#755b99');
-      model.position.set(item.x, surfaceHeight(item.x, item.z) + 0.05, item.z); model.userData.item = item;
+      model.position.set(item.x, surfaceHeight(item.x, item.z, this.map) + 0.05, item.z); model.userData.item = item;
       this.loot.set(item.id, model); this.entityRoot.add(model);
     }
-    for (let z = 0; z < GRID; z++) for (let x = 0; x < GRID; x++) {
-      const fog = view.fog[z * GRID + x], index = ((GRID - 1 - z) * GRID + x) * 4;
+    const gridWidth = (this.map?.width || SIZE) / CELL, gridHeight = (this.map?.height || SIZE) / CELL;
+    for (let z = 0; z < gridHeight; z++) for (let x = 0; x < gridWidth; x++) {
+      const fog = view.fog[z * gridWidth + x], index = ((gridHeight - 1 - z) * gridWidth + x) * 4;
       this.fogData[index] = 8; this.fogData[index + 1] = 25; this.fogData[index + 2] = 30;
-      this.fogData[index + 3] = !land(x * CELL + 1, z * CELL + 1) || fog === 2 ? 0 : fog === 1 ? 155 : 245;
+      this.fogData[index + 3] = !this.landCells[z * gridWidth + x] || fog === 2 ? 0 : fog === 1 ? 155 : 245;
     }
     this.fogTexture.needsUpdate = true;
     while (this.effectRoot.children.length) {
@@ -508,11 +557,11 @@ export class Battlefield {
     }
     for (const e of view.effects) {
       const mesh = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, e.radius - 0.2), e.radius, 36), new THREE.MeshBasicMaterial({ color: e.kind === 'heal' ? '#89e4ba' : '#ffae65', side: THREE.DoubleSide, transparent: true, opacity: 0.7 }));
-      mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, surfaceHeight(e.x, e.z) + 0.35, e.z); this.effectRoot.add(mesh);
+      mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.35, e.z); this.effectRoot.add(mesh);
     }
     for (const p of view.projectiles) {
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 4), new THREE.MeshBasicMaterial({ color: p.color === 'red' ? '#ff7950' : '#ffe0a2' }));
-      mesh.position.set(p.x, surfaceHeight(p.x, p.z) + 1.65, p.z); this.effectRoot.add(mesh);
+      mesh.position.set(p.x, surfaceHeight(p.x, p.z, this.map) + 1.65, p.z); this.effectRoot.add(mesh);
     }
   }
   setSelection(ids) {
@@ -526,7 +575,7 @@ export class Battlefield {
     const result = new THREE.Vector3();
     if (!this.ray.ray.intersectPlane(this.ground, result)) return null;
     for (let i = 0; i < 4; i++) {
-      const height = surfaceHeight(result.x, result.z);
+      const height = surfaceHeight(result.x, result.z, this.map);
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -height);
       if (!this.ray.ray.intersectPlane(plane, result)) return null;
     }
@@ -551,7 +600,7 @@ export class Battlefield {
   }
   screenPoint(e) {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const point = new THREE.Vector3(e.x, surfaceHeight(e.x, e.z) + 0.85, e.z).project(this.camera);
+    const point = new THREE.Vector3(e.x, surfaceHeight(e.x, e.z, this.map) + 0.85, e.z).project(this.camera);
     return { x: rect.left + (point.x + 1) / 2 * rect.width, y: rect.top + (1 - point.y) / 2 * rect.height };
   }
   center(point) { this.target.set(point.x, 0, point.z); }
@@ -570,14 +619,15 @@ export class Battlefield {
     if (before && after) { this.target.x += before.x - after.x; this.target.z += before.z - after.z; }
   }
   reset() {
-    for (const model of this.models.values()) { releaseCharacter(model); model.userData.ring?.material.dispose(); }
+    for (const model of this.models.values()) { releaseBuildingOcclusion(model); releaseCharacter(model); model.userData.ring?.material.dispose(); }
     this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
+    if (this.map) this.replaceTerrain(null, null);
     this.celebrating = false;
     this.fog.visible = false; vision.enabled.value = 0; this.preview();
   }
   resize() {
     const { width, height } = this.container.getBoundingClientRect();
-    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(960 * 640 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
+    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(512 * 288 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
   }
@@ -624,10 +674,13 @@ export class Battlefield {
     if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
     if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
     if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
-    if (this.view) { this.target.x += this.edge.x * speed; this.target.z += this.edge.z * speed; }
-    this.target.x = THREE.MathUtils.clamp(this.target.x, 2, 94); this.target.z = THREE.MathUtils.clamp(this.target.z, 2, 94);
+    if (this.view) { this.target.x += this.edge.x * speed * 1.5; this.target.z += this.edge.z * speed * 1.5; }
+    this.target.x = THREE.MathUtils.clamp(this.target.x, 2, (this.map?.width || SIZE) - 2);
+    this.target.z = THREE.MathUtils.clamp(this.target.z, 2, (this.map?.height || SIZE) - 2);
     this.updateCamera();
-    if (this.ghost.visible) this.ghost.position.y = surfaceHeight(this.ghost.position.x, this.ghost.position.z) + 0.35;
+    this.sun.position.x = this.target.x - 33; this.sun.position.z = this.target.z - 18;
+    this.sun.target.position.set(this.target.x, 0, this.target.z);
+    if (this.ghost.visible) this.ghost.position.y = surfaceHeight(this.ghost.position.x, this.ghost.position.z, this.map) + 0.35;
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
@@ -639,7 +692,7 @@ export class Battlefield {
           const angle = Math.atan2(dx, dz) - model.rotation.y;
           model.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 12);
         }
-        model.position.y = surfaceHeight(model.position.x, model.position.z) + 0.05;
+        model.position.y = surfaceHeight(model.position.x, model.position.z, this.map) + 0.05;
         if (e.type === 'unit' && e.kind !== 'ram' && !model.userData.rig && moving) model.position.y += Math.sin(time * 12 + e.id) * 0.08;
         animateCharacter(model, dt, moving, e);
         const limbs = model.userData.limbs;
@@ -661,6 +714,11 @@ export class Battlefield {
       animateCharacter(model, this.reducedMotion.matches ? 0 : dt, false, model.userData.entity);
       for (const wing of model.userData.wings || []) wing.rotation.z = Math.sin(animatedTime * 2) * 0.12 * wing.userData.wing;
       if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(animatedTime * 2) * 0.12;
+    }
+    if (this.view && !showcase && now - (this.lastOcclusionUpdate || 0) >= 200) {
+      this.scene.updateMatrixWorld(true);
+      updateBuildingOcclusion(this.camera, this.models.values());
+      this.lastOcclusionUpdate = now;
     }
     this.renderer.render(this.scene, this.camera);
   }

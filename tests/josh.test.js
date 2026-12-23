@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createJoshHandler, joshReply, renderDragon } from '../server/josh.js';
 import { MatchStore } from '../server/store.js';
-import { askJosh } from '../client/josh.js';
+import { askJosh, displayJoshReply } from '../client/josh.js';
 
 const servers = [], archives = [], dirs = [], origin = 'http://localhost:5173';
 afterEach(async () => {
@@ -105,6 +105,12 @@ describe('Josh and original cowsay', () => {
   });
 });
 describe('Josh client deadline', () => {
+  it('removes the wrapper without losing the requested word or changing the archived message', () => {
+    const reply = { word: 'gold', message: 'About "gold": Protect your workers.' };
+    expect(displayJoshReply(reply)).toBe('gold: Protect your workers.');
+    expect(reply.message).toBe('About "gold": Protect your workers.');
+    expect(displayJoshReply({ word: 'gold', message: 'About "gold": Guard your gold.' })).toBe('Guard your gold.');
+  });
   it('uses the game server over HTTPS and surfaces rejected or incomplete replies', async () => {
     const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ word: 'gold', message: 'gold advice', art: 'gold dragon' })));
     vi.stubGlobal('fetch', mock);

@@ -3,11 +3,12 @@ import { Battlefield } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
-import { askJosh } from './josh.js';
+import { askJosh, displayJoshReply } from './josh.js';
 import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
 import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
+import { placementPreview } from '../shared/placement.js';
 
 const $ = id => document.getElementById(id);
 $('cinzel-license').href = cinzelLicenseUrl;
@@ -19,6 +20,8 @@ function setMarkup(id, value) {
   $(id).innerHTML = value; markup.set(id, value);
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
+let placementPoint = null;
+let lastBattleSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
 const input = new PointerInput();
 const sound = new Soundscape(toast);
@@ -37,6 +40,10 @@ try {
 } catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
 const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });
 let joshRequest = null;
+const joshArt = $('josh-art');
+const reportJoshImageError = () => { $('josh-image-error').hidden = false; };
+joshArt.addEventListener('error', reportJoshImageError);
+if (joshArt.complete && !joshArt.naturalWidth) reportJoshImageError();
 $('ask-josh-button').addEventListener('click', () => $('josh').showModal());
 $('close-josh').addEventListener('click', () => $('josh').close());
 $('josh').addEventListener('close', () => joshRequest?.abort());
@@ -46,12 +53,12 @@ $('josh-form').addEventListener('submit', async event => {
   const request = new AbortController();
   joshRequest = request;
   $('josh-submit').disabled = true; $('josh-form').setAttribute('aria-busy', 'true');
-  $('josh-error').textContent = ''; $('josh-art').hidden = true;
+  $('josh-error').textContent = '';
   $('josh-message').textContent = 'Josh is thinking... Replies time out after 10 seconds.';
   try {
     const reply = await askJosh($('server-url').value.trim(), $('josh-question').value.trim(), request.signal);
     if (!request.signal.aborted) {
-      $('josh-message').textContent = reply.message; $('josh-art').textContent = reply.art; $('josh-art').hidden = false;
+      $('josh-message').textContent = displayJoshReply(reply);
     }
   } catch (error) {
     $('josh-message').textContent = '';
@@ -88,8 +95,33 @@ if (!$('server-url').value) {
 }
 $('resume-button').hidden = !connection.session;
 $('forget-button').hidden = !connection.session;
-const inviteCode = new URL(location.href).searchParams.get('room');
-if (inviteCode) $('room-code').value = inviteCode.toUpperCase().slice(0, 6);
+let selectedRoom = null, rooms = [], opening = null;
+async function ensureRoomConnection() {
+  const url = $('server-url').value.trim();
+  if (connection.socket?.readyState === WebSocket.OPEN && connection.url === new URL(url).href) return;
+  if (!opening) opening = connection.open(url).finally(() => { opening = null; });
+  await opening;
+}
+function renderRooms() {
+  $('room-list').innerHTML = rooms.length ? rooms.map(entry => `
+    <button class="room-choice" data-room="${safe(entry.code)}" aria-pressed="${entry.code === selectedRoom?.code}" ${entry.humans >= entry.capacity ? 'disabled' : ''}>
+      <strong>${safe(entry.name)}</strong><small>Host: ${safe(entry.host)} · ${entry.humans}/${entry.capacity} humans${entry.protected ? ' · Password' : ''}</small>
+    </button>`).join('') : '<p class="muted">No open war rooms found.</p>';
+  $('join-button').disabled = !selectedRoom;
+  $('join-password-label').hidden = !selectedRoom?.protected;
+}
+$('room-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-room]');
+  if (!button) return;
+  selectedRoom = rooms.find(entry => entry.code === button.dataset.room) || null;
+  $('join-password').value = '';
+  renderRooms();
+});
+$('refresh-rooms').addEventListener('click', async () => {
+  $('setup-error').textContent = '';
+  try { await ensureRoomConnection(); connection.send({ type: 'list' }); }
+  catch (error) { $('setup-error').textContent = error.message; toast(error.message); }
+});
 function describeHero() { $('hero-description').textContent = HEROES[$('hero-select').value].title; }
 describeHero(); $('hero-select').addEventListener('change', describeHero);
 async function enter(type) {
@@ -105,12 +137,19 @@ async function enter(type) {
       toast('You already have a saved room. Reconnect and explicitly abandon or leave it before creating another.');
       return;
     }
-    await connection.open($('server-url').value.trim());
-    if (type === 'create') connection.send({ type, name, hero, mode: $('mode').value });
+    await ensureRoomConnection();
+    if (type === 'create') {
+      const roomName = $('room-name').value.trim(), password = $('host-password').value;
+      if (!roomName) { toast('Enter a war room name.'); $('room-name').focus(); return; }
+      connection.send({ type, name, hero, mode: 'ffa', multi: true, roomName, ...(password ? { password } : {}) });
+      $('host-password').value = '';
+    }
     else {
-      const code = $('room-code').value.trim().toUpperCase();
-      if (!/^[A-Z0-9]{6}$/.test(code)) { toast('Enter a six-character room code.'); return; }
-      connection.send({ type, code, name, hero });
+      if (!selectedRoom) { toast('Select a war room first.'); return; }
+      const password = $('join-password').value;
+      if (selectedRoom.protected && !password) { toast('Enter the room password.'); $('join-password').focus(); return; }
+      connection.send({ type, code: selectedRoom.code, name, hero, ...(password ? { password } : {}) });
+      $('join-password').value = '';
     }
   } catch (error) { $('setup-error').textContent = error.message; toast(error.message); }
 }
@@ -123,6 +162,9 @@ $('forget-button').addEventListener('click', () => {
 });
 function receive(message) {
   if (message.type === 'ack') { guide.ack(message.seq, message.ok); return; }
+  if (message.type === 'rooms') {
+    rooms = message.rooms; selectedRoom = null; $('join-password').value = ''; renderRooms(); return;
+  }
   if (message.type === 'session') guide.disconnect();
   if (message.type === 'session') { $('resume-button').hidden = false; $('forget-button').hidden = false; }
   if (message.type === 'left' || message.type === 'abandoned') {
@@ -151,8 +193,16 @@ function receive(message) {
   $('touch-controls').hidden = message.type !== 'state';
   if (message.type === 'lobby') renderLobby();
   else {
+    if (view && !message.needsSync && !room.paused && message.state.tick > view.tick) {
+      const previous = new Map(view.entities.map(entity => [entity.id, entity.attackTick]));
+      const attack = message.state.entities.some(entity => previous.has(entity.id) && entity.attackTick !== undefined &&
+        message.state.tick - entity.attackTick <= 4 &&
+        entity.attackTick !== previous.get(entity.id));
+      if (attack && performance.now() - lastBattleSound >= 300) { sound.play('battle'); lastBattleSound = performance.now(); }
+    }
     view = message.state;
     scene.setView(view);
+    refreshPlacement();
     guide.observe(view, room.code);
     select(selected.filter(id => view.entities.some(e => e.id === id)), false);
     $('resources').hidden = false; $('match-title').hidden = true;
@@ -176,7 +226,56 @@ function receive(message) {
   }
 }
 function renderLobby() {
-  $('lobby-code').textContent = room.code;
+  $('lobby-code').textContent = room.roomName || 'Your company';
+  if (room.multi) {
+    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island and one computer by default.`;
+    const creator = room.you === room.creator;
+    const slotCard = (index, label) => {
+      const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
+      const options = humanSlot ? ['human', 'open', 'closed'] : ['ai', 'closed'];
+      return `<article class="slot" style="--team:${COLORS[index]}">
+        <div class="eyebrow">${label}${index === room.you ? ' · YOU' : ''}</div>
+        <h3>${safe(slot.name)}</h3>
+        <div class="slot-status">${human ? `${slot.connected ? 'Connected' : 'Disconnected'} · ${slot.ready ? 'Ready' : 'Not ready'}` : slot.controller === 'ai' ? 'Computer opponent' : slot.controller === 'closed' ? 'Closed' : 'Awaiting a commander'}</div>
+        <label>Slot<select data-slot="${index}" data-field="controller" ${!creator || human ? 'disabled' : ''}>
+          ${options.map(kind => `<option value="${kind}" ${kind === slot.controller ? 'selected' : ''} ${kind === 'human' && !human ? 'disabled' : ''}>${kind === 'ai' ? 'Computer' : kind === 'open' ? 'Open for human' : kind === 'closed' ? 'Closed' : 'Human'}</option>`).join('')}
+        </select></label>
+        <label>Hero<select data-slot="${index}" data-field="hero" ${index !== room.you && !(creator && !human) ? 'disabled' : ''}>
+          ${Object.entries(HEROES).map(([key, hero]) => `<option value="${key}" ${slot.hero === key ? 'selected' : ''}>${hero.name}</option>`).join('')}
+        </select></label>
+        <label>Alliance<select data-slot="${index}" data-field="team" ${!creator ? 'disabled' : ''}>
+          ${Array.from({ length: 24 }, (_, team) => `<option value="${team}" ${slot.team === team ? 'selected' : ''}>Team ${team + 1}</option>`).join('')}
+        </select></label>
+        ${slot.controller === 'ai' ? `<label>AI difficulty<select data-slot="${index}" data-field="difficulty" ${!creator ? 'disabled' : ''}>
+          <option value="easy" ${slot.difficulty === 'easy' ? 'selected' : ''}>Easy</option><option value="normal" ${slot.difficulty !== 'easy' ? 'selected' : ''}>Normal</option>
+        </select></label>` : ''}
+      </article>`;
+    };
+    const template = document.createElement('template');
+    template.innerHTML = Array.from({ length: 8 }, (_, island) => `
+      <section class="island-slot"><h3>Island ${island + 1}</h3>
+        ${slotCard(island, 'HUMAN')}
+        ${room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
+      </section>`).join('');
+    const container = $('slots');
+    if (!container.firstElementChild?.classList.contains('island-slot')) container.replaceChildren(template.content);
+    else for (const [index, desired] of [...template.content.children].entries()) {
+      const current = container.children[index];
+      const oldHuman = current.querySelector(':scope > article'), newHuman = desired.querySelector(':scope > article');
+      if (oldHuman.outerHTML !== newHuman.outerHTML) oldHuman.replaceWith(newHuman);
+      const oldDetails = current.querySelector(':scope > details'), newDetails = desired.querySelector(':scope > details');
+      if (!oldDetails && newDetails) current.append(newDetails);
+      else if (oldDetails && !newDetails) oldDetails.remove();
+      else if (oldDetails && newDetails) {
+        const oldCards = oldDetails.querySelectorAll(':scope > article'), newCards = newDetails.querySelectorAll(':scope > article');
+        for (let i = 0; i < oldCards.length; i++)
+          if (oldCards[i].outerHTML !== newCards[i].outerHTML) oldCards[i].replaceWith(newCards[i]);
+      }
+    }
+    $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
+    $('start-button').hidden = !creator;
+    return;
+  }
   $('lobby-description').textContent = `${room.mode === 'ffa' ? '1v1v1 · Three-way free-for-all' : '2v1 · Unequal alliances'} · You are ${room.slots[room.you].name}`;
   const creator = room.you === room.creator;
   $('slots').innerHTML = room.slots.map((slot, i) => `
@@ -209,9 +308,9 @@ $('slots').addEventListener('change', event => {
 $('ready-button').addEventListener('click', () => connection.send({ type: 'ready', ready: !room.slots[room.you].ready }));
 $('start-button').addEventListener('click', () => connection.send({ type: 'start' }));
 $('invite-button').addEventListener('click', async () => {
-  const url = new URL(location.href); url.searchParams.set('room', room.code);
-  try { await navigator.clipboard.writeText(url.href); toast('Invite link copied. Your private reconnect key is not included.'); }
-  catch { toast(`Room code: ${room.code}. Clipboard unavailable; share the site and code.`); }
+  const url = new URL(location.href); url.searchParams.delete('room');
+  try { await navigator.clipboard.writeText(url.href); toast(`Site link copied. Friends can find "${room.roomName}" in the room list.`); }
+  catch { toast(`Clipboard unavailable. Share the site and room name: ${room.roomName}.`); }
 });
 function abandon() {
   if (!room) return;
@@ -227,7 +326,7 @@ $('resign-button').addEventListener('click', () => {
 });
 $('help-button').addEventListener('click', () => $('help').showModal());
 $('close-help').addEventListener('click', () => $('help').close());
-$('menu-button').addEventListener('click', () => { $('menu-room').textContent = room ? `Room ${room.code} · ${room.slots[room.you].name}` : 'No active room'; $('menu').showModal(); });
+$('menu-button').addEventListener('click', () => { $('menu-room').textContent = room ? `${room.roomName || 'War room'} · ${room.slots[room.you].name}` : 'No active room'; $('menu').showModal(); });
 $('close-menu').addEventListener('click', () => $('menu').close());
 $('review-battle').addEventListener('click', () => {
   $('outcome').hidden = true; document.body.classList.remove('show-outcome'); scene.celebrate(false);
@@ -315,10 +414,22 @@ function renderResources() {
 }
 function setMode(value) {
   mode = value;
+  placementPoint = null;
   $('order-mode').hidden = !mode;
   $('order-mode').textContent = mode ? `${mode.label} — click a target · right-click / Escape to cancel` : '';
-  scene.ghost.visible = Boolean(mode?.action === 'build');
+  scene.ghost.visible = false;
+  if (mode?.action === 'build') {
+    scene.ghost.scale.setScalar(BUILDINGS[mode.kind].radius);
+    scene.ghost.material.color.set('#e5c084');
+  }
   document.querySelectorAll('#touch-controls button').forEach(button => button.setAttribute('aria-pressed', String(mode?.action === button.dataset.quick)));
+}
+function refreshPlacement() {
+  if (mode?.action !== 'build' || !placementPoint || !view) return;
+  scene.ghost.visible = true;
+  scene.ghost.position.set(placementPoint.x, 0.5, placementPoint.z);
+  const status = placementPreview(mode.kind, placementPoint, view);
+  scene.ghost.material.color.set(status === 'valid' ? '#66e091' : status === 'invalid' ? '#f05b53' : '#e5c084');
 }
 function command(value) {
   if (!view || room.paused || room.status !== 'running') { toast('The match must be active and all human players connected.'); return; }
@@ -362,7 +473,7 @@ function renderSelection() {
         buttons += button(`${['Q', 'W', 'E', 'R'][skill]} · ${ability.name}`, `cast:${skill}`, ability.passive ? `Passive ${e.skills[skill]}/3` : e.cds[skill] > 0 ? `${Math.ceil(e.cds[skill])}s cooldown` : `${ability.mana} mana · rank ${e.skills[skill]}`, `title="${safe(ability.description)}" ${ability.passive || !e.skills[skill] || e.cds[skill] > 0 ? 'disabled' : ''}`);
         if (e.points) buttons += button(`+ ${ability.name}`, `learn:${skill}`, null, `class="learn" ${e.skills[skill] >= (skill === 3 ? 1 : Math.min(3, Math.ceil(e.level / 2))) || (skill === 3 && e.level < 6) ? 'disabled' : ''}`);
       });
-      if (Math.hypot(e.x - TRADER.x, e.z - TRADER.z) < 10)
+      if ((view.traders || [TRADER]).some(trader => Math.hypot(e.x - trader.x, e.z - trader.z) < 10))
         for (const [kind, item] of Object.entries(ITEMS)) buttons += button(item.name, `buy:${kind}`, `${item.gold} gold`, `title="${safe(item.description)}"`);
     }
   } else if (e.type === 'building' && !e.construction) {
@@ -419,7 +530,10 @@ canvas.addEventListener('pointermove', event => {
     if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
     canvas.style.cursor = id === null ? '' : 'pointer';
   }
-  if (mode?.action === 'build' && point) scene.ghost.position.set(point.x, 0.5, point.z);
+  if (mode?.action === 'build' && point && view) {
+    placementPoint = point;
+    refreshPlacement();
+  }
   const gesture = input.move(event);
   if (gesture?.type === 'pan') { scene.panPixels(gesture.dx, gesture.dy); if (activePlay()) guide.mark('camera'); }
   if (gesture?.type === 'pinch') { scene.pinchZoom(gesture.ratio, gesture.x, gesture.y); if (activePlay()) guide.mark('camera'); }
@@ -570,23 +684,36 @@ canvas.addEventListener('webglcontextrestored', () => {
   connection.ensureConnected().catch(error => toast(error.message));
 });
 function renderMinimap() {
-  const canvas = $('minimap'), ctx = canvas.getContext('2d'), scale = canvas.width / SIZE;
+  const canvas = $('minimap'), ctx = canvas.getContext('2d');
+  const width = view.map?.width || SIZE, height = view.map?.height || SIZE;
+  const scaleX = canvas.width / width, scaleZ = canvas.height / height;
+  const gridWidth = width / CELL, gridHeight = height / CELL;
   ctx.fillStyle = '#15353e'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let z = 0; z < GRID; z++) for (let x = 0; x < GRID; x++) {
+  if (view.map) {
+    const image = ctx.createImageData(canvas.width, canvas.height);
+    const colors = [[19, 45, 50], [66, 87, 74], [135, 146, 104]];
+    for (let z = 0; z < canvas.height; z++) for (let x = 0; x < canvas.width; x++) {
+      const fog = view.fog[Math.floor(z / canvas.height * gridHeight) * gridWidth + Math.floor(x / canvas.width * gridWidth)];
+      const index = (z * canvas.width + x) * 4;
+      image.data[index] = colors[fog][0]; image.data[index + 1] = colors[fog][1];
+      image.data[index + 2] = colors[fog][2]; image.data[index + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+  } else for (let z = 0; z < GRID; z++) for (let x = 0; x < GRID; x++) {
     const value = view.fog[z * GRID + x];
     ctx.fillStyle = value === 0 ? '#132d32' : value === 1 ? '#42574a' : '#879268';
-    ctx.fillRect(x * CELL * scale, z * CELL * scale, CELL * scale, CELL * scale);
+    ctx.fillRect(x * CELL * scaleX, z * CELL * scaleZ, CELL * scaleX, CELL * scaleZ);
   }
   for (const e of view.entities) {
     ctx.fillStyle = e.type === 'resource' ? e.kind === 'gold' ? '#e2c36e' : '#4e7955' : e.owner < 0 ? '#e06e52' : COLORS[e.owner];
     const size = e.type === 'building' ? 5 : e.kind === 'hero' ? 5 : 3;
-    ctx.fillRect(e.x * scale - size / 2, e.z * scale - size / 2, size, size);
+    ctx.fillRect(e.x * scaleX - size / 2, e.z * scaleZ - size / 2, size, size);
   }
-  ctx.strokeStyle = '#f2e7c6bb'; ctx.strokeRect(scene.target.x * scale - scene.zoom * scale * 0.42, scene.target.z * scale - scene.zoom * scale * 0.26, scene.zoom * scale * 0.84, scene.zoom * scale * 0.52);
+  ctx.strokeStyle = '#f2e7c6bb'; ctx.strokeRect(scene.target.x * scaleX - scene.zoom * scaleX * 0.42, scene.target.z * scaleZ - scene.zoom * scaleZ * 0.26, scene.zoom * scaleX * 0.84, scene.zoom * scaleZ * 0.52);
 }
 $('minimap').addEventListener('pointerdown', event => {
   const rect = event.currentTarget.getBoundingClientRect();
-  scene.center({ x: (event.clientX - rect.left) / rect.width * SIZE, z: (event.clientY - rect.top) / rect.height * SIZE });
+  scene.center({ x: (event.clientX - rect.left) / rect.width * (view?.map?.width || SIZE), z: (event.clientY - rect.top) / rect.height * (view?.map?.height || SIZE) });
   if (activePlay()) guide.mark('camera');
 });
 

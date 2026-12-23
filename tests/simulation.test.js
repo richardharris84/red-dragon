@@ -2,21 +2,79 @@ import { describe, expect, it } from 'vitest';
 import { createGame, applyCommand, stepGame, snapshot, stats, placement, updateVision, spawnUnit, spawnBuilding } from '../server/simulation.js';
 import { STARTS, cellIndex, distance } from '../shared/content.js';
 import { findPath, blockedCells } from '../server/navigation.js';
+import { placementPreview } from '../shared/placement.js';
+import { unpackFog } from '../shared/fog.js';
+import { messageSchema } from '../shared/protocol.js';
 
 const slots = (mode = 'ffa', ai = false) => [0, 1, 2].map(i => ({ name: `Player ${i}`, controller: ai ? 'ai' : 'human', hero: ['warden', 'mage', 'tide'][i], team: mode === 'teams' ? (i ? 1 : 0) : i }));
 const own = (s, kind, owner = 0) => s.entities.find(e => e.owner === owner && e.kind === kind);
 function run(s, ticks) { for (let i = 0; i < ticks; i++) stepGame(s); }
 
 describe('authoritative RTS', () => {
+  it('initializes multi-island matches with separate vision and map-aware commands', () => {
+    const participants = Array.from({ length: 6 }, (_, i) => ({
+      name: `Player ${i}`, controller: i % 3 === 0 ? 'human' : 'ai',
+      hero: 'warden', team: i, island: Math.floor(i / 3),
+    }));
+    const s = createGame(participants, 42, { multiIsland: true });
+    expect(s.players).toHaveLength(6);
+    expect(s.map.islands).toHaveLength(2);
+    expect(s.starts[0]).not.toEqual(s.starts[3]);
+    expect(s.explored[0]).toHaveLength(s.map.width * s.map.height / 4);
+    expect(snapshot(s, 0).entities.some(e => e.owner === 3)).toBe(false);
+    expect(snapshot(s, 0).starts).toBeUndefined();
+    expect(snapshot(s, 0).map.islands[0].sites).toBeUndefined();
+    const worker = own(s, 'worker', 3);
+    expect(worker.z).toBeGreaterThan(96);
+    expect(applyCommand(s, 3, { action: 'move', ids: [worker.id], point: s.starts[3] }).ok).toBe(true);
+    expect(messageSchema.safeParse({ type: 'command', seq: 1, command: { action: 'move', ids: [worker.id], point: s.starts[3] } }).success).toBe(true);
+    expect(applyCommand(s, 3, { action: 'move', ids: [worker.id], point: { x: s.map.width + 1, z: 0 } }).ok).toBe(false);
+    expect(placement(s, 'tower', { x: 0, z: 0 })).toBe(false);
+    const view = snapshot(s, 3);
+    view.fog = unpackFog(view.fogPacked, s.map.width * s.map.height / 4);
+    expect(placementPreview('tower', { x: 0, z: 0 }, view)).toBe('invalid');
+    expect(() => stepGame(s)).not.toThrow();
+  });
+  it('leaves unassigned grid islands neutral when five humans use the 3x3 layout', () => {
+    const participants = Array.from({ length: 10 }, (_, i) => ({
+      name: `Player ${i}`, controller: i % 2 ? 'ai' : 'human',
+      hero: 'warden', team: i, island: Math.floor(i / 2),
+    }));
+    const s = createGame(participants, 42, { multiIsland: true });
+    expect(s.map.islands).toHaveLength(9);
+    expect(s.map.islands[4]).toMatchObject({ id: 5, empty: true, sites: [] });
+    expect(new Set(s.starts.map(start => JSON.stringify(start))).size).toBe(10);
+  });
+  it('rejects invalid multi-island participant groupings', () => {
+    const participants = [
+      { name: 'One', controller: 'human', hero: 'warden', team: 0, island: 0 },
+      { name: 'Two', controller: 'human', hero: 'warden', team: 1, island: 0 },
+    ];
+    expect(() => createGame(participants, 42, { multiIsland: true })).toThrow();
+  });
   it('rejects another slot, insufficient funds, unseen placement and impassable terrain', () => {
     const s = createGame(slots()), worker = own(s, 'worker');
     expect(applyCommand(s, 1, { action: 'move', ids: [worker.id], point: { x: 48, z: 30 } }).ok).toBe(false);
     expect(applyCommand(s, 0, { action: 'build', ids: [worker.id], kind: 'tower', point: STARTS[2] }).ok).toBe(false);
     expect(applyCommand(s, 0, { action: 'move', ids: [worker.id], point: { x: 0, z: 0 } }).ok).toBe(false);
+    expect(applyCommand(s, 0, { action: 'move', ids: [worker.id], point: { x: 97, z: 20 } }).ok).toBe(false);
     s.players[0].gold = 0;
     expect(applyCommand(s, 0, { action: 'train', building: own(s, 'keep').id, kind: 'worker' }).ok).toBe(false);
     expect(placement(s, 'tower', STARTS[0])).toBe(false);
     expect(placement(s, 'tower', { x: worker.x, z: worker.z })).toBe(false);
+  });
+  it('previews clear, blocked and uncertain building sites without revealing hidden entities', () => {
+    const s = createGame(slots()), point = { x: 48, z: 24 };
+    const view = { fog: Array(48 * 48).fill(2), entities: [] };
+    expect(placement(s, 'barracks', point)).toBe(true);
+    expect(placementPreview('barracks', point, view)).toBe('valid');
+    view.entities.push({ type: 'unit', x: point.x, z: point.z, radius: 0.6 });
+    expect(placementPreview('barracks', point, view)).toBe('invalid');
+    view.entities[0].remembered = true;
+    view.fog[cellIndex(point.x + 4, point.z)] = 1;
+    expect(placementPreview('barracks', point, view)).toBe('unknown');
+    view.fog[cellIndex(point.x, point.z)] = 0;
+    expect(placementPreview('barracks', point, view)).toBe('invalid');
   });
   it('gathers and drops off resources, constructs and completes production', () => {
     const s = createGame(slots()), worker = own(s, 'worker'), mine = s.entities.find(e => e.kind === 'gold');
@@ -37,6 +95,45 @@ describe('authoritative RTS', () => {
     expect(s.players[0].milestones).toMatchObject({ build: 1, train: 1 });
     expect(s.players[0].milestones.gold).toBeGreaterThan(0);
     expect(snapshot(s, 0).players[1].milestones).toBeUndefined();
+  });
+  it('delivers the last lumber and continues to a known tree', () => {
+    const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep');
+    const [tree, next] = s.entities.filter(e => e.kind === 'lumber');
+    s.entities = s.entities.filter(e => e.kind !== 'lumber' || e === tree || e === next);
+    s.explored[0][cellIndex(next.x, next.z)] = 1;
+    worker.x = tree.x; worker.z = tree.z; tree.amount = 0.25;
+    const before = s.players[0].lumber;
+    expect(applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: tree.id }).ok).toBe(true);
+    stepGame(s);
+    worker.x = keep.x; worker.z = keep.z + 6;
+    run(s, 2);
+    expect(s.players[0].lumber).toBeGreaterThan(before);
+    expect(worker.order).toMatchObject({ action: 'gather', target: next.id });
+  });
+  it('stops gathering after depletion if no other tree is known', () => {
+    const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep'), tree = s.entities.find(e => e.kind === 'lumber');
+    s.entities = s.entities.filter(e => e.kind !== 'lumber' || e === tree);
+    worker.x = tree.x; worker.z = tree.z; tree.amount = 0.25;
+    expect(applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: tree.id }).ok).toBe(true);
+    stepGame(s);
+    worker.x = keep.x; worker.z = keep.z + 6;
+    run(s, 2);
+    expect(worker.carry).toBeNull();
+    expect(worker.order).toBeNull();
+  });
+  it('does not retarget a known but unreachable tree after delivering lumber', () => {
+    const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep');
+    const [tree, unreachable] = s.entities.filter(e => e.kind === 'lumber');
+    s.entities = s.entities.filter(e => e.kind !== 'lumber' || e === tree || e === unreachable);
+    unreachable.x = 1; unreachable.z = 1;
+    s.explored[0][cellIndex(unreachable.x, unreachable.z)] = 1;
+    worker.x = tree.x; worker.z = tree.z; tree.amount = 0.25;
+    expect(applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: tree.id }).ok).toBe(true);
+    stepGame(s);
+    worker.x = keep.x; worker.z = keep.z + 6;
+    run(s, 2);
+    expect(worker.carry).toBeNull();
+    expect(worker.order).toBeNull();
   });
   it('reserves supply for queued troops and prevents duplicate heroes', () => {
     const s = createGame(slots()), keep = own(s, 'keep');
@@ -63,12 +160,42 @@ describe('authoritative RTS', () => {
     const keep = own(s, 'keep', 1); keep.hp -= 100;
     expect(snapshot(s, 0).entities.find(e => e.id === keep.id).hp).toBe(remembered.hp);
   });
+  it('updates visibility immediately when a vision source moves or dies', () => {
+    const s = createGame(slots()), hero = own(s, 'hero'), enemyHero = own(s, 'hero', 1);
+    expect(snapshot(s, 0).entities.some(e => e.id === enemyHero.id)).toBe(false);
+    hero.x = enemyHero.x; hero.z = enemyHero.z;
+    expect(snapshot(s, 0).entities.some(e => e.id === enemyHero.id)).toBe(true);
+    hero.hp = 0;
+    expect(snapshot(s, 0).entities.some(e => e.id === enemyHero.id)).toBe(false);
+    spawnUnit(s, 0, 'worker', enemyHero);
+    expect(snapshot(s, 0).entities.some(e => e.id === enemyHero.id)).toBe(true);
+  });
+  it('reveals exactly the cells within a vision source radius', () => {
+    const s = createGame(slots()), worker = own(s, 'worker');
+    s.entities = s.entities.filter(e => e.owner !== 0 || e.id === worker.id);
+    for (const point of [{ x: 2, z: 2 }, { x: 48, z: 48 }, { x: 37.25, z: 51.75 }, { x: 95, z: 95 }]) {
+      Object.assign(worker, point);
+      const fog = snapshot(s, 0).fog;
+      for (let z = 0; z < 48; z++) for (let x = 0; x < 48; x++)
+        expect(fog[z * 48 + x] === 2).toBe(Math.hypot(x * 2 + 1 - point.x, z * 2 + 1 - point.z) <= 12);
+    }
+  });
   it('shares team vision but not private economy or inventory', () => {
     const s = createGame(slots('teams')), view = snapshot(s, 1);
     expect(view.entities.some(e => e.owner === 2)).toBe(true);
     expect(view.players[2].gold).toBeUndefined();
     expect(view.entities.find(e => e.kind === 'hero' && e.owner === 2).inventory).toBeUndefined();
     expect(view.fog[cellIndex(STARTS[2].x, STARTS[2].z)]).toBe(2);
+  });
+  it('reports attacks only for visible entities', () => {
+    const s = createGame(slots()), hero = own(s, 'hero');
+    const target = spawnUnit(s, 1, 'guard', { x: hero.x + 2, z: hero.z });
+    expect(applyCommand(s, 0, { action: 'attack', ids: [hero.id], target: target.id }).ok).toBe(true);
+    stepGame(s);
+    const seen = snapshot(s, 0).entities.find(e => e.id === hero.id);
+    expect(seen.attackTick).toBe(s.tick);
+    hero.x = STARTS[0].x; hero.z = STARTS[0].z;
+    expect(snapshot(s, 2).entities.some(e => e.id === hero.id)).toBe(false);
   });
   it('validates skill learning, range, mana and cooldown and persists a hero kit', () => {
     const s = createGame(slots()), hero = own(s, 'hero');
@@ -139,7 +266,7 @@ describe('authoritative RTS', () => {
     expect(s.players.every(p => p.gold >= 0 && p.lumber >= 0)).toBe(true);
     expect(own(s, 'hero').skills.some(rank => rank > 0)).toBe(true);
   });
-  it.each([['easy', 100, false], ['normal', 60, true], [undefined, 60, true]])('preserves %s planning cadence and raid policy without an extra army cap', (difficulty, next, raids) => {
+  it.each([['easy', 100, false], ['normal', 60, true], [undefined, 60, true]])('preserves %s planning cadence and raid policy with a base reserve', (difficulty, next, raids) => {
     const players = slots();
     players[0] = { ...players[0], controller: 'ai', difficulty };
     const s = createGame(players);
@@ -158,10 +285,41 @@ describe('authoritative RTS', () => {
     expect(s.ai[0].next).toBe(next);
     if (difficulty === 'easy') {
       s.tick = 5998; s.ai[0].next = 5999; stepGame(s);
-      expect(guards.every(e => !e.order)).toBe(true);
+      expect(guards.every(e => e.order?.action !== 'attackMove')).toBe(true);
       s.ai[0].next = 6000; stepGame(s);
       expect(guards.some(e => e.order?.action === 'attackMove')).toBe(true);
     }
+  });
+  it('reserves at least 20 percent of combat units, including heroes, while attacking', () => {
+    const players = slots();
+    players[0] = { ...players[0], controller: 'ai', difficulty: 'normal' };
+    const s = createGame(players);
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    for (let i = 0; i < 9; i++) spawnUnit(s, 0, 'guard', { x: 48 + i * 0.1, z: 20 });
+    s.tick = 19; stepGame(s);
+    const army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker');
+    expect(army.filter(e => e.baseReserve)).toHaveLength(2);
+    expect(army.filter(e => e.order?.action === 'attackMove').length).toBeLessThanOrEqual(8);
+    expect(army.filter(e => e.baseReserve).every(e => e.order?.action !== 'attackMove')).toBe(true);
+  });
+  it('reassigns the base reserve after losses and new combat units', () => {
+    const players = slots();
+    players[0] = { ...players[0], controller: 'ai', difficulty: 'normal' };
+    const s = createGame(players);
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    for (let i = 0; i < 9; i++) spawnUnit(s, 0, 'guard', { x: 48 + i * 0.1, z: 20 });
+    s.tick = 19; stepGame(s);
+    let army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker' && e.hp > 0);
+    army.find(e => e.baseReserve).hp = 0;
+    stepGame(s);
+    army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker' && e.hp > 0);
+    expect(army.filter(e => e.baseReserve)).toHaveLength(Math.ceil(army.length * 0.2));
+    spawnUnit(s, 0, 'guard', { x: 48, z: 20 });
+    spawnUnit(s, 0, 'guard', { x: 48, z: 20 });
+    stepGame(s);
+    army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker' && e.hp > 0);
+    expect(army.filter(e => e.baseReserve)).toHaveLength(Math.ceil(army.length * 0.2));
+    expect(army.filter(e => e.baseReserve).every(e => e.order?.action !== 'attackMove')).toBe(true);
   });
   it('lets Easy defend during its grace period without waiting for its next strategic decision', () => {
     const players = slots(); players[0].controller = 'ai'; players[0].difficulty = 'easy';
