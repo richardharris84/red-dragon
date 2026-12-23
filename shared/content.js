@@ -1,9 +1,14 @@
-export const VERSION = 1;
+export const VERSION = 2;
 export const STEP = 0.05;
 export const SIZE = 96;
 export const CELL = 2;
 export const GRID = SIZE / CELL;
-export const COLORS = ['#52d7ff', '#ffa448', '#be94ff'];
+export const COLORS = [
+  '#52d7ff', '#ffa448', '#be94ff', '#f26377', '#80dc63', '#ffe17b',
+  '#53c6af', '#ed88d1', '#a8a8ff', '#f3a5a1', '#b6d84e', '#e5b7f4',
+  '#5696e8', '#e17d3d', '#87e0d9', '#ec6fbd', '#8ba865', '#d2bd84',
+  '#9f74d8', '#f47f55', '#5aba79', '#d4d1f6', '#d5a248', '#7db6ad',
+];
 export const STARTS = [{ x: 48, z: 13 }, { x: 18, z: 67 }, { x: 78, z: 67 }];
 export const TRADER = { x: 48, z: 63 };
 export const BUILDINGS = {
@@ -14,7 +19,7 @@ export const BUILDINGS = {
   tower: { name: 'Beacon Tower', gold: 120, lumber: 70, hp: 700, radius: 1.5, time: 15, sight: 18, supply: 0, range: 13, damage: 22, cooldown: 1.3, description: 'A ranged defense that reveals nearby enemies.' },
 };
 export const UNITS = {
-  worker: { name: 'Wayfarer', gold: 50, lumber: 0, hp: 110, speed: 5, range: 1.8, damage: 5, cooldown: 1.2, sight: 12, supply: 1, time: 6, radius: 0.55 },
+  worker: { name: 'Peasant', gold: 50, lumber: 0, hp: 110, speed: 5, range: 1.8, damage: 5, cooldown: 1.2, sight: 12, supply: 1, time: 6, radius: 0.55 },
   guard: { name: 'Ashguard', gold: 90, lumber: 10, hp: 340, speed: 4.5, range: 2, damage: 22, cooldown: 1.1, sight: 13, supply: 2, time: 9, radius: 0.7 },
   ranger: { name: 'Dawnshot', gold: 100, lumber: 30, hp: 200, speed: 4.8, range: 10, damage: 20, cooldown: 1.4, sight: 16, supply: 2, time: 11, radius: 0.6 },
   ram: { name: 'Stonebreaker', gold: 160, lumber: 70, hp: 500, speed: 3.2, range: 12, damage: 40, cooldown: 2.6, sight: 14, supply: 4, time: 17, radius: 0.95 },

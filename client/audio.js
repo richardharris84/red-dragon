@@ -152,11 +152,11 @@ export class Soundscape {
   }
   play(kind) {
     if (!this.enabled || this.context?.state !== 'running') return;
-    const notes = kind === 'level' ? [392, 494, 587] : kind === 'order' ? [196, 294] : [440];
+    const notes = kind === 'level' ? [392, 494, 587] : kind === 'order' ? [196, 294] : kind === 'battle' ? [115, 370] : [440];
     const now = this.context.currentTime;
     notes.forEach((frequency, index) => {
       const oscillator = this.context.createOscillator(), envelope = this.context.createGain();
-      oscillator.type = 'sine'; oscillator.frequency.value = frequency;
+      oscillator.type = kind === 'battle' ? 'triangle' : 'sine'; oscillator.frequency.value = frequency;
       const at = now + index * 0.07;
       envelope.gain.setValueAtTime(0, at); envelope.gain.linearRampToValueAtTime(0.35, at + 0.015);
       envelope.gain.exponentialRampToValueAtTime(0.001, at + 0.22);

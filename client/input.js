@@ -1,8 +1,8 @@
 export function edgePan(event, width, height) {
   if (event.pointerType !== 'mouse' || event.buttons || event.clientX < 0 || event.clientY < 0 || event.clientX >= width || event.clientY >= height)
     return { x: 0, z: 0 };
-  const x = event.clientX < 20 ? -1 : event.clientX >= width - 20 ? 1 : 0;
-  const z = event.clientY < 20 ? -1 : event.clientY >= height - 20 ? 1 : 0;
+  const x = event.clientX < 40 ? -1 : event.clientX >= width - 40 ? 1 : 0;
+  const z = event.clientY < 40 ? -1 : event.clientY >= height - 40 ? 1 : 0;
   const length = Math.hypot(x, z) || 1;
   return { x: x / length, z: z / length };
 }

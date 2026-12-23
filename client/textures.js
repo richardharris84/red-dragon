@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { SIZE, STARTS, TRADER } from '../shared/content.js';
 
-export function paintedGround() {
+export function paintedGround(map = null) {
   const canvas = document.createElement('canvas'); canvas.width = canvas.height = 512;
-  const ctx = canvas.getContext('2d'), scale = canvas.width / SIZE;
+  const ctx = canvas.getContext('2d'), scaleX = canvas.width / (map?.width || SIZE), scaleZ = canvas.height / (map?.height || SIZE);
   ctx.fillStyle = '#73915c'; ctx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 380; i++) {
     const x = (Math.sin(i * 127.1) * 43758.54 % 1 + 1) % 1 * 512;
@@ -13,19 +13,21 @@ export function paintedGround() {
     gradient.addColorStop(0, i % 2 ? '#c1bd6c30' : '#365c4438'); gradient.addColorStop(1, '#48694400');
     ctx.fillStyle = gradient; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
-  ctx.beginPath();
-  for (let i = 0; i <= 192; i++) {
-    const a = i / 192 * Math.PI * 2, r = 43 + 2 * Math.sin(a * 5);
-    const x = (48 + Math.cos(a) * r) * scale, y = (48 + Math.sin(a) * r) * scale;
-    if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  for (const island of map?.islands || [{ x: 48, z: 48 }]) {
+    ctx.beginPath();
+    for (let i = 0; i <= 192; i++) {
+      const a = i / 192 * Math.PI * 2, r = (43 + 2 * Math.sin(a * 5)) * (map ? 1.5 : 1);
+      const x = (island.x + Math.cos(a) * r) * scaleX, y = (island.z + Math.sin(a) * r) * scaleZ;
+      if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#c9ba8d'; ctx.lineWidth = Math.min(scaleX, scaleZ) * 4; ctx.stroke();
   }
-  ctx.strokeStyle = '#c9ba8d'; ctx.lineWidth = scale * 4; ctx.stroke();
   ctx.lineCap = 'round';
-  for (const point of [...STARTS, TRADER]) {
-    ctx.beginPath(); ctx.moveTo(point.x * scale, point.z * scale);
-    ctx.quadraticCurveTo((point.x * 0.6 + 48 * 0.4 + 2) * scale, (point.z * 0.4 + 48 * 0.6) * scale, 48 * scale, 48 * scale);
-    ctx.strokeStyle = '#aaa07066'; ctx.lineWidth = scale * 2.4; ctx.stroke();
-    ctx.strokeStyle = '#c3b08050'; ctx.lineWidth = scale * 1.1; ctx.stroke();
+  for (const point of map ? [] : [...STARTS, TRADER]) {
+    ctx.beginPath(); ctx.moveTo(point.x * scaleX, point.z * scaleZ);
+    ctx.quadraticCurveTo((point.x * 0.6 + 48 * 0.4 + 2) * scaleX, (point.z * 0.4 + 48 * 0.6) * scaleZ, 48 * scaleX, 48 * scaleZ);
+    ctx.strokeStyle = '#aaa07066'; ctx.lineWidth = scaleX * 2.4; ctx.stroke();
+    ctx.strokeStyle = '#c3b08050'; ctx.lineWidth = scaleX * 1.1; ctx.stroke();
   }
   for (let i = 0; i < 3400; i++) {
     const x = (i * 193.17 % 512), y = (i * 97.31 % 512);

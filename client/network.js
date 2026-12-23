@@ -1,4 +1,6 @@
 import { VERSION } from '../shared/content.js';
+import { CELL } from '../shared/content.js';
+import { unpackFog } from '../shared/fog.js';
 
 const STORAGE = 'red-dragon-session-v1';
 
@@ -48,6 +50,13 @@ export class Connection {
         try { value = JSON.parse(event.data); }
         catch { this.onError('The server sent an unreadable response.'); return; }
         if (value.type === 'hello' && value.version !== VERSION) { this.onError('Client/server versions differ. Reload after the operator updates both services.'); socket.close(); return; }
+        if (value.type === 'state' && value.state?.map) {
+          try {
+            value.state.fog = unpackFog(value.state.fogPacked, value.state.map.width / CELL * (value.state.map.height / CELL));
+          } catch {
+            this.onError('The server sent invalid map visibility data.'); socket.close(); return;
+          }
+        }
         if (value.type === 'hello') this.features = Array.isArray(value.features) ? value.features : [];
         if (value.type === 'session') {
           this.seq = value.seq;
@@ -57,7 +66,7 @@ export class Connection {
         if (value.type === 'abandoned' || value.type === 'left') { this.session = null; this.remember(); }
         if (value.type === 'error') {
           this.onError(value.message);
-          if (value.code === 'INVALID_SESSION') { this.blocked = true; clearTimeout(this.retryTimer); }
+          if (['INVALID_SESSION', 'RETIRED_MATCH'].includes(value.code)) { this.blocked = true; clearTimeout(this.retryTimer); }
           if (value.code === 'SLOT_BUSY') this.scheduleRetry();
         }
         this.onMessage(value);

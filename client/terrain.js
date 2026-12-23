@@ -1,6 +1,8 @@
 import { STARTS, land } from '../shared/content.js';
+import { mapLand } from '../shared/islands.js';
 
-export function surfaceHeight(x, z) {
+export function surfaceHeight(x, z, map = null) {
+  if (map) return mapLand(map, x, z) ? 0.15 : -0.3;
   if (!land(x, z)) return -0.3;
   const startDistance = Math.min(...STARTS.map(start => Math.hypot(x - start.x, z - start.z)));
   const interior = Math.max(0, Math.min(1, (startDistance - 18) / 10));

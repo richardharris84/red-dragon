@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { createIslandLayout, islandLand, mapLand, MAX_WORLD_SIZE } from '../shared/islands.js';
+import { blockedCells, findPath } from '../server/navigation.js';
+
+describe('island layouts', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('connects %i human islands with balanced land sites', count => {
+    const map = createIslandLayout(count, 12345);
+    expect(map.width).toBeLessThanOrEqual(MAX_WORLD_SIZE);
+    expect(map.height).toBeLessThanOrEqual(MAX_WORLD_SIZE);
+    const occupied = map.islands.filter(island => !island.empty);
+    expect(occupied).toHaveLength(count);
+    expect(map.islands).toHaveLength(count + (count >= 6 ? 1 : 0));
+    if (count >= 6) expect(map.islands[4]).toMatchObject({ id: 5, empty: true, sites: [] });
+    for (const island of occupied) {
+      expect(island.sites).toHaveLength(3);
+      for (const site of island.sites) expect(islandLand(island, site.x, site.z)).toBe(true);
+      for (let i = 0; i < island.sites.length; i++)
+        for (let j = i + 1; j < island.sites.length; j++)
+          expect(Math.hypot(island.sites[i].x - island.sites[j].x, island.sites[i].z - island.sites[j].z)).toBeGreaterThan(50);
+    }
+    const reachable = new Set([map.islands[0].id]);
+    for (let i = 0; i < map.islands.length; i++)
+      for (const { from, to } of map.bridges) {
+        if (reachable.has(from)) reachable.add(to);
+        if (reachable.has(to)) reachable.add(from);
+      }
+    expect(reachable.size).toBe(map.islands.length);
+    for (const { from, to } of map.bridges) {
+      const a = map.islands[from - 1], b = map.islands[to - 1];
+      expect(mapLand(map, (a.x + b.x) / 2, (a.z + b.z) / 2)).toBe(true);
+    }
+  });
+  it('uses a 3x3 grid with an empty center for eight humans', () => {
+    const map = createIslandLayout(8, 1);
+    expect(new Set(map.islands.map(island => island.x)).size).toBe(3);
+    expect(new Set(map.islands.map(island => island.z)).size).toBe(3);
+    expect(map.islands[4].x).toBe(map.islands[1].x);
+    expect(map.islands[4].z).toBe(map.islands[3].z);
+  });
+  it('finds a land-only route across a bridge using map-specific dimensions', () => {
+    const map = createIslandLayout(2, 1);
+    const [start, end] = map.islands;
+    const blocked = blockedCells({ map, entities: [] });
+    const path = findPath(start, end, blocked, 2, map);
+    expect(path.length).toBeGreaterThan(0);
+    expect(Math.hypot(path.at(-1).x - end.x, path.at(-1).z - end.z)).toBeLessThanOrEqual(2);
+    expect(path.every(point => mapLand(map, point.x, point.z))).toBe(true);
+  });
+  it('routes across multiple bridges without gaps', () => {
+    const map = createIslandLayout(8, 1), start = map.islands[0], end = map.islands[8];
+    const path = findPath(start, end, new Set(), 2, map);
+    expect(Math.hypot(path.at(-1).x - end.x, path.at(-1).z - end.z)).toBeLessThanOrEqual(2);
+    let previous = start;
+    for (const [index, point] of path.entries()) {
+      expect(mapLand(map, point.x, point.z)).toBe(true);
+      expect(Math.abs(point.x - previous.x)).toBeLessThanOrEqual(index ? 2 : 3);
+      expect(Math.abs(point.z - previous.z)).toBeLessThanOrEqual(index ? 2 : 3);
+      previous = point;
+    }
+  });
+  it('scales the original island dimensions by 1.5 and uses deterministic seeded sites', () => {
+    const map = createIslandLayout(1, 123);
+    const island = map.islands[0];
+    expect(islandLand(island, island.x + 64.49, island.z)).toBe(true);
+    expect(islandLand(island, island.x + 64.51, island.z)).toBe(false);
+    expect(map).toEqual(createIslandLayout(1, 123));
+    expect(new Set(Array.from({ length: 20 }, (_, i) =>
+      JSON.stringify(createIslandLayout(1, i * 9876543).islands[0].sites))).size).toBeGreaterThan(1);
+  });
+  it('rejects invalid counts and seeds', () => {
+    expect(() => createIslandLayout(0, 1)).toThrow(RangeError);
+    expect(() => createIslandLayout(9, 1)).toThrow(RangeError);
+    expect(() => createIslandLayout(1, -1)).toThrow(RangeError);
+  });
+});

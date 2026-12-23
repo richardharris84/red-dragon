@@ -15,7 +15,7 @@ describe('unified touch and mouse input', () => {
   describe('desktop edge scrolling', () => {
     const mouse = (x, y, extra = {}) => ({ clientX: x, clientY: y, pointerType: 'mouse', buttons: 0, ...extra });
     it.each([
-      [1, 400, -1, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
+      [1, 400, -1, 0], [35, 400, -1, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
     ])('pans at viewport edges, not in the center (%i, %i)', (x, y, dx, dz) => {
       expect(edgePan(mouse(x, y), 1000, 800)).toEqual({ x: dx, z: dz });
     });

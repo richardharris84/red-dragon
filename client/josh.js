@@ -1,3 +1,9 @@
+export function displayJoshReply(reply) {
+  const prefix = `About "${reply.word}": `;
+  const advice = reply.message.startsWith(prefix) ? reply.message.slice(prefix.length) : reply.message;
+  return advice.toLowerCase().includes(reply.word.toLowerCase()) ? advice : `${reply.word}: ${advice}`;
+}
+
 export async function askJosh(server, question, signal) {
   let url;
   try { url = new URL(server); }

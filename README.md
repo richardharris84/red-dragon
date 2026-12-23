@@ -1,6 +1,6 @@
 # Red Dragon Isles
 
-An original, browser-based island RTS built with JavaScript and Three.js. Three commanders gather resources, build strongholds, lead heroes, and challenge neutral red dragons.
+An original, browser-based island RTS built with JavaScript and Three.js. Commanders gather resources, build strongholds, lead heroes, and challenge neutral red dragons.
 
 **Free public playtest:** [Play Red Dragon Isles](https://richardharris84.github.io/red-dragon/). The hosted client connects to the game server automatically; players do not need to enter a server address.
 
@@ -21,7 +21,7 @@ In another terminal:
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. Create a room, change unused slots to **Computer (AI)**, click **Ready**, then **Set sail**. All three slots must be filled. Other people can join the same server with the room code before the match starts.
+Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, configure or close the two computer slots associated with each human, and set alliances. When all joined humans are ready, the host can select **Set sail**; open slots need not be filled.
 
 Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
 
@@ -29,10 +29,11 @@ The local defaults bind to loopback. A phone cannot reach your computer through 
 
 ## Modes and controls
 
-- **FFA:** three distinct teams, 1v1v1.
-- **Alliances:** two teams, 2v1. Each slot has the same starting resources; there is no hidden handicap.
-- Human or computer players can occupy any slot. Allied vision is shared; resources and control are not.
+- Up to eight humans can join, each starting on a separate island with up to two configurable computers. Islands are joined by traversable bridges; six or more humans have an unoccupied central island, and eight use a 3×3 layout.
+- The host assigns teams for free-for-all or alliances. Each slot has the same starting resources; there is no hidden handicap. Allied vision is shared; resources and control are not.
 - Destroy all of an opponent's buildings to eliminate them. The last surviving team wins.
+
+The maximum roster has not been certified on the hosted server tier. Local timing and browser emulation are not production capacity guarantees.
 
 ### Desktop
 
@@ -40,7 +41,9 @@ Click or drag to select; Shift adds units. Right-click moves, gathers, attacks o
 
 Hover or select a gold deposit or tree to see its resource type, remaining amount and your assigned worker count. Selected workers' gathering targets are ringed in gold or green, and the resource panel separates gold/lumber assignments and carried amounts. Resources enter your treasury only when delivered to a Hearthhold. The Armory trains your combat units.
 
-Construction requires clear ground, including no units under the footprint. To resume an interrupted building, select workers and right-click it (or use **Command** then tap on touch).
+When a tree is exhausted, a Peasant delivers any remaining lumber and continues to the nearest reachable known tree. If no known tree is reachable, the worker stops.
+
+Construction requires clear ground, including no units under the footprint. The placement footprint is green for a clear visible site, red for an invalid site, and amber when nearby fog makes the result uncertain. The server checks the final placement. Buildings fade when they obscure a visible unit. To resume an interrupted building, select workers and right-click it (or use **Command** then tap on touch).
 
 Heroes learn skills with the `+` buttons and cast learned active skills using **Q/W/E/R** and a target click. Equipment is passive; click consumables to use, Shift-click items to drop. The neutral trader sells items when your hero is nearby.
 
@@ -60,7 +63,9 @@ Original synthesized music, sound cues and sea ambience are enabled by default a
 
 The top navigation credits **Built by Richard Harris**, linking to [his GitHub profile](https://github.com/richardharris84) in a new tab without leaving the match.
 
-New computer slots default to **Easy**, selectable per AI slot by the room creator. Easy plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap**, resource bonus, or change to combat stats. **Normal** retains the original AI, and saved rooms/matches without a difficulty setting remain Normal. The selected difficulty applies to allied AI too, not human opponents.
+New computer slots default to **Easy**, selectable per AI slot by the room creator. Easy plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap**, resource bonus, or change to combat stats. **Normal** plans every two seconds, and saved rooms/matches without a difficulty setting remain Normal. The selected difficulty applies to allied AI too, not human opponents.
+
+Computer players reserve at least 20% of their combat units, including heroes, near their own base; the reserve can defend against nearby threats. The reserve is rounded up and reassigned as armies change.
 
 The beginner guide shows a compact tip after ten active-play seconds, then at most once every thirty active seconds. Tips fade after twelve active seconds, avoid unavailable actions, and do not pause or block battlefield orders. Timing stops while disconnected, paused, hidden, unfocused, or in a dialog. Progress covers selection/camera, both resources, movement, completed construction/training/research, resumed construction, attack/attack-move/stop, hero skills, and item pickup/buy/use/drop. Completing your first building does not end the full guide. Accepted commands and authoritative completion evidence prevent failed orders or starting buildings from counting. Progress is remembered in this browser; Menu offers hide/show and reset without changing your match or reconnect key.
 
@@ -72,7 +77,7 @@ Red-dragon bosses award **gold and lumber only**; they cannot be recruited. Neut
 
 ## Ask Josh the Dragon
 
-Before creating or joining a match, choose **Ask Josh the Dragon** on the intro screen. Ask a short question (up to 240 characters). Josh gives simple, playful game advice and repeats a word from your question in both the reply and a classic `cowsay` ASCII dragon. This is rule-based, not an AI service, and does not create a room.
+Before creating or joining a match, choose **Ask Josh the Dragon** on the intro screen. Ask a short question (up to 240 characters). Josh gives simple, playful game advice that includes a word from your question, shown beside an AI-generated dragon portrait. The advice is rule-based, not an AI service, and does not create a room. The server still generates and archives the classic `cowsay` output.
 
 Josh starts with **100 distinct pre-generated cowsay replies** covering ten game topics. Archived replies are reused immediately; new ones are generated by the original command and saved before success is reported. Every unique complete reply, including the player's word and full ASCII output, is retained without an automatic limit or expiry in the `josh_messages` table of the existing SQLite database. Duplicate replies are not added again. The collection survives restarts and is included in normal SQLite backups; it is not publicly browsable or served to other players as chat history. Questions themselves and commander identities are not recorded by this feature, but a word from the question is retained. The question dialog discloses this and warns against personal or sensitive input. Monitor disk usage: the requested unlimited archive shares storage with saved matches, and a full disk can affect both. Archiving failures are visible errors, not successful replies.
 
@@ -128,6 +133,8 @@ Vercel is an optional frontend alternative, not required. Its current Functions 
 `npm run backup -- PATH_TO_BACKUP.sqlite` uses SQLite's online backup API for a consistent backup. Set `DATABASE_PATH` to the live mounted database. Back up to separate durable storage; the same disk is not disaster recovery. Protect backups because they include private session metadata. Stop the service before restoring a database.
 
 Run one server instance per SQLite disk. Save/protocol versions are checked; incompatible saves must be migrated or opened with a compatible release, not silently discarded. Maintenance can interrupt connections; reconnect/recovery is supported, not zero downtime.
+
+The island redesign retires version 1 matches: their records remain in SQLite, do not count against new-match capacity, and return a retirement notice on reconnect. The transactional schema migration retains the Josh archive. Before upgrading, stop the service and make a verified backup of the persistent database; deploy matching client and server versions together. The old server cannot open the migrated schema. For rollback, stop the service and preserve a separate copy of the migrated database before restoring the pre-upgrade backup; reconcile any newer Josh replies and other records from that copy before returning to service. Never reset or discard either database as a rollback shortcut.
 
 Server authority limits forged commands and hidden-information leaks, but cannot prevent collusion or all cheating. This release has no ranked matchmaking, accounts, naval gameplay, campaigns, native app package, or offline mode.
 

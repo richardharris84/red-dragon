@@ -44,22 +44,21 @@ async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate =
   await openGame(page);
   if (beforeCreate) await beforeCreate();
   await page.locator('#player-name').fill('Playtester');
-  await page.locator('#mode').selectOption(mode);
+  await page.locator('#room-name').fill('Playtester room');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
-  for (const slot of [1, 2]) {
-    await page.locator(`[data-slot="${slot}"][data-field="controller"]`).selectOption('ai');
-    await expect(page.locator(`[data-slot="${slot}"][data-field="controller"]`)).toHaveValue('ai');
-  }
+  await page.locator('details[data-island="0"] summary').click();
+  if (mode === 'teams') for (const slot of [8, 9])
+    await page.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
   if (normalSlot) {
-    await expect(page.locator('[data-slot="2"][data-field="difficulty"]')).toHaveValue('easy');
-    await page.locator('[data-slot="2"][data-field="difficulty"]').selectOption('normal');
-    await expect(page.locator('[data-slot="2"][data-field="difficulty"]')).toHaveValue('normal');
+    await expect(page.locator('[data-slot="9"][data-field="difficulty"]')).toHaveValue('easy');
+    await page.locator('[data-slot="9"][data-field="difficulty"]').selectOption('normal');
+    await expect(page.locator('[data-slot="9"][data-field="difficulty"]')).toHaveValue('normal');
   }
   await page.locator('#ready-button').click();
   await expect(page.locator('#ready-button')).toHaveText('Unready');
   await page.locator('#start-button').click();
-  await expect(page.locator('#hud')).toBeVisible();
+  await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
   await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
 }
 async function selectWorker(page, touch = false) {
@@ -69,7 +68,7 @@ async function selectWorker(page, touch = false) {
   });
   if (touch) await page.touchscreen.tap(point.x, point.y);
   else await page.mouse.click(point.x, point.y);
-  await expect(page.locator('#selection-summary h3')).toContainText('Wayfarer');
+  await expect(page.locator('#selection-summary h3')).toContainText('Peasant');
 }
 async function resourcePoint(page, kind = 'gold') {
   const point = await page.evaluate(kind => {
@@ -182,6 +181,9 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await expectLowGraphicsBudget(page);
   await selectWorker(page);
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
+  for (const selector of ['#hud', '#selection-summary', '#selection-list', '#commands']) {
+    expect(await page.locator(selector).evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
+  }
   const mine = await resourcePoint(page);
   await page.mouse.move(mine.x, mine.y);
   await expect(page.locator('#resource-info strong')).toHaveText('Gold deposit');
@@ -300,9 +302,7 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   await expect(page.locator('#player-name')).toHaveValue('');
   await page.locator('#create-button').click();
   await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
-  await page.locator('#player-name').fill('   ');
-  await page.locator('#join-button').click();
-  await expect(page.locator('#setup-error')).toHaveText('Enter a commander name.');
+  await expect(page.locator('#join-button')).toBeDisabled();
   expect(sockets).toEqual([]);
   await page.locator('#player-name').fill('Captain Rowan');
   await page.locator('#player-name').press('Tab');
@@ -363,17 +363,23 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const errors = [watchErrors(host), watchErrors(guest), watchErrors(ally)];
   await openGame(host);
   await host.locator('#player-name').fill('Host');
-  await host.locator('#mode').selectOption('teams');
+  await host.locator('#room-name').fill('Three commanders');
   await host.locator('#create-button').click();
   await expect(host.locator('#lobby')).toBeVisible();
-  const code = await host.locator('#lobby-code').textContent();
   for (const [page, name] of [[guest, 'Touch commander'], [ally, 'Ally']]) {
     await openGame(page);
     await expect(page.locator('#welcome')).toBeVisible({ timeout: 30000 });
     await page.locator('#player-name').fill(name, { timeout: 30000 });
-    await page.locator('#room-code').fill(code);
+    await page.locator('#refresh-rooms').click();
+    await page.locator('.room-choice', { hasText: 'Three commanders' }).click();
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
+  }
+  for (const slot of [1, 2]) await host.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
+  for (let island = 0; island < 3; island++) {
+    await host.locator(`details[data-island="${island}"] summary`).click();
+    for (const slot of [8 + island * 2, 9 + island * 2])
+      await host.locator(`[data-slot="${slot}"][data-field="controller"]`).selectOption('closed');
   }
   await Promise.all([host, guest, ally].map(async page => {
     await page.locator('#ready-button').click();
@@ -381,12 +387,12 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   }));
   await host.locator('#start-button').click();
   await Promise.all([host, guest, ally].map(async page => {
-    await expect(page.locator('#hud')).toBeVisible();
+    await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
     await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
   }));
   expect(await guest.evaluate(() => window.redDragon.state.players.map(player => player.team))).toEqual([0, 1, 1]);
   await guest.locator('[data-quick="workers"]').tap();
-  await expect(guest.locator('#selection-summary h3')).toContainText('Wayfarer');
+  await expect(guest.locator('#selection-summary h3')).toContainText('Peasant');
   await guest.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(guest);
   await guest.touchscreen.tap(mine.x, mine.y);
