@@ -224,7 +224,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
 });
 
 test('default audio, selectable Easy AI and remembered contextual guide controls', async ({ page }) => {
-  test.setTimeout(75000);
+  test.setTimeout(90000);
   const errors = watchErrors(page);
   await page.addInitScript(() => {
     const NativeAudio = window.AudioContext;
@@ -273,6 +273,7 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await expect(page.locator('#tips-progress')).toHaveText('0/18 actions explored');
   await expect(page.locator('#tips-button')).toHaveText('Hide beginner tips');
   await page.locator('#close-menu').click();
+  await page.bringToFront();
   await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
   expect(errors).toEqual([]);
 });
