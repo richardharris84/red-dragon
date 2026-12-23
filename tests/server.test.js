@@ -107,24 +107,24 @@ describe('durable authoritative sessions', () => {
     expect(restored.room.you).toBe(2);
     expect(restored.state.you).toBe(2);
   });
-  it('starts eight humans and sixteen computers with an empty center island', async () => {
+  it.each([6, 7, 8])('starts %i humans with two computers each and an empty center island', async humanCount => {
     const app = await server(), host = await client(app), humans = [host];
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Eight banners' });
     const session = await host.wait(m => m.type === 'session');
-    for (let i = 1; i < 8; i++) {
+    for (let i = 1; i < humanCount; i++) {
       const peer = await client(app); humans.push(peer);
       peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
       expect((await peer.wait(m => m.type === 'session')).slot).toBe(i);
     }
     for (const peer of humans) peer.send({ type: 'ready', ready: true });
-    await host.wait(m => m.type === 'lobby' && m.room.slots.slice(0, 8).every(slot => slot.ready));
+    await host.wait(m => m.type === 'lobby' && m.room.slots.slice(0, humanCount).every(slot => slot.ready));
     host.send({ type: 'start' });
     const started = await host.wait(m => m.type === 'state');
-    expect(started.state.players).toHaveLength(24);
-    expect(started.state.map.islands).toHaveLength(9);
+    expect(started.state.players).toHaveLength(humanCount * 3);
+    expect(started.state.map.islands).toHaveLength(humanCount + 1);
     expect(started.state.map.islands[4].empty).toBe(true);
-    const last = await humans[7].wait(m => m.type === 'state');
-    expect(last.state.you).toBe(21);
+    const last = await humans[humanCount - 1].wait(m => m.type === 'state');
+    expect(last.state.you).toBe((humanCount - 1) * 3);
     for (const peer of humans) {
       const state = await peer.wait(m => m.type === 'state');
       peer.send({ type: 'synced', tick: state.state.tick });

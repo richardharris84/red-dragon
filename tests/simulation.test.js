@@ -111,6 +111,20 @@ describe('authoritative RTS', () => {
     expect(worker.carry).toBeNull();
     expect(worker.order).toBeNull();
   });
+  it('does not retarget a known but unreachable tree after delivering lumber', () => {
+    const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep');
+    const [tree, unreachable] = s.entities.filter(e => e.kind === 'lumber');
+    s.entities = s.entities.filter(e => e.kind !== 'lumber' || e === tree || e === unreachable);
+    unreachable.x = 1; unreachable.z = 1;
+    s.explored[0][cellIndex(unreachable.x, unreachable.z)] = 1;
+    worker.x = tree.x; worker.z = tree.z; tree.amount = 0.25;
+    expect(applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: tree.id }).ok).toBe(true);
+    stepGame(s);
+    worker.x = keep.x; worker.z = keep.z + 6;
+    run(s, 2);
+    expect(worker.carry).toBeNull();
+    expect(worker.order).toBeNull();
+  });
   it('reserves supply for queued troops and prevents duplicate heroes', () => {
     const s = createGame(slots()), keep = own(s, 'keep');
     expect(applyCommand(s, 0, { action: 'train', building: own(s, 'sanctuary').id, kind: 'hero' }).ok).toBe(false);
@@ -276,6 +290,25 @@ describe('authoritative RTS', () => {
     const army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker');
     expect(army.filter(e => e.baseReserve)).toHaveLength(2);
     expect(army.filter(e => e.order?.action === 'attackMove').length).toBeLessThanOrEqual(8);
+    expect(army.filter(e => e.baseReserve).every(e => e.order?.action !== 'attackMove')).toBe(true);
+  });
+  it('reassigns the base reserve after losses and new combat units', () => {
+    const players = slots();
+    players[0] = { ...players[0], controller: 'ai', difficulty: 'normal' };
+    const s = createGame(players);
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    for (let i = 0; i < 9; i++) spawnUnit(s, 0, 'guard', { x: 48 + i * 0.1, z: 20 });
+    s.tick = 19; stepGame(s);
+    let army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker' && e.hp > 0);
+    army.find(e => e.baseReserve).hp = 0;
+    stepGame(s);
+    army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker' && e.hp > 0);
+    expect(army.filter(e => e.baseReserve)).toHaveLength(Math.ceil(army.length * 0.2));
+    spawnUnit(s, 0, 'guard', { x: 48, z: 20 });
+    spawnUnit(s, 0, 'guard', { x: 48, z: 20 });
+    stepGame(s);
+    army = s.entities.filter(e => e.owner === 0 && e.type === 'unit' && e.kind !== 'worker' && e.hp > 0);
+    expect(army.filter(e => e.baseReserve)).toHaveLength(Math.ceil(army.length * 0.2));
     expect(army.filter(e => e.baseReserve).every(e => e.order?.action !== 'attackMove')).toBe(true);
   });
   it('lets Easy defend during its grace period without waiting for its next strategic decision', () => {
