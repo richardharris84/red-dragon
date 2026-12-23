@@ -627,7 +627,7 @@ export class Battlefield {
   }
   resize() {
     const { width, height } = this.container.getBoundingClientRect();
-    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(960 * 640 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
+    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(640 * 360 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
   }

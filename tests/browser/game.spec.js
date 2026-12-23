@@ -36,7 +36,7 @@ async function expectHeaderFits(page) {
 }
 async function expectLowGraphicsBudget(page) {
   const sample = await page.evaluate(() => window.redDragon.performance());
-  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(960 * 640);
+  expect(sample.drawingWidth * sample.drawingHeight).toBeLessThanOrEqual(640 * 360);
   expect(sample.pixelRatio).toBeLessThanOrEqual(1);
   console.log('Low graphics frame sample:', sample);
 }
