@@ -8,6 +8,7 @@
     "dev": "vite --host 127.0.0.1",
     "server": "node server/index.js",
     "backup": "node server/backup.js",
+    "prepare:josh": "node scripts/prepare-josh.js",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "lint": "eslint .",

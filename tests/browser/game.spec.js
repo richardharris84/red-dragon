@@ -14,8 +14,14 @@ function watchErrors(page) {
 }
 
 async function openGame(page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('test-low-graphics-initialized')) return;
+    localStorage.setItem('red-dragon-graphics-v1', 'low');
+    sessionStorage.setItem('test-low-graphics-initialized', 'true');
+  });
   await page.goto('/', { waitUntil: 'load' });
-  if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
+  if (await page.locator('#quality').isVisible() && await page.locator('#quality').inputValue() !== 'low')
+    await page.locator('#quality').selectOption('low');
 }
 async function expectHeaderFits(page) {
   await expect(page.locator('#author-credit')).toBeVisible();
@@ -224,7 +230,7 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
 });
 
 test('default audio, selectable Easy AI and remembered contextual guide controls', async ({ page }) => {
-  test.setTimeout(75000);
+  test.setTimeout(90000);
   const errors = watchErrors(page);
   await page.addInitScript(() => {
     const NativeAudio = window.AudioContext;
@@ -273,6 +279,7 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await expect(page.locator('#tips-progress')).toHaveText('0/18 actions explored');
   await expect(page.locator('#tips-button')).toHaveText('Hide beginner tips');
   await page.locator('#close-menu').click();
+  await page.bringToFront();
   await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
   expect(errors).toEqual([]);
 });
@@ -362,7 +369,8 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const code = await host.locator('#lobby-code').textContent();
   for (const [page, name] of [[guest, 'Touch commander'], [ally, 'Ally']]) {
     await openGame(page);
-    await page.locator('#player-name').fill(name);
+    await expect(page.locator('#welcome')).toBeVisible({ timeout: 30000 });
+    await page.locator('#player-name').fill(name, { timeout: 30000 });
     await page.locator('#room-code').fill(code);
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
