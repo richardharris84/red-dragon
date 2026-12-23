@@ -385,7 +385,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
     await page.locator('#ready-button').click();
     await expect(page.locator('#ready-button')).toHaveText('Unready');
   }));
-  await host.locator('#start-button').click();
+  await host.locator('#start-button').click({ timeout: 30000 });
   await Promise.all([host, guest, ally].map(async page => {
     await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
     await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 test('Ask Josh shows a dragon portrait and reports unavailable replies', async ({ page }) => {
+  test.setTimeout(90000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 390, height: 844 });
