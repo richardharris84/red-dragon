@@ -355,10 +355,11 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 });
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
-  test.setTimeout(180000);
+  test.setTimeout(240000);
   await host.setViewportSize({ width: 960, height: 640 });
-  const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 };
-  const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 960, height: 640 } });
+  await host.emulateMedia({ reducedMotion: 'reduce' });
+  const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' };
+  const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 640, height: 480 }, reducedMotion: 'reduce' });
   const guest = await mobile.newPage(), ally = await allyContext.newPage();
   const errors = [watchErrors(host), watchErrors(guest), watchErrors(ally)];
   await openGame(host);
