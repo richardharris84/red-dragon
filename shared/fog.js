@@ -1,7 +1,14 @@
 export function packFog(visible, explored) {
   const bytes = new Uint8Array(Math.ceil(visible.length / 4));
-  for (let i = 0; i < visible.length; i++)
+  let i = 0;
+  for (; i + 3 < visible.length; i += 4)
+    bytes[i >> 2] = (visible[i] ? 2 : explored[i] ? 1 : 0) |
+      ((visible[i + 1] ? 2 : explored[i + 1] ? 1 : 0) << 2) |
+      ((visible[i + 2] ? 2 : explored[i + 2] ? 1 : 0) << 4) |
+      ((visible[i + 3] ? 2 : explored[i + 3] ? 1 : 0) << 6);
+  for (; i < visible.length; i++)
     bytes[i >> 2] |= (visible[i] ? 2 : explored[i] ? 1 : 0) << ((i & 3) * 2);
+  if (typeof Buffer !== 'undefined') return Buffer.from(bytes.buffer).toString('base64');
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192)
     binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
