@@ -10,12 +10,13 @@ test('discovers and joins a password-protected island room without entering a co
   const guest = await guestContext.newPage();
   const errors = [];
   for (const page of [host, guest]) page.on('pageerror', error => errors.push(error.message));
-  await Promise.all([host.goto('/'), guest.goto('/')]);
+  await host.goto('/');
   await host.locator('#player-name').fill('Harbor Host');
   await host.locator('#room-name').fill('Dragon Harbor');
   await host.locator('#host-password').fill('swordfish');
   await host.locator('#create-button').click();
   await expect(host.locator('#lobby')).toBeVisible();
+  await guest.goto('/');
   await guest.locator('#player-name').fill('Guest Commander');
   await guest.locator('#refresh-rooms').click();
   const room = guest.locator('.room-choice', { hasText: 'Dragon Harbor' });

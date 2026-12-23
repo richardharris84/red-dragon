@@ -5,6 +5,7 @@ test('Ask Josh shows a dragon portrait and reports unavailable replies', async (
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   await page.goto('/');
   await page.locator('#ask-josh-button').click();
   await expect(page.locator('#josh')).toBeVisible();
