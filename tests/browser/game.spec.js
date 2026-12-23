@@ -14,8 +14,14 @@ function watchErrors(page) {
 }
 
 async function openGame(page) {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('test-low-graphics-initialized')) return;
+    localStorage.setItem('red-dragon-graphics-v1', 'low');
+    sessionStorage.setItem('test-low-graphics-initialized', 'true');
+  });
   await page.goto('/', { waitUntil: 'load' });
-  if (await page.locator('#quality').isVisible()) await page.locator('#quality').selectOption('low');
+  if (await page.locator('#quality').isVisible() && await page.locator('#quality').inputValue() !== 'low')
+    await page.locator('#quality').selectOption('low');
 }
 async function expectHeaderFits(page) {
   await expect(page.locator('#author-credit')).toBeVisible();
