@@ -20,7 +20,7 @@ export function createIslandLayout(humanCount, seed) {
     throw new RangeError('The island seed must be an unsigned 32-bit integer.');
 
   const positions = [];
-  if (humanCount === 8) {
+  if (humanCount >= 5) {
     for (let z = -1; z <= 1; z++)
       for (let x = -1; x <= 1; x++) positions.push({ x: x * SPACING, z: z * SPACING, empty: x === 0 && z === 0 });
   } else {
@@ -29,7 +29,6 @@ export function createIslandLayout(humanCount, seed) {
       const angle = -Math.PI / 2 + i * Math.PI * 2 / humanCount;
       positions.push({ x: Math.cos(angle) * radius, z: Math.sin(angle) * radius, empty: false });
     }
-    if (humanCount >= 6) positions.splice(4, 0, { x: 0, z: 0, empty: true });
   }
 
   const minX = Math.min(...positions.map(p => p.x)), minZ = Math.min(...positions.map(p => p.z));
@@ -45,7 +44,7 @@ export function createIslandLayout(humanCount, seed) {
   });
   const bridges = [];
   const connect = (a, b) => bridges.push({ from: a.id, to: b.id, width: BRIDGE_WIDTH });
-  if (humanCount === 8) {
+  if (humanCount >= 5) {
     for (let i = 0; i < islands.length; i++) {
       if (i % 3 < 2) connect(islands[i], islands[i + 1]);
       if (i < 6) connect(islands[i], islands[i + 3]);

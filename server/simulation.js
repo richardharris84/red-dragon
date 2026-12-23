@@ -70,7 +70,8 @@ export function createGame(slots, seed = 16427, options = {}) {
         throw new Error('Each participant must have a valid occupied island.');
       groups[slot.island].push(index);
     }
-    if (groups.some(group => group.length > 3 || group.filter(index => slots[index].controller === 'human').length !== 1))
+    if (groups.some(group => group.length > 3 ||
+        (group.length > 0 && group.filter(index => slots[index].controller === 'human').length !== 1)))
       throw new Error('Each occupied island needs one human and at most two computers.');
     starts = Array(slots.length); centers = Array(slots.length);
     groups.forEach((group, i) => group.forEach((player, site) => {

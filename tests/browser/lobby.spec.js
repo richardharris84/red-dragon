@@ -42,7 +42,7 @@ test('discovers and joins a password-protected island room without entering a co
     players: window.redDragon.state.players.length,
     islands: window.redDragon.state.map.islands.length,
   }));
-  expect(players).toEqual({ players: 6, islands: 2 });
+  expect(players).toEqual({ players: 4, islands: 2 });
   expect(errors).toEqual([]);
   await guestContext.close();
   await context.close();

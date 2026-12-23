@@ -29,7 +29,7 @@ The local defaults bind to loopback. A phone cannot reach your computer through 
 
 ## Modes and controls
 
-- Up to eight humans can join, each starting on a separate island with up to two configurable computers. Islands are joined by traversable bridges; six or more humans have an unoccupied central island, and eight use a 3×3 layout.
+- Up to eight humans can join, each starting on a separate island with one computer by default and an optional second. Five or more humans use a connected 3×3 layout with the center island blank; fewer use compact layouts.
 - The host assigns teams for free-for-all or alliances. Each slot has the same starting resources; there is no hidden handicap. Allied vision is shared; resources and control are not.
 - Destroy all of an opponent's buildings to eliminate them. The last surviving team wins.
 
@@ -134,7 +134,9 @@ Vercel is an optional frontend alternative, not required. Its current Functions 
 
 Run one server instance per SQLite disk. Save/protocol versions are checked; incompatible saves must be migrated or opened with a compatible release, not silently discarded. Maintenance can interrupt connections; reconnect/recovery is supported, not zero downtime.
 
-The island redesign retires version 1 matches: their records remain in SQLite, do not count against new-match capacity, and return a retirement notice on reconnect. The transactional schema migration retains the Josh archive. Before upgrading, stop the service and make a verified backup of the persistent database; deploy matching client and server versions together. The old server cannot open the migrated schema. For rollback, stop the service and preserve a separate copy of the migrated database before restoring the pre-upgrade backup; reconcile any newer Josh replies and other records from that copy before returning to service. Never reset or discard either database as a rollback shortcut.
+For isolated preview capacity checks, set `CAPACITY_METRICS=true` to log 30-second simulation-step p50/p95/maximum timings, active match and participant counts, process RSS, and Node's detected memory limit. Keep this disabled in production unless operationally needed.
+
+The island redesign deletes version 1 match records in its transactional schema migration; the complete `josh_messages` archive is retained. Before upgrading, stop the service and make an independently stored, verified backup of the persistent database, then test restoring it in isolation. Deploy matching client and server versions together. The old server cannot open the migrated schema. For rollback, stop the service and preserve a separate copy of the migrated database before restoring the pre-upgrade backup; reconcile any newer Josh replies from that copy before returning to service. Never reset or discard either database as a rollback shortcut.
 
 Server authority limits forged commands and hidden-information leaks, but cannot prevent collusion or all cheating. This release has no ranked matchmaking, accounts, naval gameplay, campaigns, native app package, or offline mode.
 

@@ -228,7 +228,7 @@ function receive(message) {
 function renderLobby() {
   $('lobby-code').textContent = room.roomName || 'Your company';
   if (room.multi) {
-    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has a separate island.`;
+    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island and one computer by default.`;
     const creator = room.you === room.creator;
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';

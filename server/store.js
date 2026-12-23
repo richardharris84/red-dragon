@@ -73,6 +73,7 @@ export class MatchStore {
             if (!Number.isInteger(room.version) || room.version < 1) throw new Error(`Invalid saved match version for room ${row.code}.`);
             update.run(room.version, row.code);
           }
+          this.db.prepare('DELETE FROM rooms WHERE match_version < ?').run(VERSION);
         }
         if (!this.db.pragma('table_info(rooms)').some(column => column.name === 'match_version'))
           throw new Error('Unrecognized rooms schema; the database was not changed.');

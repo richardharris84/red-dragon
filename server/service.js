@@ -1,4 +1,5 @@
 import { randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { VERSION, STEP } from '../shared/content.js';
 import { messageSchema } from '../shared/protocol.js';
@@ -12,12 +13,15 @@ const send = (socket, value) => { if (socket.readyState === 1) socket.send(JSON.
 const refuse = (socket, message, code) => send(socket, { type: 'error', message, code });
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true' } = {}) {
     this.store = store;
     this.rooms = new Map();
     this.sessions = new Map();
     this.passwordAttempts = new Map(); this.passwordWork = 0;
     this.heartbeatMs = heartbeatMs;
+    this.capacityMetrics = capacityMetrics;
+    this.stepSamples = [];
+    this.lastCapacityMetricAt = Date.now();
     if (autoTick) this.timer = setInterval(() => this.tick(), STEP * 1000);
     this.heartbeat = setInterval(() => {
       for (const [socket, session] of this.sessions) {
@@ -27,6 +31,29 @@ export class GameService {
         } else { session.alive = false; socket.ping(); }
       }
     }, heartbeatMs);
+  }
+  recordStepMetric(durationMs) {
+    if (!this.capacityMetrics) return;
+    this.stepSamples.push(durationMs);
+    const now = Date.now();
+    if (this.stepSamples.length < 1200 && now - this.lastCapacityMetricAt < 30_000) return;
+    const sorted = this.stepSamples.sort((a, b) => a - b);
+    const percentile = rank => sorted[Math.ceil(sorted.length * rank) - 1];
+    const active = [...this.rooms.values()].filter(runtime => runtime.data.status === 'running');
+    console.info('Capacity metric:', JSON.stringify({
+      samples: sorted.length,
+      stepMs: {
+        p50: percentile(0.5),
+        p95: percentile(0.95),
+        max: sorted.at(-1),
+      },
+      activeMatches: active.length,
+      participants: active.reduce((count, runtime) => count + runtime.data.game.players.length, 0),
+      rssBytes: process.memoryUsage().rss,
+      memoryLimitBytes: process.constrainedMemory?.() || null,
+    }));
+    this.stepSamples = [];
+    this.lastCapacityMetricAt = now;
   }
   attach(socket) {
     this.sessions.set(socket, { code: null, slot: -1, alive: true, synced: false, lastWindow: Date.now(), messages: 0 });
@@ -163,10 +190,12 @@ export class GameService {
             refuse(socket, 'All humans must be connected and ready.'); return;
           }
           const roster = [];
-          humans.forEach(({ slot, index }, island) => {
-            roster.push({ old: index, slot: { ...slot, island } });
-            for (const aiIndex of [8 + index * 2, 9 + index * 2])
-              if (room.slots[aiIndex].controller === 'ai') roster.push({ old: aiIndex, slot: { ...room.slots[aiIndex], island } });
+          humans.forEach(({ slot, index }, island) => roster.push({ old: index, slot: { ...slot, island } }));
+          const computers = humans.flatMap(({ index }) => [8 + index * 2, 9 + index * 2]
+            .filter(aiIndex => room.slots[aiIndex].controller === 'ai'));
+          computers.forEach((aiIndex, index) => {
+            const island = index % humans.length;
+            roster.push({ old: aiIndex, slot: { ...room.slots[aiIndex], island } });
           });
           if (new Set(roster.map(entry => entry.slot.team)).size < 2) { refuse(socket, 'At least two opposing alliances are required.'); return; }
           const game = createGame(roster.map(entry => entry.slot), randomBytes(4).readUInt32LE(), { multiIsland: true });
@@ -213,7 +242,7 @@ export class GameService {
       let code;
       do { code = randomBytes(3).toString('hex').toUpperCase(); } while (this.store.exists(code));
       const slots = Array.from({ length: message.multi ? 24 : 3 }, (_, i) => ({
-        controller: message.multi && i >= 8 ? 'ai' : 'open',
+        controller: message.multi && i >= 8 ? (i % 2 === 0 ? 'ai' : 'closed') : 'open',
         name: message.multi && i >= 8 ? `Computer ${i - 7}` : 'Open slot', hero: 'warden', difficulty: 'easy',
         team: message.multi ? i : message.mode === 'teams' ? (i === 0 ? 0 : 1) : i, ready: false, lastSeq: 0,
       }));
@@ -275,7 +304,9 @@ export class GameService {
       const room = runtime.data;
       if (room.status !== 'running' || this.paused(runtime)) continue;
       try {
+        const stepStarted = this.capacityMetrics ? performance.now() : null;
         stepGame(room.game);
+        if (stepStarted !== null) this.recordStepMetric(performance.now() - stepStarted);
         if (room.game.winner !== null) room.status = 'finished';
         const checkpoint = room.multi ? room.game.tick % 20 === 1 : room.game.tick % 20 === 0;
         if (checkpoint || room.status === 'finished') this.save(runtime);

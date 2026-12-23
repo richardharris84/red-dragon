@@ -35,6 +35,16 @@ describe('authoritative RTS', () => {
     expect(placementPreview('tower', { x: 0, z: 0 }, view)).toBe('invalid');
     expect(() => stepGame(s)).not.toThrow();
   });
+  it('leaves unassigned grid islands neutral when five humans use the 3x3 layout', () => {
+    const participants = Array.from({ length: 10 }, (_, i) => ({
+      name: `Player ${i}`, controller: i % 2 ? 'ai' : 'human',
+      hero: 'warden', team: i, island: Math.floor(i / 2),
+    }));
+    const s = createGame(participants, 42, { multiIsland: true });
+    expect(s.map.islands).toHaveLength(9);
+    expect(s.map.islands[4]).toMatchObject({ id: 5, empty: true, sites: [] });
+    expect(new Set(s.starts.map(start => JSON.stringify(start))).size).toBe(10);
+  });
   it('rejects invalid multi-island participant groupings', () => {
     const participants = [
       { name: 'One', controller: 'human', hero: 'warden', team: 0, island: 0 },

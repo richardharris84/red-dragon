@@ -8,9 +8,9 @@ describe('island layouts', () => {
     expect(map.width).toBeLessThanOrEqual(MAX_WORLD_SIZE);
     expect(map.height).toBeLessThanOrEqual(MAX_WORLD_SIZE);
     const occupied = map.islands.filter(island => !island.empty);
-    expect(occupied).toHaveLength(count);
-    expect(map.islands).toHaveLength(count + (count >= 6 ? 1 : 0));
-    if (count >= 6) expect(map.islands[4]).toMatchObject({ id: 5, empty: true, sites: [] });
+    expect(occupied).toHaveLength(count >= 5 ? 8 : count);
+    expect(map.islands).toHaveLength(count >= 5 ? 9 : count);
+    if (count >= 5) expect(map.islands[4]).toMatchObject({ id: 5, empty: true, sites: [] });
     for (const island of occupied) {
       expect(island.sites).toHaveLength(3);
       for (const site of island.sites) expect(islandLand(island, site.x, site.z)).toBe(true);
@@ -30,8 +30,8 @@ describe('island layouts', () => {
       expect(mapLand(map, (a.x + b.x) / 2, (a.z + b.z) / 2)).toBe(true);
     }
   });
-  it('uses a 3x3 grid with an empty center for eight humans', () => {
-    const map = createIslandLayout(8, 1);
+  it.each([5, 6, 7, 8])('uses a 3x3 grid with an empty center for %i humans', count => {
+    const map = createIslandLayout(count, 1);
     expect(new Set(map.islands.map(island => island.x)).size).toBe(3);
     expect(new Set(map.islands.map(island => island.z)).size).toBe(3);
     expect(map.islands[4].x).toBe(map.islands[1].x);

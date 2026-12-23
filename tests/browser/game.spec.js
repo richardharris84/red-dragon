@@ -51,6 +51,8 @@ async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate =
   if (mode === 'teams') for (const slot of [8, 9])
     await page.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
   if (normalSlot) {
+    await page.locator('[data-slot="9"][data-field="controller"]').selectOption('ai');
+    await page.waitForFunction(() => window.redDragon?.room?.slots[9]?.controller === 'ai');
     await expect(page.locator('[data-slot="9"][data-field="difficulty"]')).toHaveValue('easy');
     await page.locator('[data-slot="9"][data-field="difficulty"]').selectOption('normal');
     await expect(page.locator('[data-slot="9"][data-field="difficulty"]')).toHaveValue('normal');
@@ -376,16 +378,23 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
     await page.locator('#join-button').click();
     await expect(page.locator('#lobby')).toBeVisible();
   }
-  for (const slot of [1, 2]) await host.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
+  for (const slot of [1, 2]) {
+    await host.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
+    await host.waitForFunction(index => window.redDragon.room.slots[index].team === 1, slot);
+  }
   for (let island = 0; island < 3; island++) {
     await host.locator(`details[data-island="${island}"] summary`).click({ timeout: 30000 });
-    for (const slot of [8 + island * 2, 9 + island * 2])
-      await host.locator(`[data-slot="${slot}"][data-field="controller"]`).selectOption('closed');
+    const slot = 8 + island * 2, controller = host.locator(`[data-slot="${slot}"][data-field="controller"]`);
+    if (await controller.inputValue() !== 'closed') {
+      await controller.selectOption('closed');
+      await host.waitForFunction(index => window.redDragon.room.slots[index].controller === 'closed', slot);
+    }
   }
-  await Promise.all([host, guest, ally].map(async page => {
+  for (const [index, page] of [host, guest, ally].entries()) {
     await page.locator('#ready-button').click();
+    await page.waitForFunction(slot => window.redDragon.room.slots[slot].ready, index);
     await expect(page.locator('#ready-button')).toHaveText('Unready');
-  }));
+  }
   await host.locator('#start-button').click({ timeout: 30000 });
   await Promise.all([host, guest, ally].map(async page => {
     await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });

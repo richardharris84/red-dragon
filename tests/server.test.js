@@ -81,33 +81,38 @@ describe('durable authoritative sessions', () => {
     await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[2].ready);
     host.send({ type: 'start' });
     const initial = await guest.wait(m => m.type === 'state');
-    expect(initial.room.you).toBe(2);
-    expect(initial.state.players).toHaveLength(5);
+    expect(initial.room.you).toBe(1);
+    expect(initial.state.players).toHaveLength(4);
     expect(initial.state.map.islands).toHaveLength(2);
     const runtime = app.service.rooms.get(session.code);
     expect(runtime.data.game.players.filter(player => player.controller === 'human')).toHaveLength(2);
+    const aiIslandIds = runtime.data.game.players.flatMap((player, index) => player.controller === 'ai' ?
+      runtime.data.game.map.islands.filter(island => island.sites.some(site =>
+        site.x === runtime.data.game.starts[index].x && site.z === runtime.data.game.starts[index].z)).map(island => island.id) : []);
+    expect(aiIslandIds).toHaveLength(2);
+    expect(new Set(aiIslandIds).size).toBe(2);
     const lastCell = runtime.data.game.explored[0].length - 1;
     runtime.data.game.explored[0][lastCell] = 1;
     app.store.save(runtime.data);
     const row = app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get(session.code);
     const packed = JSON.parse(row.data);
     expect(packed.game.explored).toBeUndefined();
-    expect(packed.game.exploredPacked).toHaveLength(5);
+    expect(packed.game.exploredPacked).toHaveLength(4);
     expect(app.store.load(session.code).game.explored).toEqual(runtime.data.game.explored);
     packed.game.exploredPacked[0] = 'invalid';
     app.store.db.prepare('UPDATE rooms SET data = ? WHERE code = ?').run(JSON.stringify(packed), session.code);
     expect(() => app.store.load(session.code)).toThrow(/packed exploration/);
     app.store.db.prepare('UPDATE rooms SET data = ? WHERE code = ?').run(row.data, session.code);
-    const guestServerSocket = [...app.service.sessions].find(([, connection]) => connection.code === session.code && connection.slot === 2)[0];
+    const guestServerSocket = [...app.service.sessions].find(([, connection]) => connection.code === session.code && connection.slot === 1)[0];
     const closed = new Promise(resolve => guestServerSocket.once('close', resolve));
     guest.socket.close(); await closed;
     const returning = await client(app);
     returning.send({ type: 'resume', code: session.code, token: credentials.token });
     const restored = await returning.wait(m => m.type === 'state');
-    expect(restored.room.you).toBe(2);
-    expect(restored.state.you).toBe(2);
+    expect(restored.room.you).toBe(1);
+    expect(restored.state.you).toBe(1);
   });
-  it.each([6, 7, 8])('starts %i humans with two computers each and an empty center island', async humanCount => {
+  it.each([5, 6, 7, 8])('starts %i humans with one computer each on the 3x3 map', async humanCount => {
     const app = await server(), host = await client(app), humans = [host];
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Eight banners' });
     const session = await host.wait(m => m.type === 'session');
@@ -120,11 +125,11 @@ describe('durable authoritative sessions', () => {
     await host.wait(m => m.type === 'lobby' && m.room.slots.slice(0, humanCount).every(slot => slot.ready));
     host.send({ type: 'start' });
     const started = await host.wait(m => m.type === 'state');
-    expect(started.state.players).toHaveLength(humanCount * 3);
-    expect(started.state.map.islands).toHaveLength(humanCount + 1);
+    expect(started.state.players).toHaveLength(humanCount * 2);
+    expect(started.state.map.islands).toHaveLength(9);
     expect(started.state.map.islands[4].empty).toBe(true);
     const last = await humans[humanCount - 1].wait(m => m.type === 'state');
-    expect(last.state.you).toBe((humanCount - 1) * 3);
+    expect(last.state.you).toBe(humanCount - 1);
     for (const peer of humans) {
       const state = await peer.wait(m => m.type === 'state');
       peer.send({ type: 'synced', tick: state.state.tick });
@@ -133,6 +138,14 @@ describe('durable authoritative sessions', () => {
     for (let i = 0; i < 4; i++) app.service.tick();
     const updates = await Promise.all(humans.map(peer => peer.wait(m => m.type === 'state' && m.state.tick > 0)));
     expect(updates.every(update => update.state.tick <= 4)).toBe(true);
+  });
+  it('records simulation-step timings only when capacity metrics are enabled', async () => {
+    const app = await server({ capacityMetrics: true });
+    const { host } = await startSolo(app);
+    app.service.tick();
+    expect(app.service.stepSamples).toHaveLength(1);
+    expect(app.service.stepSamples[0]).toBeGreaterThanOrEqual(0);
+    host.socket.terminate();
   });
   it('lists persisted lobbies and verifies room passwords without exposing secrets', async () => {
     const app = await server();
@@ -313,26 +326,25 @@ describe('durable authoritative sessions', () => {
     expect(store.load('AAAAAA').code).toBe('AAAAAA');
     store.close();
   });
-  it('preserves and retires old matches without consuming capacity or deleting Josh replies', async () => {
+  it('deletes old matches while preserving Josh replies', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'red-dragon-migration-')); dirs.push(dir);
     const path = join(dir, 'matches.sqlite'), original = JSON.stringify({ version: 1, code: 'AAAAAA', secret: 'preserved' });
+    const current = JSON.stringify({ version: VERSION, code: 'BBBBBB' });
     const db = new Database(path);
     db.exec(`CREATE TABLE rooms (code TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE josh_messages (message TEXT PRIMARY KEY, word TEXT NOT NULL, art TEXT NOT NULL, created_at TEXT NOT NULL);
       PRAGMA user_version = 1;`);
     db.prepare('INSERT INTO rooms VALUES (?, ?, ?)').run('AAAAAA', original, 'old');
+    db.prepare('INSERT INTO rooms VALUES (?, ?, ?)').run('BBBBBB', current, 'old');
     db.prepare('INSERT INTO josh_messages VALUES (?, ?, ?, ?)').run('An old reply', 'old', 'dragon', 'old');
     db.close();
-    const app = await server({ database: path, maxRooms: 1 });
+    const app = await server({ database: path, maxRooms: 2 });
     expect(app.store.db.pragma('user_version', { simple: true })).toBe(2);
-    expect(app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get('AAAAAA').data).toBe(original);
+    expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM rooms').get().count).toBe(1);
+    expect(app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get('BBBBBB').data).toBe(current);
     expect(app.store.loadJosh('An old reply')).toMatchObject({ word: 'old', art: 'dragon' });
     expect(app.store.hasCapacity()).toBe(true);
-    expect(() => app.store.load('AAAAAA')).toThrow(/retired/);
-    expect(() => app.store.save({ version: VERSION, code: 'AAAAAA' })).toThrow(/retired/);
-    const guest = await client(app);
-    guest.send({ type: 'resume', code: 'AAAAAA', token: 'x'.repeat(64) });
-    await guest.wait(m => m.type === 'error' && m.code === 'RETIRED_MATCH');
+    expect(app.store.load('AAAAAA')).toBeNull();
     const { session } = await room(app);
     expect(session.code).not.toBe('AAAAAA');
   });
