@@ -359,11 +359,13 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
   test.setTimeout(240000);
+  host.setDefaultTimeout(30000);
   await host.setViewportSize({ width: 960, height: 640 });
   await host.emulateMedia({ reducedMotion: 'reduce' });
   const mobileOptions = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' };
   const mobile = await browser.newContext(mobileOptions), allyContext = await browser.newContext({ viewport: { width: 640, height: 480 }, reducedMotion: 'reduce' });
   const guest = await mobile.newPage(), ally = await allyContext.newPage();
+  guest.setDefaultTimeout(30000); ally.setDefaultTimeout(30000);
   const errors = [watchErrors(host), watchErrors(guest), watchErrors(ally)];
   await openGame(host);
   await host.locator('#player-name').fill('Host');
@@ -414,6 +416,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   const pausedTick = await host.evaluate(() => window.redDragon.state.tick);
   const returning = await browser.newContext({ ...mobileOptions, storageState });
   const rejoined = await returning.newPage();
+  rejoined.setDefaultTimeout(30000);
   errors.push(watchErrors(rejoined));
   await openGame(rejoined);
   await rejoined.locator('#resume-button').tap();
