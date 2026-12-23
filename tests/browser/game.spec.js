@@ -244,9 +244,9 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await createSolo(page, 'ffa', true);
   expect(await page.evaluate(() => window.redDragon.room.slots.slice(1).map(slot => slot.difficulty))).toEqual(['easy', 'normal']);
   await expect.poll(() => page.evaluate(() => window.testAudioContexts.map(context => context.state))).toEqual(['running']);
+  await expect.poll(() => page.evaluate(() => window.testAudioSources.filter(source => source.loop).length)).toBe(3);
   const loops = await page.evaluate(() => window.testAudioSources.filter(source => source.loop).map(source => source.buffer.duration));
-  expect(loops).toHaveLength(2);
-  expect(loops.some(duration => duration > 20)).toBe(true);
+  expect(loops.filter(duration => duration > 20)).toHaveLength(2);
   await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('#tip-text')).toContainText('Select one of your workers');
   expect(await page.locator('#tip-text').evaluate(element => {
