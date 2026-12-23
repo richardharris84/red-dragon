@@ -7,8 +7,8 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) });
   vi.stubGlobal('document', { hidden: false });
   context = {
-    state: 'suspended', sampleRate: 10, destination: {},
-    createGain: () => ({ gain: { value: 0 }, connect: vi.fn() }),
+    state: 'suspended', sampleRate: 10, currentTime: 0, destination: {},
+    createGain: () => ({ gain: { value: 0, cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() }, connect: vi.fn() }),
     createBuffer: vi.fn((channels, length, sampleRate) => {
       const samples = new Float32Array(length);
       return { sampleRate, duration: length / sampleRate, getChannelData: () => samples };
@@ -50,20 +50,51 @@ describe('default sound and sea ambience', () => {
     expect(context.state).toBe('running');
     expect(context.createBufferSource).toHaveBeenCalledTimes(2);
   });
-  it('produces a finite non-silent score without clipping or a discontinuous loop seam', async () => {
-    context.sampleRate = 22050;
-    await new Soundscape(error).unlock();
+  it('produces a finite non-silent intro score without clipping or a discontinuous loop seam', async () => {
+    context.sampleRate = 8000;
+    const sound = new Soundscape(error);
+    await sound.unlock();
     const music = context.createBufferSource.mock.results[1].value.buffer;
     const samples = music.getChannelData(0);
     let peak = 0, energy = 0, seamPeak = 0, finite = true;
     for (const sample of samples) { finite &&= Number.isFinite(sample); peak = Math.max(peak, Math.abs(sample)); energy += sample * sample; }
-    for (let i = 0; i < 100; i++) seamPeak = Math.max(seamPeak, Math.abs(samples[i]), Math.abs(samples[samples.length - 1 - i]));
+    const seamSamples = Math.ceil(music.sampleRate * 0.005);
+    for (let i = 0; i < seamSamples; i++) seamPeak = Math.max(seamPeak, Math.abs(samples[i]), Math.abs(samples[samples.length - 1 - i]));
     expect(finite).toBe(true);
     expect(peak).toBeLessThan(1);
     expect(Math.sqrt(energy / samples.length)).toBeGreaterThan(0.03);
     expect(seamPeak).toBeLessThan(0.06);
     expect(music.duration).toBeGreaterThan(20);
     expect(samples.byteLength).toBeLessThan(2500000);
+  });
+  it('crossfades distinct intro and battle scores and reuses both when returning to the intro', async () => {
+    const sound = new Soundscape(error);
+    await sound.unlock();
+    const intro = sound.tracks.get('intro');
+    await sound.setInMatch(true);
+    const battle = sound.tracks.get('battle');
+    expect(context.createBufferSource).toHaveBeenCalledTimes(3);
+    const buffers = context.createBufferSource.mock.results.slice(1).map(result => result.value.buffer);
+    expect(buffers[0].duration).not.toBe(buffers[1].duration);
+    expect(intro.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, 0.12);
+    expect(battle.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.28, 0, 0.12);
+    await sound.setInMatch(false);
+    expect(intro.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.28, 0, 0.12);
+    expect(battle.gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, 0.12);
+    expect(context.createBufferSource).toHaveBeenCalledTimes(3);
+    expect(Audio).toHaveBeenCalledTimes(1);
+  });
+  it('uses the latest screen during pending composition without duplicate tracks or unmuting', async () => {
+    context.sampleRate = 10;
+    const sound = new Soundscape(error);
+    const activation = sound.unlock(), battle = sound.setInMatch(true), intro = sound.setInMatch(false);
+    await sound.toggle();
+    await Promise.all([activation, battle, intro]);
+    expect(context.createBufferSource).toHaveBeenCalledTimes(3);
+    expect(sound.tracks.get('intro').gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0.28, 0, 0.12);
+    expect(sound.tracks.get('battle').gain.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, 0.12);
+    expect(sound.enabled).toBe(false);
+    expect(context.state).toBe('suspended');
   });
   it('remembers mute and does not unlock it on a later interaction or foreground', async () => {
     const sound = new Soundscape(error);

@@ -108,10 +108,12 @@ function receive(message) {
     $('forget-button').hidden = true; $('touch-controls').hidden = true;
     document.body.classList.remove('in-match'); setMode(null); input.reset();
     scene.reset();
+    sound.setInMatch(false).catch(error => toast(`Music unavailable: ${error.message}. Retry from Menu.`));
     if (message.message) toast(message.message);
     return;
   }
   if (message.type !== 'lobby' && message.type !== 'state') return;
+  sound.setInMatch(message.type === 'state').catch(error => toast(`Music unavailable: ${error.message}. Retry from Menu.`));
   room = message.room;
   const commanderName = room.slots[room.you].name;
   if ($('player-name').value !== commanderName) { $('player-name').value = commanderName; rememberCommanderName(commanderName); }

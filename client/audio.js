@@ -1,5 +1,53 @@
 const STORAGE = 'red-dragon-audio-v1';
 
+async function introMusic(context) {
+  const rate = Math.min(context.sampleRate, 22050), beat = 60 / 80;
+  const buffer = context.createBuffer(1, Math.ceil(32 * beat * rate), rate), samples = buffer.getChannelData(0);
+  const note = (midi, at, beats, level, voice) => {
+    const frequency = 440 * 2 ** ((midi - 69) / 12), duration = beats * beat, start = Math.round(at * beat * rate);
+    for (let i = 0; i < Math.min(Math.ceil(duration * rate), samples.length - start); i++) {
+      const time = i / rate, phase = 2 * Math.PI * frequency * time;
+      const envelope = Math.max(0, Math.min(1, time / (voice === 'choir' ? 0.1 : 0.008), (duration - time) / 0.08));
+      const tone = voice === 'piano' ? (Math.sin(phase) + 0.3 * Math.sin(phase * 2) + 0.12 * Math.sin(phase * 3)) * Math.exp(-time * 3.5) :
+        voice === 'choir' ? (Math.sin(phase * 0.998) + Math.sin(phase * 1.002) + 0.3 * Math.sin(phase * 3)) * 0.5 :
+          Math.sin(phase) + 0.12 * Math.sin(phase * 2);
+      samples[start + i] += tone * envelope * level;
+    }
+  };
+  const drum = (kind, at) => {
+    const duration = kind === 'kick' ? 0.45 : kind === 'snare' ? 0.2 : 0.065, start = Math.round(at * beat * rate);
+    for (let i = 0; i < Math.min(Math.ceil(duration * rate), samples.length - start); i++) {
+      const time = i / rate, noise = Math.sin(i * 12.9898 + at) * Math.sin(i * 78.233 + at * 2);
+      const tone = kind === 'kick' ? Math.sin(2 * Math.PI * (44 * time + 3.8 * (1 - Math.exp(-time * 32)))) :
+        kind === 'snare' ? noise * 0.8 + Math.sin(2 * Math.PI * 180 * time) * 0.2 : noise;
+      const decay = kind === 'kick' ? 12 : kind === 'snare' ? 24 : 70;
+      const level = kind === 'kick' ? 0.48 : kind === 'snare' ? 0.32 : 0.075;
+      samples[start + i] += tone * Math.min(1, time / 0.003) * Math.exp(-time * decay) * level;
+    }
+  };
+  const chords = [[50, 53, 57], [50, 53, 57], [46, 50, 53], [43, 46, 50],
+    [50, 53, 57], [53, 57, 60], [46, 50, 53], [45, 49, 52]];
+  const accents = [69, 65, 70, 67, 72, 69, 65, 73];
+  for (const [bar, chord] of chords.entries()) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const at = bar * 4;
+    for (const step of [0, 1.5, 2.75]) chord.forEach(pitch => note(pitch, at + step, 0.8, 0.065, 'piano'));
+    for (const step of [0, 2]) chord.forEach(pitch => note(pitch + 12, at + step, 1.7, 0.04, 'choir'));
+    note(accents[bar], at + 3.5, 0.45, 0.065, 'piano');
+    for (const step of [0, 1.75, 2.5]) {
+      note(chord[0] - 24, at + step, 0.9, 0.19, 'bass');
+      drum('kick', at + step);
+    }
+    for (const step of [1, 3]) drum('snare', at + step);
+    for (let step = 0; step < 8; step++) drum('hat', at + step / 2 + (step % 2 ? 0.06 : 0));
+  }
+  for (let i = 0; i < samples.length; i++) {
+    const edge = Math.min(1, i / (rate * 0.1), (samples.length - 1 - i) / (rate * 0.1));
+    samples[i] = Math.tanh(samples[i]) * 0.85 * edge;
+  }
+  return buffer;
+}
+
 async function heroicMusic(context) {
   const rate = Math.min(context.sampleRate, 22050), beat = 60 / 84;
   const buffer = context.createBuffer(1, Math.ceil(32 * beat * rate), rate), samples = buffer.getChannelData(0);
@@ -40,6 +88,8 @@ export class Soundscape {
   constructor(onError) {
     this.onError = onError;
     this.enabled = true;
+    this.musicMode = 'intro';
+    this.tracks = new Map();
     try {
       const saved = localStorage.getItem(STORAGE);
       if (saved !== null && !['true', 'false'].includes(saved)) throw new Error('Invalid audio preference.');
@@ -58,6 +108,12 @@ export class Soundscape {
     await this.sync();
     return this.enabled;
   }
+  async setInMatch(inMatch) {
+    const mode = inMatch ? 'battle' : 'intro';
+    if (mode === this.musicMode) return;
+    this.musicMode = mode;
+    if (this.context) await this.sync();
+  }
   async sync() {
     if (this.enabled && !this.context) {
       const Audio = window.AudioContext || window.webkitAudioContext;
@@ -71,16 +127,27 @@ export class Soundscape {
       const ocean = this.context.createBufferSource(), filter = this.context.createBiquadFilter();
       ocean.buffer = buffer; ocean.loop = true; filter.type = 'lowpass'; filter.frequency.value = 380;
       ocean.connect(filter); filter.connect(this.master); ocean.start();
-      this.musicReady = heroicMusic(this.context).then(buffer => {
-        const music = this.context.createBufferSource(), musicGain = this.context.createGain();
-        music.buffer = buffer; music.loop = true; musicGain.gain.value = 0.28;
-        music.connect(musicGain); musicGain.connect(this.master); music.start();
-      });
     }
     if (!this.context) return;
+    const mode = this.musicMode;
+    if (this.enabled && !this.tracks.has(mode)) {
+      const gain = this.context.createGain();
+      gain.gain.value = 0; gain.connect(this.master);
+      const track = { gain, ready: null };
+      this.tracks.set(mode, track);
+      track.ready = (mode === 'intro' ? introMusic : heroicMusic)(this.context).then(buffer => {
+        const music = this.context.createBufferSource();
+        music.buffer = buffer; music.loop = true;
+        music.connect(gain); music.start();
+      });
+    }
     const running = this.enabled && !document.hidden;
     if (running) await this.context.resume(); else await this.context.suspend();
-    await this.musicReady;
+    await this.tracks.get(mode)?.ready;
+    for (const [mode, track] of this.tracks) {
+      track.gain.gain.cancelScheduledValues(this.context.currentTime);
+      track.gain.gain.setTargetAtTime(mode === this.musicMode ? 0.28 : 0, this.context.currentTime, 0.12);
+    }
     if (running !== (this.enabled && !document.hidden)) await this.sync();
   }
   play(kind) {
