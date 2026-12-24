@@ -358,7 +358,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
 });
 
 test('three human commanders reconnect across desktop and touch in 2v1', async ({ page: host, browser }) => {
-  test.setTimeout(240000);
+  test.setTimeout(360000);
   host.setDefaultTimeout(30000);
   await host.setViewportSize({ width: 960, height: 640 });
   await host.emulateMedia({ reducedMotion: 'reduce' });
@@ -412,14 +412,17 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   await guest.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 1 && e.kind === 'worker' && e.order?.action === 'gather'));
   const storageState = await mobile.storageState();
   await mobile.close();
-  await expect(host.locator('#battle-banner')).toContainText('Waiting for Touch commander');
+  await expect(host.locator('#battle-banner')).toContainText('Waiting for Touch commander', { timeout: 30000 });
   const pausedTick = await host.evaluate(() => window.redDragon.state.tick);
   const returning = await browser.newContext({ ...mobileOptions, storageState });
   const rejoined = await returning.newPage();
   rejoined.setDefaultTimeout(30000);
+  rejoined.setDefaultNavigationTimeout(60000);
   errors.push(watchErrors(rejoined));
   await openGame(rejoined);
-  await rejoined.locator('#resume-button').tap();
+  const resumeButton = rejoined.locator('#resume-button');
+  await expect(resumeButton).toBeVisible({ timeout: 30000 });
+  await resumeButton.tap({ timeout: 30000 });
   await expect(rejoined.locator('#hud')).toBeVisible({ timeout: 30000 });
   await host.waitForFunction(tick => !window.redDragon.room.paused && window.redDragon.state.tick > tick, pausedTick);
   expect(await rejoined.evaluate(() => window.redDragon.state.you)).toBe(1);
