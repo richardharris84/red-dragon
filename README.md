@@ -21,7 +21,7 @@ In another terminal:
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, configure or close the two computer slots associated with each human, and set alliances. When all joined humans are ready, the host can select **Set sail**; open slots need not be filled.
+Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, set human alliances and choose one or two computer opponents per human. When all joined humans are ready, the host can select **Set sail**; open slots need not be filled. Existing lobbies created before the ratio setting require the host to choose a ratio before starting.
 
 Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
 
@@ -29,7 +29,7 @@ The local defaults bind to loopback. A phone cannot reach your computer through 
 
 ## Modes and controls
 
-- Up to eight humans can join, each starting on a separate island with one computer by default and an optional second. Five or more humans use a connected 3×3 layout with the center island blank; fewer use compact layouts.
+- Up to eight humans can join, each starting on a separate island with one computer opponent by default, or two if the host chooses 1 Human : 2 Computers. Five or more humans use a connected 3×3 layout with the center island blank; fewer use compact layouts.
 - The host assigns teams for free-for-all or alliances. Each slot has the same starting resources; there is no hidden handicap. Allied vision is shared; resources and control are not.
 - Destroy all of an opponent's buildings to eliminate them. The last surviving team wins.
 
@@ -68,7 +68,7 @@ Original synthesized music, sound cues and sea ambience are enabled by default. 
 
 The top navigation credits **Built by Richard Harris**, linking to [his GitHub profile](https://github.com/richardharris84) in a new tab without leaving the match.
 
-New computer slots default to **Easy**, selectable per AI slot by the room creator. Easy deals half damage, plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap** or resource bonus. **Normal** plans every two seconds, and saved rooms/matches without a difficulty setting remain Normal. The selected difficulty applies to allied AI too, not human opponents.
+Computer opponents in island rooms use **Easy** and the default hero. Each computer has its own alliance, opposing all humans and other computers. Easy deals half damage, plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap** or resource bonus. In legacy three-slot rooms, the creator can still select **Normal**, which plans every two seconds; saved slots without a difficulty setting remain Normal.
 
 Computer players reserve at least 20% of their combat units, including heroes, near their own base; the reserve can defend against nearby threats. The reserve is rounded up and reassigned as armies change.
 

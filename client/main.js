@@ -342,8 +342,12 @@ function renderLobby() {
   $('queue-status').hidden = !room.queuePosition;
   $('queue-status').textContent = room.queuePosition ? `Waiting for a match slot · position ${room.queuePosition}. Wait time varies.` : '';
   $('cancel-queue').hidden = !room.queuePosition || room.you !== room.creator;
+  const ratioSupported = room.multi && connection.features.includes('computer-ratio');
+  $('computer-ratio-label').hidden = !ratioSupported;
+  $('computer-ratio').disabled = room.you !== room.creator;
+  $('computer-ratio').value = String(room.computersPerHuman ?? '');
   if (room.multi) {
-    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island and one computer by default. The host can assign alliances for human and computer players.`;
+    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
     const creator = room.you === room.creator;
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
@@ -370,7 +374,7 @@ function renderLobby() {
     template.innerHTML = Array.from({ length: 8 }, (_, island) => `
       <section class="island-slot"><h3>Island ${island + 1}</h3>
         ${slotCard(island, 'HUMAN')}
-        ${room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
+        ${!ratioSupported && room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
       </section>`).join('');
     const container = $('slots');
     if (!container.firstElementChild?.classList.contains('island-slot')) container.replaceChildren(template.content);
@@ -414,6 +418,7 @@ function renderLobby() {
   $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
   $('start-button').hidden = !creator || Boolean(room.queuePosition);
 }
+$('computer-ratio').addEventListener('change', event => connection.send({ type: 'computerRatio', computersPerHuman: Number(event.target.value) }));
 $('slots').addEventListener('change', event => {
   const element = event.target, index = Number(element.dataset.slot), field = element.dataset.field;
   const slot = room.slots[index];

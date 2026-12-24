@@ -117,11 +117,8 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
         peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
         await peer.wait('session');
       }
-      for (let i = 0; i < humansPerMatch; i++) {
-        const slot = 9 + i * 2;
-        host.send({ type: 'configure', slot, controller: 'ai', hero: 'warden', team: slot });
-        await host.wait('lobby', message => message.room.slots[slot].controller === 'ai');
-      }
+      host.send({ type: 'computerRatio', computersPerHuman: 2 });
+      await host.wait('lobby', message => message.room.computersPerHuman === 2);
       for (const peer of members) peer.send({ type: 'ready', ready: true });
       await host.wait('lobby', message => message.room.slots.slice(0, humansPerMatch).every(slot => slot.ready));
       host.send({ type: 'start' });

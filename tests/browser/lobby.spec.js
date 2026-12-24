@@ -36,6 +36,10 @@ test('places chat at the top right of the mobile war room', async ({ page }) => 
   await page.locator('#room-name').fill('Mobile war room');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
+  await expect(page.locator('#computer-ratio')).toHaveValue('1');
+  await page.locator('#computer-ratio').selectOption('2');
+  await expect.poll(() => page.evaluate(() => window.redDragon.room.computersPerHuman)).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.locator('#chat-toggle')).toHaveText('🗣️ Chat');
   expect(await page.evaluate(() => {
     const button = document.querySelector('#chat-toggle').getBoundingClientRect();
@@ -78,6 +82,13 @@ test('discovers and joins a password-protected island room without entering a co
   await guest.locator('#join-password').fill('swordfish');
   await guest.locator('#join-button').click();
   await expect(guest.locator('#lobby')).toBeVisible();
+  await expect(host.locator('#computer-ratio')).toHaveValue('1');
+  await expect(guest.locator('#computer-ratio')).toBeDisabled();
+  await expect(host.locator('details[data-island]')).toHaveCount(0);
+  await host.locator('#computer-ratio').selectOption('2');
+  await expect(guest.locator('#computer-ratio')).toHaveValue('2');
+  await host.locator('#computer-ratio').selectOption('1');
+  await expect(guest.locator('#computer-ratio')).toHaveValue('1');
   await expect(guest.locator('[data-slot="1"][data-field="team"]')).toBeDisabled();
   await host.locator('[data-slot="1"][data-field="team"]').selectOption('0');
   await expect(guest.locator('[data-slot="1"][data-field="team"]')).toHaveValue('0');
@@ -98,12 +109,10 @@ test('discovers and joins a password-protected island room without entering a co
   await expect(guest.locator('#chat-log b')).toHaveCount(0);
   await guest.locator('#chat-message').press('Escape');
   await host.locator('#chat-message').press('Escape');
-  await host.locator('details[data-island="0"] summary').click();
-  await host.evaluate(() => { window.originalLobbySummary = document.querySelector('details[data-island="0"] summary'); });
+  await host.evaluate(() => { window.originalRatioControl = document.querySelector('#computer-ratio'); });
   await guest.locator('#ready-button').click();
   await expect(host.locator('[data-slot="1"][data-field="controller"]').locator('..').locator('..').locator('.slot-status')).toContainText('Ready');
-  expect(await host.evaluate(() => window.originalLobbySummary === document.querySelector('details[data-island="0"] summary'))).toBe(true);
-  await expect(host.locator('details[data-island="0"]')).toHaveAttribute('open', '');
+  expect(await host.evaluate(() => window.originalRatioControl === document.querySelector('#computer-ratio'))).toBe(true);
   await host.locator('#ready-button').click();
   await expect(host.locator('#ready-button')).toHaveText('Unready');
   await expect(guest.locator('#ready-button')).toHaveText('Unready');

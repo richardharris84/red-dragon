@@ -157,8 +157,6 @@ describe('durable authoritative sessions', () => {
     const session = await host.wait(m => m.type === 'session');
     host.send({ type: 'configure', slot: 1, controller: 'closed', hero: 'warden', team: 1 });
     await host.wait(m => m.type === 'lobby' && m.room.slots[1].controller === 'closed');
-    host.send({ type: 'configure', slot: 9, controller: 'closed', hero: 'warden', team: 9 });
-    await host.wait(m => m.type === 'lobby' && m.room.slots[9].controller === 'closed');
     const guest = await client(app);
     guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
     const credentials = await guest.wait(m => m.type === 'session');
@@ -199,7 +197,7 @@ describe('durable authoritative sessions', () => {
     expect(restored.room.you).toBe(1);
     expect(restored.state.you).toBe(1);
   });
-  it.each([5, 6, 7, 8])('starts %i humans with one computer each on the 3x3 map', async humanCount => {
+  it.each([[5, 1], [6, 1], [7, 1], [8, 1], [8, 2]])('starts %i humans with %i computers each on the 3x3 map', async (humanCount, computersPerHuman) => {
     const app = await server(), host = await client(app), humans = [host];
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Eight banners' });
     const session = await host.wait(m => m.type === 'session');
@@ -208,11 +206,15 @@ describe('durable authoritative sessions', () => {
       peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
       expect((await peer.wait(m => m.type === 'session')).slot).toBe(i);
     }
+    if (computersPerHuman === 2) {
+      host.send({ type: 'computerRatio', computersPerHuman });
+      await host.wait(m => m.type === 'lobby' && m.room.computersPerHuman === computersPerHuman);
+    }
     for (const peer of humans) peer.send({ type: 'ready', ready: true });
     await host.wait(m => m.type === 'lobby' && m.room.slots.slice(0, humanCount).every(slot => slot.ready));
     host.send({ type: 'start' });
     const started = await host.wait(m => m.type === 'state');
-    expect(started.state.players).toHaveLength(humanCount * 2);
+    expect(started.state.players).toHaveLength(humanCount * (1 + computersPerHuman));
     expect(started.state.map.islands).toHaveLength(9);
     expect(started.state.map.islands[4].empty).toBe(true);
     const last = await humans[humanCount - 1].wait(m => m.type === 'state');
@@ -226,22 +228,80 @@ describe('durable authoritative sessions', () => {
     const updates = await Promise.all(humans.map(peer => peer.wait(m => m.type === 'state' && m.state.tick > 0)));
     expect(updates.every(update => update.state.tick <= 4)).toBe(true);
   });
-  it('keeps both optional computers on their assigned human island', async () => {
+  it('keeps two computers per human on their assigned islands', async () => {
     const app = await server(), host = await client(app);
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
     const session = await host.wait(m => m.type === 'session');
     const guest = await client(app);
     guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
     await guest.wait(m => m.type === 'session');
-    host.send({ type: 'configure', slot: 9, controller: 'ai', hero: 'warden', team: 9 });
-    await host.wait(m => m.type === 'lobby' && m.room.slots[9].controller === 'ai');
+    host.send({ type: 'computerRatio', computersPerHuman: 2 });
+    await host.wait(m => m.type === 'lobby' && m.room.computersPerHuman === 2);
     host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
     await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
     host.send({ type: 'start' }); await host.wait(m => m.type === 'state');
     const game = app.service.rooms.get(session.code).data.game;
     const islandOf = start => game.map.islands.find(island => island.sites.some(site => site.x === start.x && site.z === start.z)).id;
     const islands = game.starts.map(islandOf);
-    expect(islands.slice(2)).toEqual([islands[0], islands[0], islands[1]]);
+    expect(islands.slice(2)).toEqual([islands[0], islands[0], islands[1], islands[1]]);
+  });
+  it('restricts and persists the ratio, resets readiness, and makes computers opponents', async () => {
+    const app = await server(), host = await client(app), guest = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    expect((await host.wait(m => m.type === 'lobby')).room.computersPerHuman).toBe(1);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.type === 'session');
+    guest.send({ type: 'computerRatio', computersPerHuman: 2 });
+    await guest.wait(m => m.type === 'error' && m.message.includes('creator'));
+    host.send({ type: 'computerRatio', computersPerHuman: 3 });
+    await host.wait(m => m.type === 'error' && m.message.includes('Invalid message'));
+    host.send({ type: 'configure', slot: 9, controller: 'ai', hero: 'warden', team: 9 });
+    await host.wait(m => m.type === 'error' && m.message.includes('computer ratio'));
+    host.send({ type: 'configure', slot: 0, controller: 'human', hero: 'warden', team: 8 });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].team === 8);
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'computerRatio', computersPerHuman: 2 });
+    const lobby = await guest.wait(m => m.type === 'lobby' && m.room.computersPerHuman === 2);
+    expect(lobby.room.slots.slice(0, 2).every(slot => !slot.ready)).toBe(true);
+    expect(app.store.load(session.code).computersPerHuman).toBe(2);
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.computersPerHuman === 2 && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'start' });
+    const state = await host.wait(m => m.type === 'state');
+    expect(state.state.players).toHaveLength(6);
+    const players = app.service.rooms.get(session.code).data.game.players;
+    expect(players.slice(2).every(player => player.difficulty === 'easy' && ![8, 1].includes(player.team))).toBe(true);
+    expect(new Set(players.slice(2).map(player => player.team)).size).toBe(4);
+  });
+  it('requires an explicit ratio for older saved island lobbies', async () => {
+    const app = await server(), host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    delete app.service.rooms.get(session.code).data.computersPerHuman;
+    host.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready);
+    host.send({ type: 'start' });
+    await host.wait(m => m.type === 'error' && m.message.includes('choose a human-to-computer ratio'));
+    host.send({ type: 'computerRatio', computersPerHuman: 1 });
+    await host.wait(m => m.type === 'lobby' && m.room.computersPerHuman === 1 && !m.room.slots[0].ready);
+  });
+  it('cancels a queued start when the host changes the computer ratio', async () => {
+    const app = await server();
+    await startSolo(app);
+    const host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    await host.wait(m => m.type === 'session');
+    host.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready);
+    host.send({ type: 'start' });
+    await host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
+    host.send({ type: 'computerRatio', computersPerHuman: 2 });
+    const lobby = await host.wait(m => m.type === 'lobby' && m.room.computersPerHuman === 2);
+    expect(lobby.room.queuePosition).toBe(0);
+    expect(lobby.room.slots[0].ready).toBe(false);
+    expect(app.service.queue).toEqual([]);
   });
   it('measures all active matches and synchronous tick work when capacity metrics are enabled', async () => {
     const app = await server({ capacityMetrics: true, activeMatchLimit: 2 });
