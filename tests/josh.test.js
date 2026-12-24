@@ -30,7 +30,7 @@ const request = (url, body, extra = {}) => fetch(url, {
 describe('Josh and original cowsay', () => {
   it('preserves requested words, Unicode and long words in actual cowsay output within ten seconds', async () => {
     const questions = ['How do I gather gold?', 'Tell me about dragons', 'Why is victory hard?', 'café', 'a'.repeat(240)];
-    const replies = questions.map(joshReply), start = performance.now();
+    const replies = questions.map(question => joshReply(question)), start = performance.now();
     const art = await renderDragon(replies.map(reply => reply.message).join('\n'), AbortSignal.timeout(8000));
     for (const [i, reply] of replies.entries()) {
       expect(questions[i]).toContain(reply.word);
@@ -42,6 +42,18 @@ describe('Josh and original cowsay', () => {
   });
   it.each(['', '???', '\u001b[31mhello', 'a'.repeat(241), null])('rejects invalid questions: %s', question => {
     expect(() => joshReply(question)).toThrow();
+  });
+  it('uses relevant unseen answers first, then all other answers before repeating', () => {
+    const seen = [], messages = new Set();
+    for (let i = 0; i < 100; i++) {
+      const reply = joshReply('gold', seen);
+      expect(messages.has(displayJoshReply(reply))).toBe(false);
+      if (i < 10) expect(reply.adviceId).toBeLessThan(10);
+      messages.add(displayJoshReply(reply)); seen.push(reply.adviceId);
+    }
+    expect(messages.size).toBe(100);
+    expect(seen).toContain(joshReply('gold', seen).adviceId);
+    expect(() => joshReply('gold', [1000])).toThrow('history');
   });
   it('serves real dragon output with exact-origin CORS and rejects oversized or disallowed requests', async () => {
     const url = await endpoint();
@@ -105,18 +117,18 @@ describe('Josh and original cowsay', () => {
   });
 });
 describe('Josh client deadline', () => {
-  it('removes the wrapper without losing the requested word or changing the archived message', () => {
+  it('removes the keyword wrapper without changing the archived message', () => {
     const reply = { word: 'gold', message: 'About "gold": Protect your workers.' };
-    expect(displayJoshReply(reply)).toBe('gold: Protect your workers.');
+    expect(displayJoshReply(reply)).toBe('Protect your workers.');
     expect(reply.message).toBe('About "gold": Protect your workers.');
     expect(displayJoshReply({ word: 'gold', message: 'About "gold": Guard your gold.' })).toBe('Guard your gold.');
   });
   it('uses the game server over HTTPS and surfaces rejected or incomplete replies', async () => {
-    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ word: 'gold', message: 'gold advice', art: 'gold dragon' })));
+    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ word: 'gold', message: 'gold advice', art: 'gold dragon', adviceId: 1 })));
     vi.stubGlobal('fetch', mock);
     expect((await askJosh('wss://game.example/ws?secret=ignored', 'gold')).word).toBe('gold');
     expect(mock.mock.calls[0][0].href).toBe('https://game.example/ask-josh');
-    expect(mock.mock.calls[0][1].body).toBe('gold');
+    expect(JSON.parse(mock.mock.calls[0][1].body)).toEqual({ question: 'gold', seen: [] });
     mock.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Josh is resting.' }), { status: 429 }));
     await expect(askJosh('ws://localhost/ws', 'gold')).rejects.toThrow('resting');
     mock.mockResolvedValueOnce(new Response(JSON.stringify({ word: 'gold', message: 'gold', art: 'missing requested word' })));

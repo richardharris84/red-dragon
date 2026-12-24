@@ -125,7 +125,7 @@ export function tipText(key, touch) {
     move: `Select your units and ${order} clear ground to move them.`,
     build: 'Select a worker, choose a building in Orders, then choose clear explored land. Stay at the site until construction finishes.',
     construct: `To resume an unfinished building, select a worker and ${order} the construction site.`,
-    train: 'Select a completed Hearthhold or Armory and train a unit. Keep enough supply free; a Lodge increases capacity.',
+    train: 'Select a completed Hearthhold or Armory and train a unit. Keep enough supply free; a House increases capacity.',
     attack: `Select your army and ${order} a visible enemy to focus its attacks. Build up before challenging dragons.`,
     attackMove: 'Select your army, choose Attack move in Orders, then choose a destination. Units fight enemies along the way.',
     stop: 'Select units and choose Stop in Orders to cancel their current orders.',

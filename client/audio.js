@@ -10,6 +10,7 @@ async function introMusic(context) {
       const envelope = Math.max(0, Math.min(1, time / (voice === 'choir' ? 0.1 : 0.008), (duration - time) / 0.08));
       const tone = voice === 'piano' ? (Math.sin(phase) + 0.3 * Math.sin(phase * 2) + 0.12 * Math.sin(phase * 3)) * Math.exp(-time * 3.5) :
         voice === 'choir' ? (Math.sin(phase * 0.998) + Math.sin(phase * 1.002) + 0.3 * Math.sin(phase * 3)) * 0.5 :
+          voice === 'horn' ? (Math.sin(phase) + 0.45 * Math.sin(phase * 2) + 0.18 * Math.sin(phase * 3)) * 0.65 :
           Math.sin(phase) + 0.12 * Math.sin(phase * 2);
       samples[start + i] += tone * envelope * level;
     }
@@ -21,7 +22,7 @@ async function introMusic(context) {
       const tone = kind === 'kick' ? Math.sin(2 * Math.PI * (44 * time + 3.8 * (1 - Math.exp(-time * 32)))) :
         kind === 'snare' ? noise * 0.8 + Math.sin(2 * Math.PI * 180 * time) * 0.2 : noise;
       const decay = kind === 'kick' ? 12 : kind === 'snare' ? 24 : 70;
-      const level = kind === 'kick' ? 0.48 : kind === 'snare' ? 0.32 : 0.075;
+      const level = kind === 'kick' ? 0.72 : kind === 'snare' ? 0.43 : 0.075;
       samples[start + i] += tone * Math.min(1, time / 0.003) * Math.exp(-time * decay) * level;
     }
   };
@@ -31,6 +32,7 @@ async function introMusic(context) {
   for (const [bar, chord] of chords.entries()) {
     await new Promise(resolve => setTimeout(resolve, 0));
     const at = bar * 4;
+    if (bar === 0 || bar === 4) note(62, at, 2.5, 0.17, 'horn');
     for (const step of [0, 1.5, 2.75]) chord.forEach(pitch => note(pitch, at + step, 0.8, 0.065, 'piano'));
     for (const step of [0, 2]) chord.forEach(pitch => note(pitch + 12, at + step, 1.7, 0.04, 'choir'));
     note(accents[bar], at + 3.5, 0.45, 0.065, 'piano');

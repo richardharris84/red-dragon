@@ -35,10 +35,10 @@ export const joshTopics = [
     'A few safe workers can rebuild a bruised kingdom.',
     'Your smallest units often carry your largest ambitions.',
   ] },
-  { word: 'buildings', pattern: /\b(build|buildings?|armory|lodge|supply|construction)\b/i, advice: [
+  { word: 'buildings', pattern: /\b(build|buildings?|armory|lodge|houses?|supply|construction)\b/i, advice: [
     'Build on clear, explored ground and keep your worker nearby.',
     'An Armory turns a healthy economy into a growing army.',
-    'Build Lodges before your army runs out of supply.',
+    'Build Houses before your army runs out of supply.',
     'Plan space for your buildings instead of crowding every doorway.',
     'An unfinished building still needs protection.',
     'Your Hearthhold is a home, a landmark, and a very important target.',

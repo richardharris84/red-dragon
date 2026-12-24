@@ -92,13 +92,13 @@ export function createGame(slots, seed = 16427, options = {}) {
     const dz = (center.z - start.z) / distance(start, center);
     const p = (forward, side) => ({ x: start.x + dx * forward - dz * side, z: start.z + dz * forward + dx * side });
     spawnBuilding(s, i, 'keep', start);
-    spawnBuilding(s, i, 'lodge', p(0, -7));
-    spawnBuilding(s, i, 'sanctuary', p(0, 7));
-    spawnUnit(s, i, 'hero', p(7, 0));
-    for (let j = 0; j < 4; j++) spawnUnit(s, i, 'worker', p(5, (j - 1.5) * 1.7));
-    add(s, { type: 'resource', kind: 'gold', ...p(9, -10), hp: 1, amount: 14000, radius: 1.4, owner: -1, team: -1 });
+    spawnBuilding(s, i, 'lodge', p(0, -10));
+    spawnBuilding(s, i, 'sanctuary', p(0, 13));
+    spawnUnit(s, i, 'hero', p(8, 6));
+    for (let j = 0; j < 4; j++) spawnUnit(s, i, 'worker', p(9, (j - 1.5) * 2));
+    add(s, { type: 'resource', kind: 'gold', ...p(13, -12), hp: 1, amount: 14000, radius: 1.4, owner: -1, team: -1 });
     for (let j = 0; j < 16; j++) {
-      const point = p(8 + Math.floor(j / 4) * 2.5, 9 + j % 4 * 2.5);
+      const point = p(12 + Math.floor(j / 4) * 2.5, 13 + j % 4 * 2.5);
       if (worldLand(s, point.x, point.z)) add(s, { type: 'resource', kind: 'lumber', ...point, hp: 1, amount: 350, radius: 0.8, owner: -1, team: -1 });
     }
   });
@@ -219,6 +219,7 @@ function publicEntity(s, e, own) {
     if (e.type === 'building') value.queue = e.queue;
     value.order = e.order ? { action: e.order.action, point: e.order.point, target: e.order.target } : null;
     value.carry = e.carry;
+    if (e.type === 'unit') value.inCombat = Boolean(e.inCombat);
   }
   if (e.kind === 'hero') Object.assign(value, {
     archetype: e.archetype, level: e.level, mana: e.mana, maxMana: definition.mana,
@@ -304,7 +305,7 @@ export function applyCommand(s, playerId, c) {
     if (!BUILDINGS[building.kind].trains.includes(c.kind)) return fail('This building cannot train that unit.');
     if (c.kind === 'hero' && (ownerEntities(s, playerId).some(e => e.kind === 'hero') || ownerEntities(s, playerId).some(e => e.queue?.some(q => q.kind === 'hero')))) return fail('Your hero is already alive or reviving.');
     const { used, cap } = supply(s, playerId), def = UNITS[c.kind];
-    if (used + def.supply > cap) return fail('Not enough supply. Build a Wayfarer Lodge.');
+    if (used + def.supply > cap) return fail('Not enough supply. Build a House.');
     if (!pay(player, def)) return fail('Not enough gold or lumber.');
     building.queue.push({ kind: c.kind, remaining: def.time, time: def.time }); return success;
   }
@@ -459,6 +460,8 @@ function aiTurn(s, player) {
   const state = s.ai[player.id];
   if (player.eliminated) return;
   const base = playerStart(s, player.id);
+  const keep = s.entities.find(e => e.owner === player.id && e.kind === 'keep' && alive(e));
+  const reserveRadius = Math.max(8, (keep?.radius || 0) + 3.5);
   const combatUnits = ownerEntities(s, player.id).filter(e => e.type === 'unit' && e.kind !== 'worker');
   const reserveCount = Math.ceil(combatUnits.length * 0.2);
   const reserves = [...combatUnits].sort((a, b) => Number(Boolean(b.baseReserve)) - Number(Boolean(a.baseReserve)) ||
@@ -467,9 +470,9 @@ function aiTurn(s, player) {
   for (const unit of combatUnits) unit.baseReserve = reserveIds.has(unit.id);
   for (const unit of reserves) {
     const defensiveOrder = unit.order?.action === 'attackMove' && distance(unit.order.point, base) < 22;
-    if (!defensiveOrder && distance(unit, base) > 8) {
-      if (unit.order?.action !== 'move' || distance(unit.order.point, base) > 1)
-        resetOrder(unit, { action: 'move', point: { ...base } });
+    if (!defensiveOrder && distance(unit, base) > reserveRadius) {
+      if (unit.order?.action !== 'move' || distance(unit.order.point, base) > 1 || unit.order.stop !== reserveRadius)
+        resetOrder(unit, { action: 'move', point: { ...base }, stop: reserveRadius });
     } else if (!defensiveOrder && unit.order) resetOrder(unit, null);
   }
   if (player.difficulty === 'easy' && !player.eliminated && s.tick < state.next) {
@@ -573,6 +576,7 @@ export function stepGame(s) {
   }
   for (const e of s.entities) {
     if (!alive(e) || e.type === 'resource') continue;
+    if (e.type === 'unit') e.inCombat = false;
     e.cooldown = Math.max(0, e.cooldown - STEP);
     e.slow = Math.max(0, (e.slow || 0) - STEP);
     if (e.type === 'building') {
@@ -633,7 +637,7 @@ export function stepGame(s) {
         continue;
       }
       if (e.order?.action === 'move') {
-        if (walk(s, e, e.order.point, 1.3, blocked)) resetOrder(e, null);
+        if (walk(s, e, e.order.point, e.order.stop ?? 1.3, blocked)) resetOrder(e, null);
         continue;
       }
     }
@@ -644,7 +648,7 @@ export function stepGame(s) {
       target = nearby(e, range + 4).filter(t => t !== e && enemy(e, t) && distance(t, e) < range + t.radius && (!grid || grid[worldCell(s, t.x, t.z)])).sort((a, b) => distance(a, e) - distance(b, e))[0];
     }
     if (target && e.baseReserve && distance(target, playerStart(s, e.owner)) >= 22) target = null;
-    if (target) combat(s, e, target, blocked);
+    if (target) { if (e.type === 'unit') e.inCombat = true; combat(s, e, target, blocked); }
     else if (e.type === 'unit' && e.order?.action === 'attackMove') {
       if (walk(s, e, e.order.point, 1.5, blocked)) resetOrder(e, null);
     } else if (e.home && distance(e, e.home) > 1) walk(s, e, e.home, 1, blocked);

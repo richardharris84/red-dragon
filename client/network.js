@@ -66,7 +66,7 @@ export class Connection {
         if (value.type === 'abandoned' || value.type === 'left') { this.session = null; this.remember(); }
         if (value.type === 'error') {
           this.onError(value.message);
-          if (['INVALID_SESSION', 'RETIRED_MATCH'].includes(value.code)) { this.blocked = true; clearTimeout(this.retryTimer); }
+          if (['INVALID_SESSION', 'RETIRED_MATCH', 'INTERRUPTED_MATCH'].includes(value.code)) { this.blocked = true; clearTimeout(this.retryTimer); }
           if (value.code === 'SLOT_BUSY') this.scheduleRetry();
         }
         this.onMessage(value);
@@ -76,13 +76,13 @@ export class Connection {
         clearTimeout(timeout);
         if (generation !== this.generation) return;
         if (!opened) reject(new Error('The server closed the connection before it was ready.'));
-        this.onStatus('Disconnected — match paused', false);
+        this.onStatus('Disconnected — match may continue', false);
         this.scheduleRetry();
       };
     });
   }
   send(message) {
-    if (this.socket?.readyState !== WebSocket.OPEN) { this.onError('Not connected. Your human slot remains reserved.'); return false; }
+    if (this.socket?.readyState !== WebSocket.OPEN) { this.onError('Not connected. Your match may have ended if everyone disconnected.'); return false; }
     this.socket.send(JSON.stringify(message)); return true;
   }
   command(command) { return this.send({ type: 'command', seq: ++this.seq, command }); }

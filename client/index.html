@@ -23,6 +23,10 @@
       <button id="menu-button" class="quiet">Menu</button>
     </div>
   </header>
+  <div id="opening" hidden>
+    <div><p class="eyebrow">THE BATTLE FOR THE ISLES</p><p>Two armies meet beneath the red wings.</p></div>
+    <button id="skip-opening" type="button">Skip cinematic</button>
+  </div>
   <main id="welcome" class="overlay">
     <section class="welcome-art">
       <div class="eyebrow">AN ORIGINAL ISLAND STRATEGY GAME</div>
@@ -34,7 +38,11 @@
     </section>
     <section class="panel setup">
       <div class="eyebrow">YOUR NEXT CAMPAIGN</div>
-      <h2>Gather your company</h2>
+      <div class="setup-heading">
+        <h2>Gather your company</h2>
+        <button id="setup-toggle" type="button" class="quiet" aria-controls="setup-content" aria-expanded="true">Hide panel</button>
+      </div>
+      <div id="setup-content">
       <p class="muted">Your island. Your alliances. Your story.</p>
       <label>Commander name (required) <input id="player-name" maxlength="24" autocomplete="nickname" required></label>
       <label>Your oathbound hero <select id="hero-select"><option value="warden">Ashwarden — Vanguard</option><option value="mage">Cinderweaver — Spellcaster</option><option value="tide">Tidekeeper — Support</option></select></label>
@@ -53,6 +61,7 @@
       <p id="setup-error" role="alert"></p>
       <button id="ask-josh-button" class="quiet wide">Ask Josh the Dragon</button>
       <a id="report-issue" class="issue-link" href="https://github.com/richardharris84/red-dragon/issues/new" target="_blank" rel="noopener noreferrer">Report an issue on GitHub<small>GitHub sign-in required · opens a new tab</small></a>
+      </div>
     </section>
   </main>
   <dialog id="josh" aria-labelledby="josh-title">
@@ -79,9 +88,21 @@
       <p id="lobby-description" class="muted"></p>
       <div id="slots"></div>
       <p class="muted">Each human receives an island and one computer opponent by default, with an optional second computer slot. Choose alliances as host. Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
-      <div class="lobby-footer"><button id="abandon-lobby" class="quiet">Abandon / leave room</button><button id="ready-button">Ready</button><button id="start-button" class="primary">Set sail →</button></div>
+      <p id="queue-status" role="status" hidden></p>
+      <div class="lobby-footer"><button id="abandon-lobby" class="quiet">Exit room</button><button id="ready-button">Ready</button><button id="cancel-queue" hidden>Cancel wait</button><button id="start-button" class="primary">Set sail →</button></div>
     </div>
   </section>
+  <aside id="chat" aria-label="Player chat" hidden>
+    <button id="chat-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">Chat</button>
+    <div id="chat-panel" class="panel" hidden>
+      <div id="chat-log" role="log" aria-live="polite" aria-label="Recent chat"></div>
+      <form id="chat-form">
+        <label>Send to <select id="chat-channel"><option value="all">Everyone</option><option value="allies">Allies only</option></select></label>
+        <label>Message <input id="chat-message" maxlength="240" autocomplete="off" required></label>
+        <button type="submit">Send</button>
+      </form>
+    </div>
+  </aside>
   <div id="battle-banner" hidden aria-live="polite"></div>
   <div id="order-mode" hidden></div>
   <div id="selection-box" hidden></div>
@@ -95,6 +116,11 @@
     <p id="tip-text" role="status" aria-live="polite"></p>
     <div><button id="tip-dismiss" class="quiet">Dismiss</button><button id="tip-hide" class="quiet">Hide tips</button></div>
   </aside>
+  <button id="idle-worker" type="button" aria-label="Select idle peasant" hidden>Idle Peasant <span>0</span></button>
+  <nav id="desktop-controls" aria-label="Battlefield shortcuts" hidden>
+    <button data-quick="army">Army</button><button data-quick="workers">Workers</button>
+    <button data-quick="hero">Hero</button><button data-quick="stop">Stop</button><button data-quick="cancel">Cancel</button>
+  </nav>
   <nav id="touch-controls" aria-label="Touch battlefield controls" hidden>
     <button data-quick="command">Command</button><button data-quick="selectArea">Select area</button>
     <button data-quick="army">Army</button><button data-quick="workers">Workers</button>
@@ -119,7 +145,7 @@
     <p><b>Tips and sound:</b> Occasional tips begin after ten active seconds, then no more than once every thirty active seconds. They track all main actions, not just your first building. Menu lets you hide or reset remembered progress. Original heroic fantasy music, sound and sea ambience start after your first interaction; Menu can mute them together, and remembers your preference. Audio pauses in hidden tabs.</p>
     <p><b>Artwork:</b> Original island and dragon artwork, with adapted CC0 KayKit Adventurers characters by Kay Lousberg. Low graphics reduces scenery and disables shadows. Your system's reduced-motion preference stops the introductory camera drift.</p>
     <p><b>Fonts:</b> <a id="cinzel-license" target="_blank" rel="noopener noreferrer">Cinzel</a> and <a id="dm-sans-license" target="_blank" rel="noopener noreferrer">DM Sans</a>, licensed under the SIL Open Font License 1.1.</p>
-    <p><b>Build:</b> Select a worker, choose a building, then click clear, explored land. Build an Armory for armies and Lodges for supply. Workers must stay at the site.</p>
+    <p><b>Build:</b> Select a worker, choose a building, then click clear, explored land. Build an Armory for armies and Houses for supply. Workers must stay at the site.</p>
     <p><b>Command:</b> Click or drag to select. Shift adds to selection. Right-click moves, gathers, attacks, or picks up an item. A then click issues attack-move; S stops. Ctrl+1–9 saves a control group; 1–9 recalls it.</p>
     <p><b>Camera:</b> Move the mouse to the game window's edges to scroll. Arrows or middle-drag also pan, wheel zooms, and the minimap jumps. Edge scrolling stops while dragging, using dialogs, or outside the window. WASD also pans when nothing is selected. Space centers your hero. Escape cancels a targeting mode.</p>
     <p><b>Touch:</b> Tap to select, drag to pan, pinch to zoom. Command makes your next tap move, attack, gather or pick up an item. Select Area changes a drag into army selection. Use the Hero/Workers/Army shortcuts and Map toggle. Both portrait and landscape are supported.</p>
@@ -127,19 +153,19 @@
     <p><b>Items:</b> Move near the central trader to buy equipment or consumables. Click an inventory slot to use a consumable; Shift-click to drop. Equipment applies passively. Fallen heroes drop carried items.</p>
     <p><b>Touch items:</b> Open Items, tap a slot, then use the visible Drop button to drop it. Consumables are used by tapping. Equipment is always active while carried.</p>
     <p><b>Victory:</b> Destroy every enemy structure. Allied vision is shared. Dragons guard the interior and award gold and lumber, not recruitable units.</p>
-    <p><b>Connection:</b> If a required human disconnects, everyone pauses indefinitely. Reopen this browser and reconnect. There is no automatic AI replacement. Server restarts may roll back to the last durable checkpoint.</p>
+    <p><b>Connection:</b> Play continues when someone disconnects. They can reconnect while another player remains connected; otherwise the match ends. A server restart ends active matches. Faults halt play and are reported.</p>
     <button id="close-help" class="primary">Return to the island</button>
   </dialog>
   <dialog id="menu">
     <h2>Campaign menu</h2><p id="menu-room"></p>
-    <p>Closing this tab pauses an active match until you return. Keep your browser's local data to retain your reconnect key.</p>
+    <p>Play continues if you disconnect. You can reconnect while another player remains connected. If everyone disconnects, the match ends.</p>
     <button id="resign-button">Resign (during active play)</button>
     <button id="sound-button">Mute music, sound and ambience</button>
     <p id="tips-progress"></p>
     <button id="tips-button">Hide beginner tips</button>
     <button id="tips-reset">Reset beginner tips and progress</button>
     <a id="menu-report-issue" class="issue-link" href="https://github.com/richardharris84/red-dragon/issues/new" target="_blank" rel="noopener noreferrer">Report an issue on GitHub<small>GitHub sign-in required · opens a new tab</small></a>
-    <button id="abandon-button" class="danger">Permanently abandon match</button>
+    <button id="abandon-button" class="danger">Exit match</button>
     <button id="close-menu" class="primary">Return</button>
   </dialog>
   <script type="module" src="/main.js"></script>

@@ -37,7 +37,9 @@ The maximum roster has not been certified on the hosted server tier. Local timin
 
 ### Desktop
 
-Click or drag to select; Shift adds units. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse to the game window's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling stops while dragging, using dialogs, losing focus, or leaving the browser window. WASD pans when nothing is selected.
+Click or drag to select; Shift adds units. Ctrl-click one of your units to select matching units visible on the battlefield. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse near the game window's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling stops while dragging, using dialogs, losing focus, or leaving the browser window. WASD pans when nothing is selected.
+
+The battlefield shortcuts select your army, workers or hero, stop selected units, and cancel targeting. **Idle Peasant** cycles through workers without orders or an active combat target and centers the camera.
 
 Hover or select a gold deposit or tree to see its resource type, remaining amount and your assigned worker count. Selected workers' gathering targets are ringed in gold or green, and the resource panel separates gold/lumber assignments and carried amounts. Resources enter your treasury only when delivered to a Hearthhold. The Armory trains your combat units.
 
@@ -52,6 +54,7 @@ Heroes learn skills with the `+` buttons and cast learned active skills using **
 Both portrait and landscape are supported:
 
 - Tap selects; drag pans; two fingers pinch to zoom.
+- On the welcome screen, use **Hide panel** to see more of the island and **Show panel** to restore the setup form.
 - **Command** makes the next tap a contextual move/attack/gather/pickup order.
 - **Select area** makes a drag select your army instead of moving the camera.
 - **Army**, **Workers** and **Hero** provide quick selection.
@@ -59,11 +62,13 @@ Both portrait and landscape are supported:
 - Choose an inventory slot and use **Drop selected item** to drop equipment.
 - **Cancel** clears an armed order. A pan, pinch or cancelled gesture does not issue a tap command.
 
-Original synthesized music, sound cues and sea ambience are enabled by default after your first interaction (browsers block unprompted autoplay). The intro and lobby feature an original 80 BPM stadium-hip-hop anthem: dark piano chords, deep bass, weighty drums, swung hats and a choir-like synth. It contains no recording, sample, lyrics or melody from an existing song. Starting a match crossfades to the existing heroic-fantasy score with horn-like lead, sustained harmony, plucked strings and restrained marching percussion; leaving returns to the intro anthem. Each eight-bar score is generated once on first use into a natively looped mono buffer (about 2 MB each at 22.05 kHz), yielding between bars, with no dependency, live note scheduler or recurring synthesis work. Only the current screen's score is audible beneath action cues and sea ambience. Mute/unmute everything together in Menu; your preference is remembered across visits. Audio suspends while the page is hidden. Graphics settings support slower devices. Units have distinct tools, armor, hoods and robes, with walking and worker-tool animation; buildings have role-specific silhouettes and moving banners.
+In the war room and match, open **Chat**, choose everyone or allies, type a message and press Enter. The server delivers allied messages only to the sender's current allies. Recent messages are held in memory for their authorized recipients to recover on reconnect; chat is not saved to SQLite and clears on server restart or room deletion. Messages are limited to 240 characters and five sends per ten seconds per player.
+
+Original synthesized music, sound cues and sea ambience are enabled by default after your first interaction (browsers block unprompted autoplay). The intro and lobby feature an original 80 BPM stadium-hip-hop anthem: dark piano chords, deep bass, war drums, a horn, swung hats and a choir-like synth. It contains no recording, sample, lyrics or melody from an existing song. Starting a match crossfades to the existing heroic-fantasy score with horn-like lead, sustained harmony, plucked strings and restrained marching percussion; leaving returns to the intro anthem. Each eight-bar score is generated once on first use into a natively looped mono buffer (about 2 MB each at 22.05 kHz), yielding between bars, with no dependency, live note scheduler or recurring synthesis work. Only the current screen's score is audible beneath action cues and sea ambience. Mute/unmute everything together in Menu; your preference is remembered across visits. Audio suspends while the page is hidden. Graphics settings support slower devices. Units have distinct tools, armor, hoods and robes, with walking and worker-tool animation; buildings have role-specific silhouettes and moving banners.
 
 The top navigation credits **Built by Richard Harris**, linking to [his GitHub profile](https://github.com/richardharris84) in a new tab without leaving the match.
 
-New computer slots default to **Easy**, selectable per AI slot by the room creator. Easy plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap**, resource bonus, or change to combat stats. **Normal** plans every two seconds, and saved rooms/matches without a difficulty setting remain Normal. The selected difficulty applies to allied AI too, not human opponents.
+New computer slots default to **Easy**, selectable per AI slot by the room creator. Easy deals half damage, plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap** or resource bonus. **Normal** plans every two seconds, and saved rooms/matches without a difficulty setting remain Normal. The selected difficulty applies to allied AI too, not human opponents.
 
 Computer players reserve at least 20% of their combat units, including heroes, near their own base; the reserve can defend against nearby threats. The reserve is rounded up and reassigned as armies change.
 
@@ -77,29 +82,29 @@ Red-dragon bosses award **gold and lumber only**; they cannot be recruited. Neut
 
 ## Ask Josh the Dragon
 
-Before creating or joining a match, choose **Ask Josh the Dragon** on the intro screen. Ask a short question (up to 240 characters). Josh gives simple, playful game advice that includes a word from your question, shown beside an AI-generated dragon portrait. The advice is rule-based, not an AI service, and does not create a room. The server still generates and archives the classic `cowsay` output.
+Before creating or joining a match, choose **Ask Josh the Dragon** on the intro screen. Ask a short question (up to 240 characters). Josh gives simple, playful game advice shown beside an AI-generated dragon portrait. The advice is rule-based, not an AI service, and does not create a room. Answers do not repeat within the same tab until the distinct advice has been exhausted; this history survives refresh and is cleared on match exit or tab close. The server still generates and archives the classic `cowsay` output.
 
 Josh starts with **100 distinct pre-generated cowsay replies** covering ten game topics. Archived replies are reused immediately; new ones are generated by the original command and saved before success is reported. Every unique complete reply, including the player's word and full ASCII output, is retained without an automatic limit or expiry in the `josh_messages` table of the existing SQLite database. Duplicate replies are not added again. The collection survives restarts and is included in normal SQLite backups; it is not publicly browsable or served to other players as chat history. Questions themselves and commander identities are not recorded by this feature, but a word from the question is retained. The question dialog discloses this and warns against personal or sensitive input. Monitor disk usage: the requested unlimited archive shares storage with saved matches, and a full disk can affect both. Archiving failures are visible errors, not successful replies.
 
 The 100 checked-in seeds were generated with the original Perl program. To regenerate after changing the advice bank, run `npm run prepare:josh` with Perl available. This uses one offline Perl process rather than spawning 100 processes on startup; no request waits for seeding.
 
-The existing game server runs the original Perl `cowsay` as a separate process, using a fixed dragon cowfile and standard input, not a shell command assembled from player text. The endpoint is `POST /ask-josh` with a plain-text body and the same exact allowed origins as multiplayer. Requests are limited to 1 KiB, two concurrent processes, and 60 attempts per minute across the server. Generation is cancelled after eight seconds; the browser cancels the entire request, including response reading, after ten seconds. Closing Josh cancels the request. Failures are visible and never replaced with fake replies.
+The existing game server runs the original Perl `cowsay` as a separate process, using a fixed dragon cowfile and standard input, not a shell command assembled from player text. The endpoint is `POST /ask-josh` with JSON containing the question and tab-local answer history; plain-text requests remain supported. It uses the same exact allowed origins as multiplayer. Requests are limited to 2 KiB for JSON or 1 KiB for plain text, two concurrent processes, and 60 attempts per minute across the server. Generation is cancelled after eight seconds; the browser cancels the entire request, including response reading, after ten seconds. Closing Josh cancels the request. Failures are visible and never replaced with fake replies.
 
 A warm server should answer within ten seconds. **A sleeping host can take longer to wake up**; in that case, the deadline produces an error and the player can retry. GitHub Pages cannot run Perl by itself. Deploy the updated Node server and its vendored cowsay files before publishing this client. No new Render service, disk, Docker migration, paid AI, or npm dependency is required. The Render build command checks Perl syntax. On Windows, Git for Windows includes Perl; set `PERL_BIN` to its absolute `usr\bin\perl.exe` path when running the server or tests.
 
 The unmodified cowsay 3.03 script, dragon cowfile and GPLv3 license are included under `server/vendor/cowsay`, from [upstream commit 99058032db7cafbc507a3fbe8cae6be2d9f65ee3](https://github.com/tnalpgge/rank-amateur-cowsay/tree/99058032db7cafbc507a3fbe8cae6be2d9f65ee3). These remain a separately invoked program under their [own license](server/vendor/cowsay/LICENSE).
 
-## Pause and reconnect
+## Match capacity and reconnect
 
 The Node server owns the simulation. Clients never calculate authoritative damage, economy, item ownership or movement, and do not receive hidden live enemy state.
 
-When a required human disconnects, the match pauses after socket-close or heartbeat detection. Their slot is reserved **indefinitely**: there is no automatic AI takeover or expiry. Eliminated spectators do not block play.
+At most two matches run at once; additional ready rooms wait in a FIFO queue of up to 32 rooms. The host can cancel the wait, and roster or readiness changes cancel it automatically. Wait times are not guaranteed. This limit is not a capacity or cost guarantee.
 
-Reopen the same browser/site and choose **Reconnect to saved match**. Your private reconnect key is stored locally, not in the invite link. Clearing browser data or forgetting the key can make that human slot unrecoverable. Do not share browser storage or private keys.
+Play continues when someone disconnects. Reopen the same browser/site and choose **Reconnect to saved match** while another player remains connected. Your private reconnect key is stored locally, not in the invite link. Clearing browser data or forgetting the key makes that slot unrecoverable. Do not share browser storage or private keys.
 
-The server checkpoints active matches and saves paused matches to SQLite. After a server restart, a match resumes from its last durable checkpoint only after all required humans reconnect. Recent actions may roll back. Offline time does not advance gameplay. Disk-write failures halt the match visibly rather than pretending it is safely saved.
+The host can exit to end the room for everyone; another player can exit to eliminate their forces. When everyone disconnects, the match ends and its room is deleted. Server restarts end active matches; after an unexpected interruption, saved checkpoints are preserved but cannot be resumed. Disk-write failures halt the match visibly rather than pretending it is safely saved.
 
-The original room creator can explicitly abandon/delete a saved room. No automated cleanup removes paused games. If storage reaches capacity, new rooms are rejected until the operator increases capacity or an authorized user explicitly abandons a room.
+Room cleanup does not delete Josh's archive. If storage reaches capacity, new rooms are rejected until the operator increases capacity or removes unneeded rooms.
 
 ## Configuration
 
@@ -122,7 +127,7 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 3. Configure `ALLOWED_ORIGINS` as `https://richardharris84.github.io` (or your exact custom-domain origin), without `/red-dragon`.
 4. Configure the repository Actions variable `GAME_SERVER_URL` with the resulting `wss://YOUR-SERVICE.onrender.com/ws`.
 5. Run the **Validate and deploy** workflow. It builds with `/red-dragon/` for the project site.
-6. Verify `/healthz`, a complete HTTPS/WSS match, disconnect/rejoin, and restart recovery before calling the hosted game ready.
+6. Verify `/healthz`, a complete HTTPS/WSS match, disconnect/rejoin, and restart behavior before calling the hosted game ready.
 
 Without a configured server, Pages is only a static frontend and cannot run multiplayer or AI practice. The interface displays this limitation explicitly. Render's normal filesystem is ephemeral; putting the database outside the disk mount loses saves on redeploy.
 

@@ -207,7 +207,9 @@ function makeEntity(e, onError) {
       const scale = 0.83 + (e.id % 5) * 0.07; group.scale.setScalar(scale);
     }
   } else if (e.type === 'building') {
-    const r = BUILDINGS[e.kind].radius;
+    const scaled = ['keep', 'barracks', 'sanctuary'].includes(e.kind);
+    const r = BUILDINGS[e.kind].radius / (scaled ? 2 : 1);
+    const size = e.radius / r;
     box(group, [r * 2, 0.6, r * 2], [0, 0.3, 0], '#666c62');
     box(group, [r * 1.6, 2.5, r * 1.5], [0, 1.8, 0], '#cfb99a');
     box(group, [0.8, 1.4, 0.12], [0, 1, r * 0.77], '#423f37');
@@ -251,7 +253,7 @@ function makeEntity(e, onError) {
       Math.max(Math.abs(bounds.min.z), Math.abs(bounds.max.z)));
     const artwork = new THREE.Group();
     artwork.add(...group.children.slice());
-    artwork.scale.x = artwork.scale.z = Math.min(1, r / extent);
+    artwork.scale.set(size * Math.min(1, r / extent), size, size * Math.min(1, r / extent));
     group.add(artwork); group.userData.artwork = artwork;
   } else if (e.kind === 'dragon' || e.kind === 'elder') dragon(group, e.kind === 'elder');
   else if (e.kind === 'prowler') {
@@ -529,6 +531,33 @@ export class Battlefield {
     }));
     sky.position.set(48, 0, 48); root.add(sky);
   }
+  beginOpening() {
+    if (!this.cinematic || this.reducedMotion.matches || this.view || this.opening) return false;
+    const root = new THREE.Group(), models = [];
+    for (const [team, start] of [[0, 37], [1, 57]]) for (let i = 0; i < 4; i++) {
+      const entity = { id: -200 - team * 4 - i, type: 'unit', kind: i === 3 ? 'ranger' : 'guard', owner: team, team, radius: 0.7, x: 42 + i * 4, z: start };
+      const model = makeEntity(entity, this.onError);
+      model.position.set(entity.x, surfaceHeight(entity.x, entity.z), entity.z);
+      model.rotation.y = team === 0 ? 0 : Math.PI;
+      model.userData.entity = entity;
+      model.userData.health.parent.visible = false;
+      root.add(model); models.push(model);
+    }
+    this.opening = { root, models, started: performance.now() };
+    this.introRoot.visible = false;
+    this.scene.add(root);
+    return true;
+  }
+  endOpening() {
+    if (!this.opening) return;
+    for (const model of this.opening.models) {
+      releaseCharacter(model);
+      model.userData.ring.material.dispose();
+    }
+    this.scene.remove(this.opening.root);
+    this.opening = null;
+    this.introRoot.visible = !this.view || this.celebrating;
+  }
   celebrate(value) {
     if (!this.introRoot) return;
     this.celebrating = Boolean(value && this.cinematic);
@@ -537,6 +566,7 @@ export class Battlefield {
     this.effectRoot.visible = !this.celebrating;
   }
   setView(view) {
+    this.endOpening();
     const first = !this.view;
     if (first && view.map) this.replaceTerrain(view.map, view.traders);
     this.view = view; this.fog.visible = false; vision.enabled.value = 1;
@@ -635,7 +665,8 @@ export class Battlefield {
   screenPoint(e) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const point = new THREE.Vector3(e.x, surfaceHeight(e.x, e.z, this.map) + 0.85, e.z).project(this.camera);
-    return { x: rect.left + (point.x + 1) / 2 * rect.width, y: rect.top + (1 - point.y) / 2 * rect.height };
+    return { x: rect.left + (point.x + 1) / 2 * rect.width, y: rect.top + (1 - point.y) / 2 * rect.height,
+      visible: point.x >= -1 && point.x <= 1 && point.y >= -1 && point.y <= 1 && point.z >= -1 && point.z <= 1 };
   }
   center(point) { this.target.set(point.x, 0, point.z); }
   panPixels(dx, dy) {
@@ -683,6 +714,10 @@ export class Battlefield {
     this.resize();
   }
   updateCamera() {
+    if (this.opening) {
+      this.camera.position.set(48, 25, 72);
+      this.camera.lookAt(48, 0, 47); this.camera.updateMatrixWorld(); return;
+    }
     if (this.cinematic && (!this.view || this.celebrating)) {
       const time = this.reducedMotion.matches ? 0 : this.clock.elapsedTime;
       const orbit = Math.sin(time * 0.055) * 0.12;
@@ -699,6 +734,16 @@ export class Battlefield {
     if (showcase && now - (this.lastIntroFrame || 0) < 1000 / (this.reducedMotion.matches ? 4 : this.lowQuality ? 15 : 30)) return;
     this.lastIntroFrame = now;
     const elapsed = this.clock.getDelta(), dt = Math.min(0.1, elapsed), time = this.clock.elapsedTime;
+    if (this.opening) {
+      const progress = Math.min(1, (now - this.opening.started) / 4000);
+      for (const model of this.opening.models) {
+        const entity = model.userData.entity;
+        const z = entity.z + (entity.team === 0 ? 1 : -1) * progress * 7;
+        model.position.set(entity.x, surfaceHeight(entity.x, z), z);
+        if (progress >= 0.7) model.userData.attackLeft = 0.2;
+        animateCharacter(model, dt, progress < 0.7, entity);
+      }
+    }
     atmosphere.time.value = showcase && this.reducedMotion.matches ? 0 : time;
     atmosphere.strength.value = showcase ? this.lowQuality ? 0.22 : 0.38 : 0.12;
     vision.enabled.value = showcase || !this.view ? 0 : 1;
@@ -708,7 +753,7 @@ export class Battlefield {
     if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
     if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
     if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
-    if (this.view) { this.target.x += this.edge.x * speed * 1.5; this.target.z += this.edge.z * speed * 1.5; }
+    if (this.view) { this.target.x += this.edge.x * speed * 2.4; this.target.z += this.edge.z * speed * 2.4; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, (this.map?.width || SIZE) - 2);
     this.target.z = THREE.MathUtils.clamp(this.target.z, 2, (this.map?.height || SIZE) - 2);
     this.updateCamera();
@@ -773,11 +818,12 @@ export class Battlefield {
     return { medianMs: samples[Math.floor(samples.length / 2)], p95Ms: samples[Math.floor(samples.length * 0.95)], drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, width: this.container.clientWidth, height: this.container.clientHeight, pixelRatio: this.renderer.getPixelRatio(), drawingWidth: this.renderer.domElement.width, drawingHeight: this.renderer.domElement.height };
   }
   presentation() {
-    const visible = this.cinematic && (!this.view || this.celebrating) ? this.showcaseModels : [...this.models.values()];
+    const visible = this.opening?.models || (this.cinematic && (!this.view || this.celebrating) ? this.showcaseModels : [...this.models.values()]);
     return {
-      mode: this.celebrating ? 'outcome' : this.view ? 'battle' : 'intro',
+      mode: this.opening ? 'opening' : this.celebrating ? 'outcome' : this.view ? 'battle' : 'intro',
       rigs: visible.filter(model => model.userData.rig).length,
       states: visible.flatMap(model => model.userData.rig ? [model.userData.rig.state] : []),
+      openingPositions: this.opening ? visible.map(model => ({ team: model.userData.entity.team, z: model.position.z })) : [],
       camera: this.camera.position.toArray(), time: this.clock.elapsedTime,
       reducedMotion: this.reducedMotion.matches,
     };

@@ -9,14 +9,17 @@ import { RetiredMatchError } from './store.js';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const derivePassword = promisify(scrypt);
 class PasswordBusyError extends Error {}
+class InterruptedMatchError extends Error {}
 const send = (socket, value) => { if (socket.readyState === 1) socket.send(JSON.stringify(value)); };
 const refuse = (socket, message, code) => send(socket, { type: 'error', message, code });
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true' } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 2 } = {}) {
+    if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
     this.rooms = new Map();
     this.sessions = new Map();
+    this.activeMatchLimit = activeMatchLimit; this.queue = [];
     this.passwordAttempts = new Map(); this.passwordWork = 0;
     this.heartbeatMs = heartbeatMs;
     this.capacityMetrics = capacityMetrics;
@@ -61,17 +64,105 @@ export class GameService {
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'guide-progress'] });
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'guide-progress', 'chat'] });
   }
   load(code) {
     if (!this.rooms.has(code)) {
       const saved = this.store.load(code);
       if (!saved) return null;
-      this.rooms.set(code, { data: saved, fault: null, recovered: Boolean(saved.game) });
+      if (saved.status === 'running') throw new InterruptedMatchError('This match was interrupted by a server restart and cannot resume. Its saved checkpoint was preserved; forget the reconnect key to start a new room.');
+      this.rooms.set(code, { data: saved, fault: null, recovered: Boolean(saved.game), chatHistories: new Map(), chatRates: new Map() });
     }
     return this.rooms.get(code);
   }
   sockets(code) { return [...this.sessions].filter(([, s]) => s.code === code); }
+  activeMatches() { return [...this.rooms.values()].filter(runtime => runtime.data.status === 'running' || (runtime.fault && runtime.data.game)).length; }
+  notifyQueue() {
+    for (const code of this.queue) {
+      const runtime = this.rooms.get(code);
+      if (runtime) this.announce(runtime);
+    }
+  }
+  removeFromQueue(code) {
+    const index = this.queue.indexOf(code);
+    if (index < 0) return false;
+    this.queue.splice(index, 1); this.notifyQueue();
+    return true;
+  }
+  startError(runtime) {
+    const room = runtime.data;
+    if (runtime.fault) return runtime.fault;
+    if (room.game) return 'This match has already started.';
+    const connected = new Set(this.sockets(room.code).map(([, peer]) => peer.slot));
+    if (room.multi) {
+      const humans = room.slots.slice(0, 8).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
+      if (!humans.length || humans.some(({ slot, index }) => !slot.ready || !connected.has(index))) return 'All humans must be connected and ready.';
+      const computers = humans.flatMap(({ index }) => [8 + index * 2, 9 + index * 2].filter(ai => room.slots[ai].controller === 'ai'));
+      if (new Set([...humans.map(({ slot }) => slot.team), ...computers.map(index => room.slots[index].team)]).size < 2)
+        return 'At least two opposing alliances are required.';
+    } else {
+      if (room.slots.some(slot => slot.controller === 'open' || (slot.controller === 'human' && !slot.ready)))
+        return 'Fill every slot and have all human players ready.';
+      if (room.slots.some((slot, index) => slot.controller === 'human' && !connected.has(index)))
+        return 'All humans must be connected.';
+      const teams = new Set(room.slots.map(slot => slot.team));
+      if ((room.mode === 'ffa' && teams.size !== 3) || (room.mode === 'teams' && teams.size !== 2))
+        return 'Use three distinct teams for FFA or two teams for 2v1.';
+    }
+    return null;
+  }
+  startMatch(runtime) {
+    const room = runtime.data;
+    if (room.multi) {
+      const humans = room.slots.slice(0, 8).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
+      const roster = [];
+      humans.forEach(({ slot, index }, island) => roster.push({ old: index, slot: { ...slot, island } }));
+      humans.forEach(({ index }, island) => {
+        for (const ai of [8 + index * 2, 9 + index * 2])
+          if (room.slots[ai].controller === 'ai') roster.push({ old: ai, slot: { ...room.slots[ai], island } });
+      });
+      const game = createGame(roster.map(entry => entry.slot), randomBytes(4).readUInt32LE(), { multiIsland: true });
+      const peers = this.sockets(room.code);
+      for (const [, peer] of peers) peer.slot = roster.findIndex(entry => entry.old === peer.slot);
+      room.creator = roster.findIndex(entry => entry.old === room.creator);
+      room.slots = roster.map(entry => entry.slot);
+      room.game = game;
+    } else room.game = createGame(room.slots, randomBytes(4).readUInt32LE());
+    room.status = 'running';
+    this.sockets(room.code).forEach(([, peer]) => { peer.synced = false; });
+    this.save(runtime); this.announce(runtime);
+  }
+  drainQueue() {
+    if (this.shuttingDown) return;
+    while (this.queue.length && this.activeMatches() < this.activeMatchLimit) {
+      const code = this.queue.shift(), runtime = this.rooms.get(code);
+      if (!runtime) continue;
+      const error = this.startError(runtime);
+      if (error) {
+        for (const [socket] of this.sockets(code)) refuse(socket, `Queued start cancelled: ${error}`);
+        this.announce(runtime);
+        continue;
+      }
+      try { this.startMatch(runtime); }
+      catch (error) {
+        runtime.fault = 'The queued match could not start. Contact the operator.';
+        console.error('Queued match start failed:', error.message);
+        this.announce(runtime);
+      }
+    }
+    this.notifyQueue();
+  }
+  endRoom(runtime, message) {
+    const code = runtime.data.code;
+    this.store.delete(code);
+    this.removeFromQueue(code);
+    for (const [peer, session] of this.sockets(code)) {
+      send(peer, { type: 'abandoned', message });
+      session.code = null; session.slot = -1; session.synced = false;
+    }
+    this.rooms.delete(code); this.passwordAttempts.delete(code);
+    this.drainQueue();
+  }
   missing(runtime) {
     const room = runtime.data;
     if (!room.game || room.status === 'finished') return [];
@@ -79,7 +170,7 @@ export class GameService {
       slot.controller === 'human' && !room.game.players[i].eliminated &&
       !this.sockets(room.code).some(([, session]) => session.slot === i && session.synced)).map(({ i }) => i);
   }
-  paused(runtime) { return Boolean(runtime.fault || this.missing(runtime).length); }
+  paused(runtime) { return Boolean(runtime.fault); }
   save(runtime) {
     try { this.store.save(runtime.data); return true; }
     catch (error) {
@@ -91,7 +182,7 @@ export class GameService {
   announce(runtime, targets = this.sockets(runtime.data.code)) {
     const room = runtime.data;
     const members = this.sockets(room.code), connected = new Set(members.map(([, session]) => session.slot));
-    const missing = this.missing(runtime), paused = Boolean(runtime.fault || missing.length);
+    const missing = this.missing(runtime), paused = Boolean(runtime.fault);
     for (const [socket, session] of targets) {
       if (socket.bufferedAmount > 1024 * 1024) {
         socket.close(1013, 'Client is too slow. Reconnect to restore the match.');
@@ -103,7 +194,7 @@ export class GameService {
           controller: slot.controller, hero: slot.hero, name: slot.name, team: slot.team, ready: slot.ready, difficulty: slot.difficulty || 'normal',
           connected: connected.has(i),
         })),
-        paused, missing, fault: runtime.fault, recovered: runtime.recovered,
+        paused, missing, fault: runtime.fault, recovered: runtime.recovered, queuePosition: this.queue.indexOf(room.code) + 1,
       };
       send(socket, room.game ? { type: 'state', room: metadata, state: snapshot(room.game, session.slot), needsSync: !session.synced } : { type: 'lobby', room: metadata });
     }
@@ -133,25 +224,64 @@ export class GameService {
       const runtime = this.rooms.get(session.code);
       if (!runtime) { refuse(socket, 'Join a room first.'); return; }
       const room = runtime.data, slot = room.slots[session.slot];
-      if (message.type === 'leave') {
-        if (room.game) { refuse(socket, 'A running human slot cannot be removed. Reconnect later or abandon the match explicitly.'); return; }
-        if (session.slot === room.creator) { refuse(socket, 'The lobby creator must abandon the lobby to leave.'); return; }
-        room.slots[session.slot] = { controller: 'open', hero: 'warden', name: 'Open slot', team: slot.team, difficulty: 'easy', ready: false };
-        session.code = null; session.slot = -1;
-        this.save(runtime); send(socket, { type: 'left' }); this.announce(runtime); return;
+      if (message.type === 'chat') {
+        let rate = runtime.chatRates.get(slot.tokenHash);
+        if (!rate || now - rate.start >= 10000) { rate = { start: now, count: 0 }; runtime.chatRates.set(slot.tokenHash, rate); }
+        if (rate.count >= 5) { refuse(socket, 'Chat is sending too quickly. Please wait.'); return; }
+        rate.count++;
+        const entry = { name: slot.name, channel: message.channel, text: message.text };
+        const recipients = room.slots.filter(member => member.controller === 'human' && member.tokenHash &&
+          (message.channel === 'all' || member.team === slot.team));
+        for (const recipient of recipients) {
+          const history = runtime.chatHistories.get(recipient.tokenHash) || [];
+          history.push(entry);
+          if (history.length > 50) history.shift();
+          runtime.chatHistories.set(recipient.tokenHash, history);
+        }
+        for (const [peer, peerSession] of this.sockets(room.code))
+          if (recipients.includes(room.slots[peerSession.slot])) send(peer, { type: 'chat', entry });
+        return;
+      }
+      if (message.type === 'cancelQueue') {
+        if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can cancel a queued start.'); return; }
+        if (!this.removeFromQueue(room.code)) { refuse(socket, 'This room is not waiting to start.'); return; }
+        this.announce(runtime); return;
+      }
+      if (message.type === 'exit' || message.type === 'leave') {
+        if (message.type === 'leave' && room.game) { refuse(socket, 'Use Exit to leave an active match.'); return; }
+        if (message.type === 'leave' && session.slot === room.creator) { refuse(socket, 'The lobby creator must end the room to leave.'); return; }
+        if (session.slot === room.creator) {
+          this.endRoom(runtime, 'The host ended the room and match.'); return;
+        }
+        if (runtime.fault) { refuse(socket, runtime.fault); return; }
+        if (room.game) {
+          const player = room.game.players[session.slot], eliminated = player.eliminated, entities = room.game.entities, tokenHash = slot.tokenHash;
+          player.eliminated = true;
+          room.game.entities = entities.filter(entity => entity.owner !== session.slot);
+          delete slot.tokenHash;
+          if (!this.save(runtime)) {
+            player.eliminated = eliminated; room.game.entities = entities; slot.tokenHash = tokenHash;
+            this.announce(runtime); return;
+          }
+          runtime.chatHistories.delete(tokenHash); runtime.chatRates.delete(tokenHash);
+        } else {
+          room.slots[session.slot] = { controller: 'open', hero: 'warden', name: 'Open slot', team: slot.team, difficulty: 'easy', ready: false };
+          if (!this.save(runtime)) { room.slots[session.slot] = slot; this.announce(runtime); return; }
+          runtime.chatHistories.delete(slot.tokenHash); runtime.chatRates.delete(slot.tokenHash);
+        }
+        this.removeFromQueue(room.code);
+        session.code = null; session.slot = -1; session.synced = false;
+        send(socket, { type: 'left' }); this.announce(runtime);
+        if (room.game && !this.sockets(room.code).length) this.endRoom(runtime, 'All players left the match.');
+        return;
       }
       if (message.type === 'abandon') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can abandon this match.'); return; }
-        this.store.delete(room.code);
-        for (const [peer, s] of this.sockets(room.code)) {
-          send(peer, { type: 'abandoned', message: 'The room creator explicitly abandoned this match.' });
-          s.code = null; s.slot = -1; s.synced = false;
-        }
-        this.rooms.delete(room.code); this.passwordAttempts.delete(room.code); return;
+        this.endRoom(runtime, 'The room creator explicitly abandoned this match.'); return;
       }
       if (runtime.fault) { refuse(socket, runtime.fault); return; }
       if (message.type === 'synced') {
-        if (room.game && message.tick === room.game.tick) { session.synced = true; this.announce(runtime); }
+        if (room.game && message.tick <= room.game.tick) { session.synced = true; this.announce(runtime); }
         return;
       }
       if (message.type === 'resign') {
@@ -169,8 +299,8 @@ export class GameService {
         send(socket, { type: 'ack', seq: message.seq, ok: result.ok }); return;
       }
       if (room.game) { refuse(socket, 'Lobby settings are locked after the match starts.'); return; }
-      if (message.type === 'profile') { slot.name = message.name; slot.hero = message.hero; slot.ready = false; }
-      else if (message.type === 'ready') slot.ready = message.ready;
+      if (message.type === 'profile') { this.removeFromQueue(room.code); slot.name = message.name; slot.hero = message.hero; slot.ready = false; }
+      else if (message.type === 'ready') { this.removeFromQueue(room.code); slot.ready = message.ready; }
       else if (message.type === 'configure') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can configure slots.'); return; }
         const target = room.slots[message.slot];
@@ -178,46 +308,26 @@ export class GameService {
         if (room.multi && ((message.slot < 8 && !['open', 'closed', 'human'].includes(message.controller)) ||
             (message.slot >= 8 && !['ai', 'closed'].includes(message.controller)))) { refuse(socket, 'Choose an allowed setting for this slot.'); return; }
         if ((target.controller === 'human') !== (message.controller === 'human')) { refuse(socket, 'Human slots must join or leave themselves.'); return; }
+        this.removeFromQueue(room.code);
         target.team = message.team;
         if (target.controller !== 'human' && message.difficulty) target.difficulty = message.difficulty;
         if (target.controller !== 'human') Object.assign(target, { controller: message.controller, hero: message.hero, name: message.controller === 'ai' ? `Computer ${room.multi ? message.slot - 7 : message.slot + 1}` : message.controller === 'closed' ? 'Closed slot' : 'Open slot', ready: false });
         room.slots.forEach(s => { s.ready = false; });
       } else if (message.type === 'start') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the creator can start.'); return; }
-        if (room.multi) {
-          const humans = room.slots.slice(0, 8).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
-          if (humans.some(({ slot, index }) => !slot.ready || !this.sockets(room.code).some(([, peer]) => peer.slot === index))) {
-            refuse(socket, 'All humans must be connected and ready.'); return;
-          }
-          const roster = [];
-          humans.forEach(({ slot, index }, island) => roster.push({ old: index, slot: { ...slot, island } }));
-          const computers = humans.flatMap(({ index }) => [8 + index * 2, 9 + index * 2]
-            .filter(aiIndex => room.slots[aiIndex].controller === 'ai'));
-          computers.forEach((aiIndex, index) => {
-            const island = index % humans.length;
-            roster.push({ old: aiIndex, slot: { ...room.slots[aiIndex], island } });
-          });
-          if (new Set(roster.map(entry => entry.slot.team)).size < 2) { refuse(socket, 'At least two opposing alliances are required.'); return; }
-          const game = createGame(roster.map(entry => entry.slot), randomBytes(4).readUInt32LE(), { multiIsland: true });
-          const peers = this.sockets(room.code);
-          for (const [, peer] of peers) peer.slot = roster.findIndex(entry => entry.old === peer.slot);
-          room.creator = roster.findIndex(entry => entry.old === room.creator);
-          room.slots = roster.map(entry => entry.slot);
-          room.game = game; room.status = 'running';
-          peers.forEach(([, peer]) => { peer.synced = false; });
-        } else {
-        if (room.slots.some(s => s.controller === 'open' || (s.controller === 'human' && !s.ready))) { refuse(socket, 'Fill every slot and have all human players ready.'); return; }
-        if (room.slots.some((s, i) => s.controller === 'human' && !this.sockets(room.code).some(([, peer]) => peer.slot === i))) { refuse(socket, 'All humans must be connected.'); return; }
-        const counts = room.slots.reduce((map, s) => map.set(s.team, (map.get(s.team) || 0) + 1), new Map());
-        if ((room.mode === 'ffa' && counts.size !== 3) || (room.mode === 'teams' && counts.size !== 2)) { refuse(socket, 'Use three distinct teams for FFA or two teams for 2v1.'); return; }
-        room.game = createGame(room.slots, randomBytes(4).readUInt32LE());
-        room.status = 'running';
-        this.sockets(room.code).forEach(([, peer]) => { peer.synced = false; });
+        const error = this.startError(runtime);
+        if (error) { refuse(socket, error); return; }
+        if (this.queue.includes(room.code)) { refuse(socket, 'This room is already waiting to start.'); return; }
+        if (this.activeMatches() >= this.activeMatchLimit || this.queue.length) {
+          if (this.queue.length >= 32) { refuse(socket, 'The start queue is full. Please try again later.'); return; }
+          this.queue.push(room.code); this.announce(runtime); this.drainQueue(); return;
         }
+        this.startMatch(runtime); return;
       }
-      this.save(runtime); this.announce(runtime);
+        this.save(runtime); this.announce(runtime);
     } catch (error) {
       if (error instanceof RetiredMatchError) { refuse(socket, error.message, 'RETIRED_MATCH'); return; }
+      if (error instanceof InterruptedMatchError) { refuse(socket, error.message, 'INTERRUPTED_MATCH'); return; }
       if (error instanceof PasswordBusyError) { refuse(socket, error.message, 'PASSWORD_BUSY'); return; }
       console.error('Room operation failed:', error.message);
       refuse(socket, 'Server operation failed. Your saved match was not intentionally reset; contact the operator.');
@@ -246,7 +356,7 @@ export class GameService {
         name: message.multi && i >= 8 ? `Computer ${i - 7}` : 'Open slot', hero: 'warden', difficulty: 'easy',
         team: message.multi ? i : message.mode === 'teams' ? (i === 0 ? 0 : 1) : i, ready: false, lastSeq: 0,
       }));
-      runtime = { data: { version: VERSION, code, creator: 0, mode: message.mode, multi: Boolean(message.multi), roomName: message.roomName || `${message.name}'s room`, ...(passwordHash ? { passwordHash } : {}), slots, status: 'lobby', game: null }, fault: null, recovered: false };
+      runtime = { data: { version: VERSION, code, creator: 0, mode: message.mode, multi: Boolean(message.multi), roomName: message.roomName || `${message.name}'s room`, ...(passwordHash ? { passwordHash } : {}), slots, status: 'lobby', game: null }, fault: null, recovered: false, chatHistories: new Map(), chatRates: new Map() };
       this.rooms.set(code, runtime); index = 0;
     } else {
       runtime = this.load(message.code);
@@ -282,10 +392,12 @@ export class GameService {
     if (message.type !== 'resume') {
       token = randomBytes(32).toString('hex');
       Object.assign(room.slots[index], { controller: 'human', name: message.name, hero: message.hero, tokenHash: digest(token), ready: false, lastSeq: 0 });
+      this.removeFromQueue(room.code);
     }
     session.code = room.code; session.slot = index; session.synced = false;
     if (!this.save(runtime)) { refuse(socket, runtime.fault); this.announce(runtime); return; }
     send(socket, { type: 'session', code: room.code, token: token || message.token, slot: index, seq: room.slots[index].lastSeq, recovered: runtime.recovered });
+    send(socket, { type: 'chat-history', entries: runtime.chatHistories.get(room.slots[index].tokenHash) || [] });
     this.announce(runtime);
   }
   disconnect(socket) {
@@ -295,11 +407,22 @@ export class GameService {
     if (!session.code) return;
     const runtime = this.rooms.get(session.code);
     if (!runtime) return;
+    this.removeFromQueue(session.code);
     if (!runtime.data.game) runtime.data.slots[session.slot].ready = false;
-    this.save(runtime); this.announce(runtime);
-    if (!this.sockets(session.code).length && !runtime.fault) this.rooms.delete(session.code);
+    if (runtime.data.game && !this.sockets(session.code).length && !runtime.fault) {
+      try { this.endRoom(runtime, 'All players disconnected.'); }
+      catch (error) {
+        runtime.fault = 'Room cleanup failed. Contact the operator.';
+        console.error('Room cleanup failed:', error.message);
+      }
+      return;
+    }
+    if (!runtime.fault) this.save(runtime);
+    this.announce(runtime);
+    if (!this.sockets(session.code).length && !runtime.fault && !runtime.chatHistories.size) this.rooms.delete(session.code);
   }
   tick() {
+    let finished = false;
     for (const runtime of this.rooms.values()) {
       const room = runtime.data;
       if (room.status !== 'running' || this.paused(runtime)) continue;
@@ -307,7 +430,7 @@ export class GameService {
         const stepStarted = this.capacityMetrics ? performance.now() : null;
         stepGame(room.game);
         if (stepStarted !== null) this.recordStepMetric(performance.now() - stepStarted);
-        if (room.game.winner !== null) room.status = 'finished';
+        if (room.game.winner !== null) { room.status = 'finished'; finished = true; }
         const checkpoint = room.multi ? room.game.tick % 20 === 1 : room.game.tick % 20 === 0;
         if (checkpoint || room.status === 'finished') this.save(runtime);
         if (runtime.fault || room.status === 'finished') this.announce(runtime);
@@ -321,10 +444,15 @@ export class GameService {
         this.announce(runtime);
       }
     }
+    if (finished) this.drainQueue();
   }
   close() {
+    this.shuttingDown = true;
     clearInterval(this.timer); clearInterval(this.heartbeat);
-    for (const runtime of this.rooms.values()) this.save(runtime);
+    for (const runtime of this.rooms.values()) {
+      if (runtime.data.game && !runtime.fault) this.endRoom(runtime, 'Server stopped; the match has ended.');
+      else if (!runtime.fault) this.save(runtime);
+    }
     for (const socket of this.sessions.keys()) socket.terminate();
     this.sessions.clear(); this.rooms.clear();
   }

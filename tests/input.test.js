@@ -15,7 +15,7 @@ describe('unified touch and mouse input', () => {
   describe('desktop edge scrolling', () => {
     const mouse = (x, y, extra = {}) => ({ clientX: x, clientY: y, pointerType: 'mouse', buttons: 0, ...extra });
     it.each([
-      [1, 400, -1, 0], [35, 400, -1, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
+      [1, 400, -1, 0], [99, 400, -1, 0], [100, 400, 0, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
     ])('pans at viewport edges, not in the center (%i, %i)', (x, y, dx, dz) => {
       expect(edgePan(mouse(x, y), 1000, 800)).toEqual({ x: dx, z: dz });
     });
@@ -53,5 +53,12 @@ describe('unified touch and mouse input', () => {
     expect(input.up(pointer(1, 5, 5))).toBe(null);
     const right = pointer(2, 20, 20, { pointerType: 'mouse', button: 2 });
     input.down(right); expect(input.up(right)).toMatchObject({ type: 'context', touch: false });
+  });
+  it('passes Ctrl-click through for mouse selection without affecting touch', () => {
+    const input = new PointerInput();
+    const mouse = pointer(1, 20, 20, { pointerType: 'mouse', ctrlKey: true });
+    input.down(mouse); expect(input.up(mouse)).toMatchObject({ type: 'tap', sameType: true });
+    const touch = pointer(2, 20, 20, { ctrlKey: true });
+    input.down(touch); expect(input.up(touch)).toMatchObject({ type: 'tap', sameType: false });
   });
 });

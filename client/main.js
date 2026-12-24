@@ -21,6 +21,7 @@ function setMarkup(id, value) {
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
 let placementPoint = null;
+let lastIdleWorker = null;
 let lastBattleSound = 0, lastBuildingSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
 const input = new PointerInput();
@@ -39,7 +40,36 @@ try {
   $('quality').value = matchMedia('(pointer: coarse)').matches ? 'low' : saved || 'medium';
 } catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
 const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });
+let openingTimer;
+function finishOpening() {
+  clearTimeout(openingTimer);
+  scene.endOpening();
+  $('opening').hidden = true;
+  if (!room) $('welcome').hidden = false;
+}
+function startOpening() {
+  if (room) return;
+  if (!scene.beginOpening()) return;
+  $('welcome').hidden = true;
+  $('opening').hidden = false;
+  openingTimer = setTimeout(finishOpening, 5000);
+}
+$('skip-opening').addEventListener('click', finishOpening);
+scene.reducedMotion.addEventListener('change', () => { if (scene.reducedMotion.matches && !$('opening').hidden) finishOpening(); });
+window.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('opening').hidden) finishOpening(); });
+if (document.readyState === 'complete') startOpening();
+else window.addEventListener('load', startOpening, { once: true });
+const setupMobile = matchMedia('(max-width: 760px), (hover: none) and (pointer: coarse)');
+function setSetupExpanded(expanded) {
+  $('setup-content').hidden = !expanded;
+  $('setup-toggle').setAttribute('aria-expanded', String(expanded));
+  $('setup-toggle').textContent = expanded ? 'Hide panel' : 'Show panel';
+  $('welcome').classList.toggle('setup-collapsed', !expanded);
+}
+$('setup-toggle').addEventListener('click', () => setSetupExpanded($('setup-content').hidden));
+setupMobile.addEventListener('change', () => { if (!setupMobile.matches) setSetupExpanded(true); });
 let joshRequest = null;
+const joshHistoryKey = 'red-dragon-josh-history-v1';
 const joshArt = $('josh-art');
 const reportJoshImageError = () => { $('josh-image-error').hidden = false; };
 joshArt.addEventListener('error', reportJoshImageError);
@@ -56,8 +86,11 @@ $('josh-form').addEventListener('submit', async event => {
   $('josh-error').textContent = '';
   $('josh-message').textContent = 'Josh is thinking... Replies time out after 10 seconds.';
   try {
-    const reply = await askJosh($('server-url').value.trim(), $('josh-question').value.trim(), request.signal);
+    const seen = JSON.parse(sessionStorage.getItem(joshHistoryKey) || '[]');
+    if (!Array.isArray(seen) || seen.some(id => !Number.isInteger(id) || id < 0)) throw new Error('Josh answer history is invalid.');
+    const reply = await askJosh($('server-url').value.trim(), $('josh-question').value.trim(), request.signal, seen);
     if (!request.signal.aborted) {
+      if (!seen.includes(reply.adviceId)) sessionStorage.setItem(joshHistoryKey, JSON.stringify([...seen, reply.adviceId]));
       $('josh-message').textContent = displayJoshReply(reply);
     }
   } catch (error) {
@@ -83,9 +116,33 @@ const connection = new Connection(receive, (status, live) => {
   if (!live) guide.disconnect();
   $('connection').classList.toggle('live', live);
   $('connection').replaceChildren(Object.assign(document.createElement('i'), {}), document.createTextNode(` ${status}`));
-  if (!live && view) { $('battle-banner').textContent = 'Connection lost. The match pauses on disconnect detection. Reconnecting…'; $('battle-banner').hidden = false; }
+  if (!live && view) { $('battle-banner').textContent = 'Connection lost. The match may continue while you reconnect.'; $('battle-banner').hidden = false; }
 }, message => {
   $('setup-error').textContent = message; toast(message);
+});
+function appendChat(entry) {
+  const line = document.createElement('p');
+  line.textContent = `${entry.channel === 'allies' ? '[Allies] ' : ''}${entry.name}: ${entry.text}`;
+  const log = $('chat-log');
+  log.append(line);
+  while (log.children.length > 50) log.firstElementChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+function setChatOpen(open) {
+  $('chat-panel').hidden = !open;
+  $('chat-toggle').setAttribute('aria-expanded', String(open));
+  if (open) $('chat-message').focus();
+}
+$('chat-toggle').addEventListener('click', () => setChatOpen($('chat-panel').hidden));
+$('chat-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const text = $('chat-message').value.trim();
+  if (!text) return;
+  if (connection.send({ type: 'chat', channel: $('chat-channel').value, text })) $('chat-message').value = '';
+});
+$('chat-panel').addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); setChatOpen(false); $('chat-toggle').focus(); }
+  event.stopPropagation();
 });
 const configured = import.meta.env.VITE_SERVER_URL;
 $('server-url').value = connection.session?.server || configured || (['localhost', '127.0.0.1'].includes(location.hostname) ? `ws://${location.hostname}:3001/ws` : '');
@@ -157,17 +214,23 @@ $('create-button').addEventListener('click', () => enter('create'));
 $('join-button').addEventListener('click', () => enter('join'));
 $('resume-button').addEventListener('click', () => enter('resume'));
 $('forget-button').addEventListener('click', () => {
-  if (!confirm('Forget this browser’s reconnect key? This does not delete the server match. Your human slot will remain reserved and cannot be reclaimed without its key.')) return;
+  if (!confirm('Forget this browser’s reconnect key? You cannot reclaim your slot without it. Forgetting the key does not itself delete the server match.')) return;
   connection.forget(); $('resume-button').hidden = true; $('forget-button').hidden = true;
 });
 function receive(message) {
   if (message.type === 'ack') { guide.ack(message.seq, message.ok); return; }
+  if (message.type === 'chat-history') { $('chat-log').replaceChildren(); message.entries.forEach(appendChat); return; }
+  if (message.type === 'chat') { appendChat(message.entry); return; }
   if (message.type === 'rooms') {
     rooms = message.rooms; selectedRoom = null; $('join-password').value = ''; renderRooms(); return;
   }
   if (message.type === 'session') guide.disconnect();
   if (message.type === 'session') { $('resume-button').hidden = false; $('forget-button').hidden = false; }
   if (message.type === 'left' || message.type === 'abandoned') {
+    if (room && room.status !== 'lobby') {
+      try { sessionStorage.removeItem(joshHistoryKey); }
+      catch { toast('Josh answer history could not be cleared.'); }
+    }
     guide.disconnect();
     room = null; view = null; selected = [];
     outcomeSeen = null; $('outcome').hidden = true; document.body.classList.remove('show-outcome');
@@ -175,6 +238,8 @@ function receive(message) {
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
     $('match-title').hidden = false; $('battle-banner').hidden = true; $('resume-button').hidden = true;
     $('forget-button').hidden = true; $('touch-controls').hidden = true;
+    $('desktop-controls').hidden = true; $('idle-worker').hidden = true; lastIdleWorker = null;
+    $('chat').hidden = true; $('chat-log').replaceChildren(); setChatOpen(false);
     document.body.classList.remove('in-match'); setMode(null); input.reset();
     scene.reset();
     sound.setInMatch(false).catch(error => toast(`Music unavailable: ${error.message}. Retry from Menu.`));
@@ -183,14 +248,19 @@ function receive(message) {
   }
   if (message.type !== 'lobby' && message.type !== 'state') return;
   sound.setInMatch(message.type === 'state').catch(error => toast(`Music unavailable: ${error.message}. Retry from Menu.`));
+  const queueCancelled = message.type === 'lobby' && room && room.code === message.room.code && room.queuePosition && !message.room.queuePosition;
   room = message.room;
+  if (queueCancelled) toast('The queued start was canceled. Press Set sail to try again.');
   const commanderName = room.slots[room.you].name;
   if ($('player-name').value !== commanderName) { $('player-name').value = commanderName; rememberCommanderName(commanderName); }
   $('welcome').hidden = true;
+  $('chat').hidden = !connection.features.includes('chat');
   $('lobby').hidden = message.type !== 'lobby';
   $('hud').hidden = message.type !== 'state';
   document.body.classList.toggle('in-match', message.type === 'state');
   $('touch-controls').hidden = message.type !== 'state';
+  $('desktop-controls').hidden = message.type !== 'state';
+  $('idle-worker').hidden = message.type !== 'state';
   if (message.type === 'lobby') renderLobby();
   else {
     if (view && !message.needsSync && !room.paused && message.state.tick > view.tick) {
@@ -209,6 +279,10 @@ function receive(message) {
     }
     view = message.state;
     scene.setView(view);
+    const idle = idleWorkers();
+    $('idle-worker').disabled = idle.length === 0;
+    $('idle-worker').querySelector('span').textContent = String(idle.length);
+    $('idle-worker').setAttribute('aria-label', `Select idle peasant (${idle.length} idle)`);
     refreshPlacement();
     guide.observe(view, room.code);
     select(selected.filter(id => view.entities.some(e => e.id === id)), false);
@@ -216,9 +290,8 @@ function receive(message) {
     const player = view.players[view.you];
     $('resources').innerHTML = `<span>◆ ${Math.floor(player.gold)} <small>GOLD</small></span><span>♣ ${Math.floor(player.lumber)} <small>LUMBER</small></span><span>${player.supply.used}/${player.supply.cap} <small>SUPPLY</small></span>`;
     $('game-clock').textContent = `${String(Math.floor(view.tick / 1200)).padStart(2, '0')}:${String(Math.floor(view.tick / 20) % 60).padStart(2, '0')}`;
-    const missing = room.missing.map(i => room.slots[i].name).join(', ');
     $('battle-banner').hidden = !room.paused && view.winner === null && !player.eliminated;
-    $('battle-banner').textContent = room.fault || (view.winner !== null ? view.winner === -1 ? 'The island falls silent. Draw.' : view.winner === player.team ? 'VICTORY — The island is yours.' : 'DEFEAT — Another banner claims the island.' : player.eliminated ? 'Your stronghold has fallen. Watching your team.' : `MATCH PAUSED — Waiting for ${missing}. Slots are reserved indefinitely.`);
+    $('battle-banner').textContent = room.fault || (view.winner !== null ? view.winner === -1 ? 'The island falls silent. Draw.' : view.winner === player.team ? 'VICTORY — The island is yours.' : 'DEFEAT — Another banner claims the island.' : player.eliminated ? 'Your stronghold has fallen. Watching your team.' : 'The match is halted.');
     if (message.needsSync && room.recovered) toast('Restored from the last durable checkpoint. Recent actions may have rolled back.');
     if (view.winner !== null && outcomeSeen !== room.code) {
       outcomeSeen = room.code;
@@ -234,8 +307,11 @@ function receive(message) {
 }
 function renderLobby() {
   $('lobby-code').textContent = room.roomName || 'Your company';
+  $('queue-status').hidden = !room.queuePosition;
+  $('queue-status').textContent = room.queuePosition ? `Waiting for a match slot · position ${room.queuePosition}. Wait time varies.` : '';
+  $('cancel-queue').hidden = !room.queuePosition || room.you !== room.creator;
   if (room.multi) {
-    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island and one computer by default.`;
+    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island and one computer by default. The host can assign alliances for human and computer players.`;
     const creator = room.you === room.creator;
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
@@ -280,7 +356,7 @@ function renderLobby() {
       }
     }
     $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
-    $('start-button').hidden = !creator;
+    $('start-button').hidden = !creator || Boolean(room.queuePosition);
     return;
   }
   $('lobby-description').textContent = `${room.mode === 'ffa' ? '1v1v1 · Three-way free-for-all' : '2v1 · Unequal alliances'} · You are ${room.slots[room.you].name}`;
@@ -304,7 +380,7 @@ function renderLobby() {
       </select></label>` : ''}
     </article>`).join('');
   $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
-  $('start-button').hidden = !creator;
+  $('start-button').hidden = !creator || Boolean(room.queuePosition);
 }
 $('slots').addEventListener('change', event => {
   const element = event.target, index = Number(element.dataset.slot), field = element.dataset.field;
@@ -314,6 +390,7 @@ $('slots').addEventListener('change', event => {
 });
 $('ready-button').addEventListener('click', () => connection.send({ type: 'ready', ready: !room.slots[room.you].ready }));
 $('start-button').addEventListener('click', () => connection.send({ type: 'start' }));
+$('cancel-queue').addEventListener('click', () => connection.send({ type: 'cancelQueue' }));
 $('invite-button').addEventListener('click', async () => {
   const url = new URL(location.href); url.searchParams.delete('room');
   try { await navigator.clipboard.writeText(url.href); toast(`Site link copied. Friends can find "${room.roomName}" in the room list.`); }
@@ -321,9 +398,9 @@ $('invite-button').addEventListener('click', async () => {
 });
 function abandon() {
   if (!room) return;
-  if (room.you !== room.creator && room.status === 'lobby') { connection.send({ type: 'leave' }); return; }
-  if (room.you !== room.creator) { toast('Only the original room creator can abandon the saved match.'); return; }
-  if (confirm('Permanently delete this room and its saved game for everyone? This cannot be undone.')) connection.send({ type: 'abandon' });
+  const prompt = room.you === room.creator ? 'Exit and end this room and match for everyone?' :
+    room.status === 'lobby' ? 'Exit this room?' : 'Exit and eliminate your forces from this match?';
+  if (confirm(prompt)) connection.send({ type: 'exit' });
 }
 $('abandon-lobby').addEventListener('click', abandon);
 $('abandon-button').addEventListener('click', () => { abandon(); $('menu').close(); });
@@ -395,6 +472,17 @@ function select(ids, user = true) {
 }
 function selectedEntities() { return view ? selected.map(id => view.entities.find(e => e.id === id)).filter(Boolean) : []; }
 function selectedUnits() { return selectedEntities().filter(e => e.owner === view.you && e.type === 'unit'); }
+function idleWorkers() {
+  return view ? view.entities.filter(e => e.owner === view.you && e.kind === 'worker' && !e.order && !e.inCombat) : [];
+}
+$('idle-worker').addEventListener('click', () => {
+  const workers = idleWorkers();
+  if (!workers.length) return;
+  const index = workers.findIndex(worker => worker.id === lastIdleWorker);
+  const worker = workers[(index + 1) % workers.length];
+  lastIdleWorker = worker.id;
+  select([worker.id]); scene.center(worker);
+});
 function renderResources() {
   const workers = selectedEntities().filter(e => e.owner === view.you && e.kind === 'worker');
   const gathering = workers.filter(e => e.order?.action === 'gather');
@@ -439,7 +527,7 @@ function refreshPlacement() {
   scene.ghost.material.color.set(status === 'valid' ? '#66e091' : status === 'invalid' ? '#f05b53' : '#e5c084');
 }
 function command(value) {
-  if (!view || room.paused || room.status !== 'running') { toast('The match must be active and all human players connected.'); return; }
+  if (!view || room.paused || room.status !== 'running') { toast('The match must be active and not halted.'); return; }
   if (connection.command(value)) { sound.play('order'); guide.sent(connection.seq, value.action); }
 }
 function renderSelection() {
@@ -595,7 +683,10 @@ canvas.addEventListener('pointerup', event => {
     setMode(null);
   } else {
     const hit = scene.hit(point, gesture.touch);
-    select(hit?.type ? [...(gesture.additive ? selected : []), hit.id] : []);
+    const matching = gesture.sameType && hit?.type === 'unit' && hit.owner === view.you ?
+      view.entities.filter(e => e.type === 'unit' && e.owner === view.you && e.kind === hit.kind && !e.remembered && scene.screenPoint(e).visible).map(e => e.id) :
+      hit?.type ? [hit.id] : [];
+    select([...(gesture.additive ? selected : []), ...matching]);
   }
 });
 function clearResourceHover() {
@@ -651,7 +742,7 @@ function chooseHero() {
   if (hero) { select([hero.id]); scene.center(hero); if (activePlay()) guide.mark('camera'); }
   else toast('Your hero has fallen. Select the Oath Sanctuary to revive.');
 }
-$('touch-controls').addEventListener('click', event => {
+function quickControl(event) {
   const button = event.target.closest('[data-quick]');
   if (!button || !view) return;
   const value = button.dataset.quick;
@@ -662,7 +753,9 @@ $('touch-controls').addEventListener('click', event => {
   if (value === 'workers' || value === 'army') select(view.entities.filter(e => e.owner === view.you && e.type === 'unit' && (value === 'workers' ? e.kind === 'worker' : e.kind !== 'worker')).map(e => e.id));
   if (value === 'map') document.body.classList.toggle('show-minimap');
   if (value === 'stop' && selectedUnits().length) action('stop');
-});
+}
+$('touch-controls').addEventListener('click', quickControl);
+$('desktop-controls').addEventListener('click', quickControl);
 $('hud-tabs').addEventListener('click', event => {
   const tab = event.target.closest('[data-tab]');
   if (!tab) return;
@@ -678,15 +771,13 @@ layout(); window.addEventListener('resize', layout); touchDevice.addEventListene
 document.addEventListener('visibilitychange', () => {
   cancelGesture();
   sound.visibility(document.hidden).catch(error => toast(`Audio could not resume: ${error.message}`));
-  if (!touchDevice.matches || !connection.session) return;
-  if (document.hidden) connection.suspend();
-  else connection.ensureConnected().catch(error => toast(error.message));
+  if (!document.hidden && connection.session) connection.ensureConnected().catch(error => toast(error.message));
 });
 window.addEventListener('pagehide', () => { if (touchDevice.matches) connection.suspend(); });
 window.addEventListener('pageshow', event => { if (event.persisted && connection.session) connection.ensureConnected().catch(error => toast(error.message)); });
 canvas.addEventListener('webglcontextlost', event => {
-  event.preventDefault(); connection.suspend();
-  toast('Graphics context lost. Your match is paused; restoring graphics will reconnect your slot.');
+  event.preventDefault();
+  toast('Graphics context lost. The match may continue while graphics are restored.');
 });
 canvas.addEventListener('webglcontextrestored', () => {
   if (view) scene.setView(view);
