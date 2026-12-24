@@ -276,8 +276,14 @@ test('cinematic intro, reduced motion and reflective match outcome preserve batt
 test('desktop playable economy, hero controls and solo refresh behavior', async ({ page }) => {
   test.setTimeout(75000);
   const errors = watchErrors(page);
+  let compactSnapshots = 0;
+  page.on('websocket', socket => socket.on('framereceived', frame => {
+    const message = JSON.parse(frame.payload.toString());
+    if (message.type === 'state' && message.state.fogPacked?.startsWith('~')) compactSnapshots++;
+  }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
+  await expect.poll(() => compactSnapshots).toBeGreaterThan(0);
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await selectWorker(page);

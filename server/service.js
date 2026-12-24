@@ -14,7 +14,7 @@ const send = (socket, value) => { if (socket.readyState === 1) socket.send(JSON.
 const refuse = (socket, message, code) => send(socket, { type: 'error', message, code });
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 2, matchMetrics } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics } = {}) {
     if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
     this.matchMetrics = matchMetrics;
@@ -71,12 +71,12 @@ export class GameService {
     this.lastCapacityMetricAt = now;
   }
   attach(socket) {
-    this.sessions.set(socket, { code: null, slot: -1, alive: true, synced: false, lastWindow: Date.now(), messages: 0 });
+    this.sessions.set(socket, { code: null, slot: -1, alive: true, synced: false, fogRle: false, lastWindow: Date.now(), messages: 0 });
     socket.on('pong', () => { const session = this.sessions.get(socket); if (session) session.alive = true; });
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'guide-progress', 'chat'] });
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'guide-progress', 'chat', 'fog-rle-v1'] });
   }
   load(code) {
     if (!this.rooms.has(code)) {
@@ -222,7 +222,7 @@ export class GameService {
         })),
         paused, missing, fault: runtime.fault, recovered: runtime.recovered, queuePosition: this.queue.indexOf(room.code) + 1,
       };
-      send(socket, room.game ? { type: 'state', room: metadata, state: snapshot(room.game, session.slot), needsSync: !session.synced } : { type: 'lobby', room: metadata });
+      send(socket, room.game ? { type: 'state', room: metadata, state: snapshot(room.game, session.slot, session.fogRle), needsSync: !session.synced } : { type: 'lobby', room: metadata });
     }
   }
   async receive(socket, raw) {
@@ -310,7 +310,7 @@ export class GameService {
       }
       if (runtime.fault) { refuse(socket, runtime.fault); return; }
       if (message.type === 'synced') {
-        if (room.game && message.tick <= room.game.tick) { session.synced = true; this.announce(runtime); }
+        if (room.game && message.tick <= room.game.tick) { session.synced = true; session.fogRle = message.fogRle === true; this.announce(runtime); }
         return;
       }
       if (message.type === 'resign') {

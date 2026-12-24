@@ -15,6 +15,7 @@ it('runs isolated socket clients and checkpoints, then removes its scratch datab
     expect(result.acknowledgedCommands).toBe(2);
     expect(result.snapshots).toBeGreaterThanOrEqual(2);
     expect(result.snapshotBytes).toBeGreaterThan(0);
+    expect(result.wireBytes).toBeGreaterThan(0);
     expect(result.tickMs.p95).toBeGreaterThanOrEqual(0);
     expect(result.achievedTickRate).toBeGreaterThan(0);
     expect(await readdir(scratchDir)).toEqual([]);

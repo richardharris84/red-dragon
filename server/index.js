@@ -34,7 +34,13 @@ export async function startServer(options = {}) {
     response.writeHead(request.url === '/healthz' ? (healthy ? 200 : 503) : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify(request.url === '/healthz' ? { ok: healthy, service: 'red-dragon-isles', version: VERSION } : { error: 'Not found' }));
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: false });
+  const wss = new WebSocketServer({
+    noServer: true, maxPayload: 16 * 1024,
+    perMessageDeflate: {
+      serverNoContextTakeover: true, clientNoContextTakeover: true,
+      zlibDeflateOptions: { level: 1, memLevel: 4 }, concurrencyLimit: 4, threshold: 1024,
+    },
+  });
   http.on('upgrade', (request, socket, head) => {
     if (request.url !== '/ws' || !origins.includes(request.headers.origin)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;

@@ -26,7 +26,7 @@ export const messageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('configure'), slot: z.number().int().min(0).max(23), controller: z.enum(['open', 'closed', 'ai', 'human']), hero, team: z.number().int().min(0).max(23), difficulty: z.enum(['easy', 'normal']).optional() }),
   z.object({ type: z.literal('profile'), name: z.string().trim().min(1).max(24), hero }),
   z.object({ type: z.literal('ready'), ready: z.boolean() }),
-  z.object({ type: z.literal('synced'), tick: z.number().int().nonnegative() }),
+  z.object({ type: z.literal('synced'), tick: z.number().int().nonnegative(), fogRle: z.boolean().optional() }),
   z.object({ type: z.literal('chat'), channel: z.enum(['all', 'allies']), text: z.string().trim().min(1).max(240).refine(text => [...text].every(char => char.codePointAt(0) >= 32 && char.codePointAt(0) !== 127)) }),
   z.object({ type: z.enum(['start', 'leave', 'abandon', 'resign', 'exit', 'cancelQueue']) }),
   z.object({ type: z.literal('command'), seq: z.number().int().positive(), command }),

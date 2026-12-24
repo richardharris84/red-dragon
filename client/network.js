@@ -70,7 +70,8 @@ export class Connection {
           if (value.code === 'SLOT_BUSY') this.scheduleRetry();
         }
         this.onMessage(value);
-        if (value.type === 'state' && value.needsSync) this.send({ type: 'synced', tick: value.state.tick });
+        if (value.type === 'state' && value.needsSync)
+          this.send({ type: 'synced', tick: value.state.tick, ...(this.features.includes('fog-rle-v1') ? { fogRle: true } : {}) });
       };
       socket.onclose = () => {
         clearTimeout(timeout);

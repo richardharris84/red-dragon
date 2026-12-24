@@ -19,17 +19,19 @@ class Peer {
     this.bytes = 0;
     this.acks = 0;
     this.synced = false;
+    this.features = [];
     this.failure = null;
     socket.on('message', raw => {
       try {
         const message = JSON.parse(raw.toString());
+        if (message.type === 'hello') this.features = message.features || [];
         if (message.type === 'error') throw new Error(`Server rejected a request: ${message.message}`);
         if (message.type === 'state') {
           this.states++; this.bytes += raw.length;
           if (message.room.fault) throw new Error(`Match fault: ${message.room.fault}`);
           if (message.needsSync && !this.synced) {
             this.synced = true;
-            this.send({ type: 'synced', tick: message.state.tick });
+            this.send({ type: 'synced', tick: message.state.tick, ...(this.features.includes('fog-rle-v1') ? { fogRle: true } : {}) });
           }
         }
         if (message.type === 'ack') {
@@ -73,6 +75,7 @@ class Peer {
 async function connect(port) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { origin });
   const peer = new Peer(socket);
+  socket.on('upgrade', response => { peer.transport = response.socket; });
   await new Promise((resolveOpen, reject) => {
     const timer = setTimeout(() => { socket.terminate(); reject(new Error('Test client connection timed out.')); }, 60_000);
     socket.once('open', () => { clearTimeout(timer); resolveOpen(); });
@@ -98,7 +101,7 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
   let measuring = false, checkpoints = 0;
   const delay = monitorEventLoopDelay({ resolution: 20 });
   try {
-    app = await startServer({ port: 0, host: '127.0.0.1', origins: [origin], database, autoTick: false, capacityMetrics: true, matchMetrics: new MatchMetrics({}) });
+    app = await startServer({ port: 0, host: '127.0.0.1', origins: [origin], database, autoTick: false, capacityMetrics: true, activeMatchLimit: matchCount, matchMetrics: new MatchMetrics({}) });
     app.service.recordTickMetric = ms => { if (measuring) ticks.push(ms); };
     app.service.recordStepMetric = ms => { if (measuring) steps.push(ms); };
     const save = app.service.save.bind(app.service);
@@ -126,7 +129,7 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
       rooms.push(members);
     }
     await Promise.all(peers.map(peer => peer.wait('state', message => !message.needsSync)));
-    const before = peers.map(peer => ({ states: peer.states, bytes: peer.bytes }));
+    const before = peers.map(peer => ({ states: peer.states, bytes: peer.bytes, wireBytes: peer.transport.bytesRead }));
     const start = performance.now(), cpuStart = process.cpuUsage();
     delay.enable(); measuring = true;
     interval = setInterval(() => app.service.tick(), STEP * 1000);
@@ -145,19 +148,23 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
     const elapsedMs = performance.now() - start, cpu = process.cpuUsage(cpuStart);
     for (const peer of peers) if (peer.failure) throw peer.failure;
     if (app.service.activeMatches() !== matchCount) throw new Error('Not all test matches remained active.');
-    const clients = peers.map((peer, i) => ({ states: peer.states - before[i].states, bytes: peer.bytes - before[i].bytes }));
+    const clients = peers.map((peer, i) => ({
+      states: peer.states - before[i].states, bytes: peer.bytes - before[i].bytes,
+      wireBytes: peer.transport.bytesRead - before[i].wireBytes,
+    }));
     if (clients.some(client => client.states === 0)) throw new Error('A test client received no measured state updates.');
     if (!ticks.length || !steps.length || !checkpoints) throw new Error('The run did not capture ticks, simulation steps and checkpoints.');
     return {
       elapsedMs, matchCount: rooms.length, humansPerMatch, participantsPerMatch: humansPerMatch * 3,
       clients: clients.length, snapshots: clients.reduce((sum, client) => sum + client.states, 0),
       snapshotBytes: clients.reduce((sum, client) => sum + client.bytes, 0), checkpoints,
+      wireBytes: clients.reduce((sum, client) => sum + client.wireBytes, 0),
       acknowledgedCommands: peers.reduce((sum, peer) => sum + peer.acks, 0),
       tickSamples: ticks.length, tickMs: summary(ticks), simulationSamples: steps.length, stepMs: summary(steps),
       achievedTickRate: ticks.length / (elapsedMs / (STEP * 1000)),
       eventLoopDelayMs: { p95: delay.percentile(95) / 1e6, max: delay.max / 1e6 },
       cpuMs: (cpu.user + cpu.system) / 1000, rssBytes: process.memoryUsage().rss,
-      note: 'Humans issue opening gather orders then remain idle; this is not production certification. Client parsing shares server CPU and remote network delivery is not represented.',
+      note: 'Humans issue opening gather orders then remain idle; this is not production certification. Client parsing shares server CPU. Received wire bytes include WebSocket framing and other messages but exclude TLS and network overhead; remote delivery is not represented.',
     };
   } finally {
     measuring = false;

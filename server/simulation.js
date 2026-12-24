@@ -227,7 +227,7 @@ function publicEntity(s, e, own) {
   });
   return value;
 }
-export function snapshot(s, player) {
+export function snapshot(s, player, compactFog = false) {
   const grid = visionGrid(s, player), team = s.players[player].team;
   const seen = e => grid[worldCell(s, e.x, e.z)];
   const entities = s.entities.filter(e => alive(e) && (e.team === team || seen(e))).map(e => publicEntity(s, e, e.owner === player));
@@ -243,7 +243,7 @@ export function snapshot(s, player) {
     entities, items: s.items.filter(seen),
     projectiles: s.projectiles.filter(p => seen(p) && seen(p.targetPoint)).map(p => ({ id: p.id, x: p.x, z: p.z, targetPoint: p.targetPoint, color: p.color, kind: p.kind })),
     effects: s.effects.filter(seen),
-    ...(s.map ? { fogPacked: packFog(grid, s.explored[player]) } :
+    ...(s.map ? { fogPacked: packFog(grid, s.explored[player], compactFog) } :
       { fog: Array.from(grid, (v, i) => v ? 2 : s.explored[player][i] ? 1 : 0) }),
   };
 }

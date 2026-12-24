@@ -7,6 +7,7 @@ import { startServer } from '../server/index.js';
 import { MatchStore } from '../server/store.js';
 import { MatchMetrics } from '../server/match-metrics.js';
 import { VERSION } from '../shared/content.js';
+import { unpackFog } from '../shared/fog.js';
 import Database from 'better-sqlite3';
 
 const apps = [], clients = [], dirs = [];
@@ -19,8 +20,8 @@ async function server(options = {}) {
   const app = await startServer({ port: 0, database: ':memory:', autoTick: false, matchMetrics: new MatchMetrics({}), ...options });
   apps.push(app); return app;
 }
-async function client(app) {
-  const socket = new WebSocket(`ws://127.0.0.1:${app.port}/ws`, { origin: 'http://localhost:5173' });
+async function client(app, options = {}) {
+  const socket = new WebSocket(`ws://127.0.0.1:${app.port}/ws`, { origin: 'http://localhost:5173', ...options });
   const messages = [], waiting = [];
   socket.on('message', raw => {
     const value = JSON.parse(raw);
@@ -69,6 +70,41 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('negotiates compact fog per client while preserving legacy snapshots', async () => {
+    const app = await server(), host = await client(app, { perMessageDeflate: false }), guest = await client(app);
+    expect(host.socket.extensions).toBe('');
+    expect(guest.socket.extensions).toContain('permessage-deflate');
+    expect((await guest.wait(m => m.type === 'hello')).features).toContain('fog-rle-v1');
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.type === 'session');
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'start' });
+    const firstHost = await host.wait(m => m.type === 'state');
+    const firstGuest = await guest.wait(m => m.type === 'state');
+    expect(firstHost.state.fogPacked.startsWith('~')).toBe(false);
+    expect(firstGuest.state.fogPacked.startsWith('~')).toBe(false);
+    host.send({ type: 'synced', tick: firstHost.state.tick });
+    guest.send({ type: 'synced', tick: firstGuest.state.tick, fogRle: true });
+    const legacy = await host.wait(m => m.type === 'state' && !m.needsSync);
+    const compact = await guest.wait(m => m.type === 'state' && !m.needsSync && m.state.fogPacked.startsWith('~'));
+    const cells = compact.state.map.width * compact.state.map.height / 4;
+    expect(legacy.state.fogPacked.startsWith('~')).toBe(false);
+    expect(compact.state.fogPacked.length).toBeLessThan(firstGuest.state.fogPacked.length / 4);
+    expect(unpackFog(compact.state.fogPacked, cells)).toEqual(unpackFog(firstGuest.state.fogPacked, cells));
+  });
+  it('limits decompressed WebSocket messages and keeps the server available', async () => {
+    const app = await server(), peer = await client(app);
+    expect(peer.socket.extensions).toContain('permessage-deflate');
+    const closed = new Promise(resolve => peer.socket.once('close', resolve));
+    peer.send({ type: 'chat', channel: 'all', text: 'x'.repeat(17000) });
+    expect(await closed).toBe(1009);
+    const next = await client(app);
+    next.send({ type: 'list' });
+    await next.wait(m => m.type === 'rooms');
+  });
   it('rejects oversized command selections and continues accepting valid messages', async () => {
     const app = await server(), peer = await client(app);
     peer.send({ type: 'command', seq: 1, command: { action: 'move', ids: Array(1000).fill(null), point: { x: 1, z: 1 } } });
@@ -208,7 +244,7 @@ describe('durable authoritative sessions', () => {
     expect(islands.slice(2)).toEqual([islands[0], islands[0], islands[1]]);
   });
   it('measures all active matches and synchronous tick work when capacity metrics are enabled', async () => {
-    const app = await server({ capacityMetrics: true });
+    const app = await server({ capacityMetrics: true, activeMatchLimit: 2 });
     const first = await startSolo(app), second = await startSolo(app);
     first.runtime.data.game.tick = 19;
     second.runtime.data.game.tick = 19;
@@ -393,7 +429,7 @@ describe('durable authoritative sessions', () => {
   });
   it('queues starts FIFO, permits cancellation, and releases a slot on host exit', async () => {
     const matchMetrics = { record: vi.fn(), close: vi.fn(async () => {}) };
-    const app = await server({ matchMetrics });
+    const app = await server({ activeMatchLimit: 2, matchMetrics });
     const first = await startSolo(app), second = await startSolo(app);
     const third = await prepareSolo(app), fourth = await prepareSolo(app);
     third.host.send({ type: 'start' });
@@ -440,9 +476,9 @@ describe('durable authoritative sessions', () => {
     expect(app.service.activeMatches()).toBe(0);
     expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM josh_messages').get().count).toBeGreaterThan(0);
   });
-  it('cancels a queued start when readiness changes and releases capacity on completion', async () => {
+  it('queues at the one-match default, cancels on readiness changes, and releases capacity on completion', async () => {
     const matchMetrics = { record: vi.fn(), close: vi.fn(async () => {}) };
-    const app = await server({ activeMatchLimit: 1, matchMetrics });
+    const app = await server({ matchMetrics });
     const active = await startSolo(app), waiting = await prepareSolo(app);
     waiting.host.send({ type: 'start' });
     await waiting.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
