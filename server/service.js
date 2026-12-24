@@ -76,7 +76,7 @@ export class GameService {
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'guide-progress', 'chat', 'fog-rle-v1'] });
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'guide-progress', 'chat', 'fog-rle-v1'] });
   }
   load(code) {
     if (!this.rooms.has(code)) {
@@ -111,9 +111,7 @@ export class GameService {
     if (room.multi) {
       const humans = room.slots.slice(0, 8).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
       if (!humans.length || humans.some(({ slot, index }) => !slot.ready || !connected.has(index))) return 'All humans must be connected and ready.';
-      const computers = humans.flatMap(({ index }) => [8 + index * 2, 9 + index * 2].filter(ai => room.slots[ai].controller === 'ai'));
-      if (new Set([...humans.map(({ slot }) => slot.team), ...computers.map(index => room.slots[index].team)]).size < 2)
-        return 'At least two opposing alliances are required.';
+      if (![1, 2].includes(room.computersPerHuman)) return 'The host must choose a human-to-computer ratio.';
     } else {
       if (room.slots.some(slot => slot.controller === 'open' || (slot.controller === 'human' && !slot.ready)))
         return 'Fill every slot and have all human players ready.';
@@ -130,10 +128,14 @@ export class GameService {
     if (room.multi) {
       const humans = room.slots.slice(0, 8).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
       const roster = [];
+      const humanTeams = new Set(humans.map(({ slot }) => slot.team));
+      const computerTeams = Array.from({ length: 24 }, (_, team) => team).filter(team => !humanTeams.has(team));
       humans.forEach(({ slot, index }, island) => roster.push({ old: index, slot: { ...slot, island } }));
       humans.forEach(({ index }, island) => {
-        for (const ai of [8 + index * 2, 9 + index * 2])
-          if (room.slots[ai].controller === 'ai') roster.push({ old: ai, slot: { ...room.slots[ai], island } });
+        for (let offset = 0; offset < room.computersPerHuman; offset++) {
+          const ai = 8 + index * 2 + offset;
+          roster.push({ old: ai, slot: { ...room.slots[ai], controller: 'ai', hero: 'warden', difficulty: 'easy', team: computerTeams.shift(), island } });
+        }
       });
       const game = createGame(roster.map(entry => entry.slot), randomBytes(4).readUInt32LE(), { multiIsland: true });
       const peers = this.sockets(room.code);
@@ -216,6 +218,7 @@ export class GameService {
       }
       const metadata = {
         code: room.code, mode: room.mode, multi: Boolean(room.multi), roomName: room.roomName, creator: room.creator, status: room.status, you: session.slot,
+        computersPerHuman: room.computersPerHuman ?? null,
         slots: room.slots.map((slot, i) => ({
           controller: slot.controller, hero: slot.hero, name: slot.name, team: slot.team, ready: slot.ready, difficulty: slot.difficulty || 'normal',
           connected: connected.has(i),
@@ -330,12 +333,23 @@ export class GameService {
       if (room.game) { refuse(socket, 'Lobby settings are locked after the match starts.'); return; }
       if (message.type === 'profile') { this.removeFromQueue(room.code); slot.name = message.name; slot.hero = message.hero; slot.ready = false; }
       else if (message.type === 'ready') { this.removeFromQueue(room.code); slot.ready = message.ready; }
+      else if (message.type === 'computerRatio') {
+        if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can choose the computer ratio.'); return; }
+        if (!room.multi) { refuse(socket, 'Computer ratio is only available in island rooms.'); return; }
+        this.removeFromQueue(room.code);
+        room.computersPerHuman = message.computersPerHuman;
+        room.slots.slice(8).forEach((computer, index) => {
+          Object.assign(computer, { controller: index % 2 < message.computersPerHuman ? 'ai' : 'closed',
+            name: `Computer ${index + 1}`, hero: 'warden', difficulty: 'easy', team: index + 8, ready: false });
+        });
+        room.slots.forEach(s => { s.ready = false; });
+      }
       else if (message.type === 'configure') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can configure slots.'); return; }
         const target = room.slots[message.slot];
         if (!target || (!room.multi && (message.slot > 2 || message.team > 2 || message.controller === 'closed'))) { refuse(socket, 'Invalid slot settings.'); return; }
-        if (room.multi && ((message.slot < 8 && !['open', 'closed', 'human'].includes(message.controller)) ||
-            (message.slot >= 8 && !['ai', 'closed'].includes(message.controller)))) { refuse(socket, 'Choose an allowed setting for this slot.'); return; }
+        if (room.multi && message.slot >= 8) { refuse(socket, 'Choose the computer ratio instead of configuring individual computers.'); return; }
+        if (room.multi && !['open', 'closed', 'human'].includes(message.controller)) { refuse(socket, 'Choose an allowed setting for this slot.'); return; }
         if ((target.controller === 'human') !== (message.controller === 'human')) { refuse(socket, 'Human slots must join or leave themselves.'); return; }
         this.removeFromQueue(room.code);
         target.team = message.team;
@@ -386,7 +400,7 @@ export class GameService {
         name: message.multi && i >= 8 ? `Computer ${i - 7}` : 'Open slot', hero: 'warden', difficulty: 'easy',
         team: message.multi ? i : message.mode === 'teams' ? (i === 0 ? 0 : 1) : i, ready: false, lastSeq: 0,
       }));
-      runtime = { data: { version: VERSION, code, creator: 0, mode: message.mode, multi: Boolean(message.multi), roomName: message.roomName || `${message.name}'s room`, ...(passwordHash ? { passwordHash } : {}), slots, status: 'lobby', game: null }, fault: null, recovered: false, chatHistories: new Map(), chatRates: new Map() };
+      runtime = { data: { version: VERSION, code, creator: 0, mode: message.mode, multi: Boolean(message.multi), ...(message.multi ? { computersPerHuman: 1 } : {}), roomName: message.roomName || `${message.name}'s room`, ...(passwordHash ? { passwordHash } : {}), slots, status: 'lobby', game: null }, fault: null, recovered: false, chatHistories: new Map(), chatRates: new Map() };
       this.rooms.set(code, runtime); index = 0;
     } else {
       runtime = this.load(message.code);

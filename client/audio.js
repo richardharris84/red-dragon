@@ -99,8 +99,7 @@ export class Soundscape {
     } catch { onError('Your audio preference could not be read. Use the menu to mute sound.'); }
   }
   async unlock() {
-    if (this.attempted || !this.enabled) return;
-    this.attempted = true;
+    if (!this.enabled) return;
     await this.sync();
   }
   async toggle() {

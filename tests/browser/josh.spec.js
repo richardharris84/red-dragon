@@ -5,8 +5,10 @@ test('Ask Josh shows a dragon portrait and reports unavailable replies', async (
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   await page.goto('/');
+  await page.locator('#setup-toggle').click();
   await page.locator('#ask-josh-button').click();
   await expect(page.locator('#josh')).toBeVisible();
   await page.locator('#josh-question').fill('How do I gather gold?');
@@ -27,6 +29,7 @@ test('Ask Josh shows a dragon portrait and reports unavailable replies', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('ask-josh-mobile.png') });
   await page.reload();
+  await page.locator('#setup-toggle').click();
   await page.locator('#ask-josh-button').click();
   await page.locator('#josh-question').fill('How do I gather gold?');
   await page.locator('#josh-submit').click();

@@ -100,14 +100,17 @@
       <div class="eyebrow">THE COMPANY ASSEMBLES</div>
       <div class="lobby-heading"><h2>War room <span id="lobby-code"></span></h2><button id="invite-button">Copy site link</button></div>
       <p id="lobby-description" class="muted"></p>
+      <label id="computer-ratio-label" hidden>Human : Computer
+        <select id="computer-ratio"><option value="" disabled>Choose a ratio</option><option value="1">1 Human : 1 Computer</option><option value="2">1 Human : 2 Computers</option></select>
+      </label>
       <div id="slots"></div>
-      <p class="muted">Each human receives an island and one computer opponent by default, with an optional second computer slot. Choose alliances as host. Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
+      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
       <p id="queue-status" role="status" hidden></p>
       <div class="lobby-footer"><button id="abandon-lobby" class="quiet">Exit room</button><button id="ready-button">Ready</button><button id="cancel-queue" hidden>Cancel wait</button><button id="start-button" class="primary">Set sail →</button></div>
     </div>
   </section>
   <aside id="chat" aria-label="Player chat" hidden>
-    <button id="chat-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">Chat</button>
+    <button id="chat-toggle" type="button" aria-controls="chat-panel" aria-expanded="false">🗣️ Chat</button>
     <div id="chat-panel" class="panel" hidden>
       <div id="chat-log" role="log" aria-live="polite" aria-label="Recent chat"></div>
       <form id="chat-form">
@@ -155,7 +158,7 @@
   <dialog id="help">
     <div class="eyebrow">THE WAYFARER'S FIELD GUIDE</div><h2>Make the island yours</h2>
     <p><b>Begin:</b> Select workers and right-click a visible gold deposit or tree. Hover or select a resource to see its type and remaining amount. Assigned resources are highlighted; the resource panel shows your selected workers' gathering orders and carried gold or lumber. Resources are credited when carried back to your Hearthhold.</p>
-    <p><b>Beginner settings:</b> New computer slots default to Easy: half attack damage, four-second strategic decisions and no planned base raids for five simulation minutes. They can still defend and grow without an extra unit cap. Choose Normal in the lobby for full AI damage. Human opponents and dragon strength are unchanged.</p>
+    <p><b>Beginner settings:</b> Computer opponents use Easy: half attack damage, four-second strategic decisions and no planned base raids for five simulation minutes. They can still defend and grow without an extra unit cap. Human opponents and dragon strength are unchanged.</p>
     <p><b>Tips and sound:</b> Occasional tips begin after ten active seconds, then no more than once every thirty active seconds. They track all main actions, not just your first building. Menu lets you hide or reset remembered progress. Original heroic fantasy music, sound and sea ambience start after your first interaction; Menu can mute them together, and remembers your preference. Audio pauses in hidden tabs.</p>
     <p><b>Artwork:</b> Original island and dragon artwork, with adapted CC0 KayKit Adventurers characters by Kay Lousberg. Low graphics reduces scenery and disables shadows. Your system's reduced-motion preference stops the introductory camera drift.</p>
     <p><b>Fonts:</b> <a id="cinzel-license" target="_blank" rel="noopener noreferrer">Cinzel</a> and <a id="dm-sans-license" target="_blank" rel="noopener noreferrer">DM Sans</a>, licensed under the SIL Open Font License 1.1.</p>

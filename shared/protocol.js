@@ -24,6 +24,7 @@ export const messageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list') }),
   z.object({ type: z.literal('resume'), code, token: z.string().min(32).max(128) }),
   z.object({ type: z.literal('configure'), slot: z.number().int().min(0).max(23), controller: z.enum(['open', 'closed', 'ai', 'human']), hero, team: z.number().int().min(0).max(23), difficulty: z.enum(['easy', 'normal']).optional() }),
+  z.object({ type: z.literal('computerRatio'), computersPerHuman: z.number().int().min(1).max(2) }),
   z.object({ type: z.literal('profile'), name: z.string().trim().min(1).max(24), hero }),
   z.object({ type: z.literal('ready'), ready: z.boolean() }),
   z.object({ type: z.literal('synced'), tick: z.number().int().nonnegative(), fogRle: z.boolean().optional() }),

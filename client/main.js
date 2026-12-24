@@ -1,5 +1,5 @@
 import './style.css';
-import { Battlefield } from './scene.js';
+import { Battlefield, OPENING_DURATION_MS } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
@@ -81,7 +81,7 @@ function startOpening() {
   if (!scene.beginOpening()) return;
   $('welcome').hidden = true;
   $('opening').hidden = false;
-  openingTimer = setTimeout(finishOpening, 5000);
+  openingTimer = setTimeout(finishOpening, OPENING_DURATION_MS);
 }
 $('skip-opening').addEventListener('click', finishOpening);
 scene.reducedMotion.addEventListener('change', () => { if (scene.reducedMotion.matches && !$('opening').hidden) finishOpening(); });
@@ -92,11 +92,12 @@ const setupMobile = matchMedia('(max-width: 760px), (hover: none) and (pointer: 
 function setSetupExpanded(expanded) {
   $('setup-content').hidden = !expanded;
   $('setup-toggle').setAttribute('aria-expanded', String(expanded));
-  $('setup-toggle').textContent = expanded ? 'Hide panel' : 'Show panel';
+  $('setup-toggle').textContent = expanded ? 'Hide panel' : 'Start';
   $('welcome').classList.toggle('setup-collapsed', !expanded);
 }
 $('setup-toggle').addEventListener('click', () => setSetupExpanded($('setup-content').hidden));
-setupMobile.addEventListener('change', () => { if (!setupMobile.matches) setSetupExpanded(true); });
+setSetupExpanded(!setupMobile.matches);
+setupMobile.addEventListener('change', () => setSetupExpanded(!setupMobile.matches));
 let joshRequest = null;
 const joshHistoryKey = 'red-dragon-josh-history-v1';
 const joshArt = $('josh-art');
@@ -283,6 +284,8 @@ function receive(message) {
   const commanderName = room.slots[room.you].name;
   if ($('player-name').value !== commanderName) { $('player-name').value = commanderName; rememberCommanderName(commanderName); }
   $('welcome').hidden = true;
+  const chatContainer = message.type === 'lobby' ? $('lobby').querySelector('.lobby-panel') : document.body;
+  if ($('chat').parentElement !== chatContainer) chatContainer.append($('chat'));
   $('chat').hidden = !connection.features.includes('chat');
   $('lobby').hidden = message.type !== 'lobby';
   $('hud').hidden = message.type !== 'state';
@@ -339,8 +342,12 @@ function renderLobby() {
   $('queue-status').hidden = !room.queuePosition;
   $('queue-status').textContent = room.queuePosition ? `Waiting for a match slot · position ${room.queuePosition}. Wait time varies.` : '';
   $('cancel-queue').hidden = !room.queuePosition || room.you !== room.creator;
+  const ratioSupported = room.multi && connection.features.includes('computer-ratio');
+  $('computer-ratio-label').hidden = !ratioSupported;
+  $('computer-ratio').disabled = room.you !== room.creator;
+  $('computer-ratio').value = String(room.computersPerHuman ?? '');
   if (room.multi) {
-    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island and one computer by default. The host can assign alliances for human and computer players.`;
+    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
     const creator = room.you === room.creator;
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
@@ -367,7 +374,7 @@ function renderLobby() {
     template.innerHTML = Array.from({ length: 8 }, (_, island) => `
       <section class="island-slot"><h3>Island ${island + 1}</h3>
         ${slotCard(island, 'HUMAN')}
-        ${room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
+        ${!ratioSupported && room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
       </section>`).join('');
     const container = $('slots');
     if (!container.firstElementChild?.classList.contains('island-slot')) container.replaceChildren(template.content);
@@ -411,6 +418,7 @@ function renderLobby() {
   $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
   $('start-button').hidden = !creator || Boolean(room.queuePosition);
 }
+$('computer-ratio').addEventListener('change', event => connection.send({ type: 'computerRatio', computersPerHuman: Number(event.target.value) }));
 $('slots').addEventListener('change', event => {
   const element = event.target, index = Number(element.dataset.slot), field = element.dataset.field;
   const slot = room.slots[index];
@@ -453,10 +461,11 @@ function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute m
 renderAudio();
 function unlockAudio(event) {
   if (!event.isTrusted || event.target.closest?.('#sound-button')) return;
-  sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Retry from Menu.`));
+  sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Interact with the game to retry.`));
 }
-window.addEventListener('pointerdown', unlockAudio);
-window.addEventListener('keydown', unlockAudio);
+window.addEventListener('pointerdown', unlockAudio, true);
+window.addEventListener('keydown', unlockAudio, true);
+sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Interact with the game to retry.`));
 $('tip-dismiss').addEventListener('click', () => { guide.dismiss(); renderGuide(0); });
 $('tip-hide').addEventListener('click', () => { guide.hide(); renderGuide(0); });
 $('tips-button').addEventListener('click', () => { guide.hide(!guide.hidden); renderGuide(0); });

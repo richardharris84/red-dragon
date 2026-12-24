@@ -65,6 +65,10 @@ button[aria-pressed="true"] { border-color: var(--gold); background: #576454; co
 #chat { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 6; width: min(320px, calc(100vw - 24px)); }
 #chat-toggle { display: block; margin-left: auto; min-height: 44px; }
 #chat-panel { padding: 12px; }
+#lobby .lobby-panel { position: relative; }
+#lobby .lobby-heading { padding-right: 110px; }
+#lobby #chat { position: absolute; top: 20px; right: 20px; bottom: auto; width: auto; }
+#lobby #chat-panel { position: absolute; top: calc(100% + 6px); right: 0; width: min(320px, calc(100vw - 48px)); }
 #chat-log { height: min(180px, 30vh); overflow-y: auto; overflow-wrap: anywhere; font-size: 12px; }
 #chat-log p { margin: 5px 0; }
 #chat-form label { margin: 8px 0; }
