@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../server/index.js';
 import { MatchStore } from '../server/store.js';
+import { MatchMetrics } from '../server/match-metrics.js';
 import { VERSION } from '../shared/content.js';
 import Database from 'better-sqlite3';
 
@@ -15,7 +16,7 @@ afterEach(async () => {
   dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true }));
 });
 async function server(options = {}) {
-  const app = await startServer({ port: 0, database: ':memory:', autoTick: false, ...options });
+  const app = await startServer({ port: 0, database: ':memory:', autoTick: false, matchMetrics: new MatchMetrics({}), ...options });
   apps.push(app); return app;
 }
 async function client(app) {
@@ -239,6 +240,35 @@ describe('durable authoritative sessions', () => {
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();
   });
+  it('continues a match if aggregate analytics delivery fails', async () => {
+    const fetcher = vi.fn().mockRejectedValue(new Error('offline'));
+    const matchMetrics = new MatchMetrics({ url: 'https://metrics.example.test/ingest', token: 'test-token-012345678901234567890123456789', fetcher });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const app = await server({ matchMetrics });
+      const { runtime } = await startSolo(app);
+      await matchMetrics.flush();
+      expect(matchMetrics.pending).toMatchObject({ joins: 1, starts: 1 });
+      app.service.tick();
+      expect(runtime.data.game.tick).toBe(1);
+      expect(runtime.fault).toBeNull();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('delivery failed'));
+      fetcher.mockResolvedValue({ ok: true });
+    } finally { log.mockRestore(); }
+  });
+  it('logs invalid analytics configuration without preventing the server from starting', async () => {
+    vi.stubEnv('MATCH_ANALYTICS_URL', 'not-an-https-url');
+    vi.stubEnv('MATCH_ANALYTICS_TOKEN', 'test-token-012345678901234567890123456789');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const app = await startServer({ port: 0, database: ':memory:', autoTick: false });
+      apps.push(app);
+      expect(app.service.matchMetrics.enabled).toBe(false);
+      expect((await fetch(`http://127.0.0.1:${app.port}/healthz`)).status).toBe(200);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('Match analytics disabled'));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('test-token');
+    } finally { vi.unstubAllEnvs(); log.mockRestore(); }
+  });
   it('lists persisted lobbies and verifies room passwords without exposing secrets', async () => {
     const app = await server();
     const host = await client(app);
@@ -355,7 +385,8 @@ describe('durable authoritative sessions', () => {
     expect(app.service.activeMatches()).toBe(0);
   });
   it('queues starts FIFO, permits cancellation, and releases a slot on host exit', async () => {
-    const app = await server();
+    const matchMetrics = { record: vi.fn(), close: vi.fn(async () => {}) };
+    const app = await server({ matchMetrics });
     const first = await startSolo(app), second = await startSolo(app);
     const third = await prepareSolo(app), fourth = await prepareSolo(app);
     third.host.send({ type: 'start' });
@@ -372,6 +403,12 @@ describe('durable authoritative sessions', () => {
     expect(app.store.load(first.session.code)).toBeNull();
     expect(app.service.queue).toEqual([]);
     expect(second.runtime.data.status).toBe('running');
+    expect(matchMetrics.record.mock.calls.filter(([key]) => key === 'joins')).toHaveLength(4);
+    expect(matchMetrics.record.mock.calls.filter(([key]) => key === 'starts')).toHaveLength(3);
+    expect(matchMetrics.record).toHaveBeenCalledWith('exits');
+    expect(matchMetrics.record).toHaveBeenCalledWith('queueAdmissions');
+    expect(matchMetrics.record).toHaveBeenCalledWith('queueWaitMs', expect.any(Number));
+    expect(matchMetrics.record.mock.calls.every(([, value]) => value === undefined || typeof value === 'number')).toBe(true);
   });
   it('eliminates an exiting guest and cleans up when the last player disconnects', async () => {
     const app = await server(), { host, session, runtime } = await room(app);
@@ -397,7 +434,8 @@ describe('durable authoritative sessions', () => {
     expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM josh_messages').get().count).toBeGreaterThan(0);
   });
   it('cancels a queued start when readiness changes and releases capacity on completion', async () => {
-    const app = await server({ activeMatchLimit: 1 });
+    const matchMetrics = { record: vi.fn(), close: vi.fn(async () => {}) };
+    const app = await server({ activeMatchLimit: 1, matchMetrics });
     const active = await startSolo(app), waiting = await prepareSolo(app);
     waiting.host.send({ type: 'start' });
     await waiting.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
@@ -416,6 +454,9 @@ describe('durable authoritative sessions', () => {
     expect(active.runtime.data.status).toBe('finished');
     expect(app.store.load(active.session.code).status).toBe('finished');
     expect(app.service.activeMatches()).toBe(1);
+    expect(matchMetrics.record).toHaveBeenCalledWith('completions');
+    expect(matchMetrics.record).toHaveBeenCalledWith('matchDurationMs', expect.any(Number));
+    expect(matchMetrics.record.mock.calls.filter(([key]) => key === 'queueAdmissions')).toHaveLength(1);
   });
   it('preserves an eliminated guest and their reconnect key if exit checkpointing fails', async () => {
     const app = await server(), { host, session, runtime } = await room(app);

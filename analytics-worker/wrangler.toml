@@ -1,0 +1,8 @@
+name = "red-dragon-match-metrics"
+main = "index.js"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+[[analytics_engine_datasets]]
+binding = "MATCH_METRICS"
+dataset = "red_dragon_match_metrics"

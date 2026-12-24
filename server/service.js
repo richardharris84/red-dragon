@@ -14,9 +14,10 @@ const send = (socket, value) => { if (socket.readyState === 1) socket.send(JSON.
 const refuse = (socket, message, code) => send(socket, { type: 'error', message, code });
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 2 } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 2, matchMetrics } = {}) {
     if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
+    this.matchMetrics = matchMetrics;
     this.rooms = new Map();
     this.sessions = new Map();
     this.activeMatchLimit = activeMatchLimit; this.queue = [];
@@ -97,6 +98,8 @@ export class GameService {
   removeFromQueue(code) {
     const index = this.queue.indexOf(code);
     if (index < 0) return false;
+    const runtime = this.rooms.get(code);
+    if (runtime) delete runtime.queuedAt;
     this.queue.splice(index, 1); this.notifyQueue();
     return true;
   }
@@ -141,20 +144,32 @@ export class GameService {
     } else room.game = createGame(room.slots, randomBytes(4).readUInt32LE());
     room.status = 'running';
     this.sockets(room.code).forEach(([, peer]) => { peer.synced = false; });
-    this.save(runtime); this.announce(runtime);
+    if (this.save(runtime)) {
+      runtime.startedAt = performance.now();
+      this.matchMetrics?.record('starts');
+    }
+    this.announce(runtime);
   }
   drainQueue() {
     if (this.shuttingDown) return;
     while (this.queue.length && this.activeMatches() < this.activeMatchLimit) {
       const code = this.queue.shift(), runtime = this.rooms.get(code);
       if (!runtime) continue;
+      const queuedAt = runtime.queuedAt;
+      delete runtime.queuedAt;
       const error = this.startError(runtime);
       if (error) {
         for (const [socket] of this.sockets(code)) refuse(socket, `Queued start cancelled: ${error}`);
         this.announce(runtime);
         continue;
       }
-      try { this.startMatch(runtime); }
+      try {
+        this.startMatch(runtime);
+        if (!runtime.fault && queuedAt !== undefined) {
+          this.matchMetrics?.record('queueAdmissions');
+          this.matchMetrics?.record('queueWaitMs', Math.max(0, Math.floor(performance.now() - queuedAt)));
+        }
+      }
       catch (error) {
         runtime.fault = 'The queued match could not start. Contact the operator.';
         console.error('Queued match start failed:', error.message);
@@ -262,7 +277,8 @@ export class GameService {
         if (message.type === 'leave' && room.game) { refuse(socket, 'Use Exit to leave an active match.'); return; }
         if (message.type === 'leave' && session.slot === room.creator) { refuse(socket, 'The lobby creator must end the room to leave.'); return; }
         if (session.slot === room.creator) {
-          this.endRoom(runtime, 'The host ended the room and match.'); return;
+          this.endRoom(runtime, 'The host ended the room and match.');
+          this.matchMetrics?.record('exits'); return;
         }
         if (runtime.fault) { refuse(socket, runtime.fault); return; }
         if (room.game) {
@@ -282,13 +298,15 @@ export class GameService {
         }
         this.removeFromQueue(room.code);
         session.code = null; session.slot = -1; session.synced = false;
+        this.matchMetrics?.record('exits');
         send(socket, { type: 'left' }); this.announce(runtime);
         if (room.game && !this.sockets(room.code).length) this.endRoom(runtime, 'All players left the match.');
         return;
       }
       if (message.type === 'abandon') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can abandon this match.'); return; }
-        this.endRoom(runtime, 'The room creator explicitly abandoned this match.'); return;
+        this.endRoom(runtime, 'The room creator explicitly abandoned this match.');
+        this.matchMetrics?.record('exits'); return;
       }
       if (runtime.fault) { refuse(socket, runtime.fault); return; }
       if (message.type === 'synced') {
@@ -331,6 +349,7 @@ export class GameService {
         if (this.queue.includes(room.code)) { refuse(socket, 'This room is already waiting to start.'); return; }
         if (this.activeMatches() >= this.activeMatchLimit || this.queue.length) {
           if (this.queue.length >= 32) { refuse(socket, 'The start queue is full. Please try again later.'); return; }
+          runtime.queuedAt = performance.now();
           this.queue.push(room.code); this.announce(runtime); this.drainQueue(); return;
         }
         this.startMatch(runtime); return;
@@ -407,6 +426,7 @@ export class GameService {
     }
     session.code = room.code; session.slot = index; session.synced = false;
     if (!this.save(runtime)) { refuse(socket, runtime.fault); this.announce(runtime); return; }
+    if (message.type !== 'resume') this.matchMetrics?.record('joins');
     send(socket, { type: 'session', code: room.code, token: token || message.token, slot: index, seq: room.slots[index].lastSeq, recovered: runtime.recovered });
     send(socket, { type: 'chat-history', entries: runtime.chatHistories.get(room.slots[index].tokenHash) || [] });
     this.announce(runtime);
@@ -446,6 +466,11 @@ export class GameService {
         if (room.game.winner !== null) { room.status = 'finished'; finished = true; }
         const checkpoint = room.multi ? room.game.tick % 20 === 1 : room.game.tick % 20 === 0;
         if (checkpoint || room.status === 'finished') this.save(runtime);
+        if (room.status === 'finished' && !runtime.fault && runtime.startedAt !== undefined) {
+          this.matchMetrics?.record('completions');
+          this.matchMetrics?.record('matchDurationMs', Math.max(0, Math.floor(performance.now() - runtime.startedAt)));
+          delete runtime.startedAt;
+        }
         if (runtime.fault || room.status === 'finished') this.announce(runtime);
         else if (room.multi) {
           const peers = this.sockets(room.code), phase = room.game.tick % 4;

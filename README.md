@@ -118,7 +118,36 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `MAX_ROOMS` | Durable saved-room capacity; default 100. Not a performance guarantee. |
 | `PERL_BIN` | Perl executable for Josh's cowsay command; defaults to `perl` on PATH. |
 | `VITE_SERVER_URL` | Public `wss://…/ws` endpoint baked into the client build. Never put secrets in `VITE_` variables. |
+| `VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN` | Optional **public** Cloudflare Web Analytics site token baked into the client. Empty disables website analytics. |
+| `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
+| `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
 | `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
+
+### Optional website analytics
+
+Cloudflare Web Analytics is not active until the owner adds the site in the Cloudflare dashboard, verifies the account's plan and limits, and configures the public site token. For GitHub Pages, add the hostname `richardharris84.github.io` as a site not proxied through Cloudflare and set the repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` to the **public site token** from its snippet. Do not put an account API token or other secret in that variable. Do not also install a second beacon. See [Cloudflare setup](https://developers.cloudflare.com/web-analytics/get-started/).
+
+Website analytics is opt-in per browser through **Privacy & analytics**, even when configured. The game loads the official Cloudflare beacon only with consent and skips loading it when the current URL or referrer contains a query string or fragment. Disabling an already-loaded beacon reloads the page and may disconnect an active match. Cloudflare receives website and performance measurements; see its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service is not configured by this site token. Verify applicable consent requirements, account quotas, costs and data flows before enabling either service.
+
+### Optional aggregate match analytics
+
+The separately deployed Worker in `analytics-worker` accepts only authenticated, bounded aggregate counters. No name, chat, room code, password, reconnect key or player identifier is included. This is separate from the opt-in website beacon and is off unless both server settings are configured. Successful new room joins (including hosts), explicit exits, successful match starts, completed matches, queue admissions, total queue wait milliseconds and total completed-match duration milliseconds are aggregated in memory and sent at most once per minute, plus a possible final shutdown flush. Reconnects and accidental disconnects are not counted as joins or explicit exits; aborted matches are not counted as completions or in completed-match duration.
+
+Before provisioning, verify your Cloudflare account plan, Worker and Analytics Engine quotas, abuse protections, consent obligations and spending controls. The documented free quotas are account-wide and may change; a Worker endpoint can still receive unwanted requests. Deploy `analytics-worker/wrangler.toml` to your own account using Cloudflare's Wrangler tooling and set a random 32–256-character URL-safe `MATCH_ANALYTICS_TOKEN` as a Worker secret. Set the same secret and the Worker's HTTPS `/ingest` URL in the Render server's private environment. Never place either secret in a `VITE_` variable, the repository, browser or chat. Remove both server settings to disable sending. Invalid configuration is logged and disables metrics without stopping the game.
+
+Counts are approximate: pending data is lost on an unexpected server restart, failed batches are retried, and a response lost after successful ingestion can cause double-counting. Delivery failures are logged without halting gameplay. Sampling may also apply. The Worker does not expose a public query endpoint. The account owner can query the `red_dragon_match_metrics` dataset using Cloudflare's [SQL API](https://developers.cloudflare.com/analytics/analytics-engine/sql-api/) with a private **Account Analytics: Read** token. For example:
+
+```sql
+SELECT SUM(_sample_interval * double1) AS starts,
+       SUM(_sample_interval * double2) AS completions,
+       SUM(_sample_interval * double3) AS joins,
+       SUM(_sample_interval * double4) AS explicit_exits,
+       SUM(_sample_interval * double5) AS queue_admissions,
+       SUM(_sample_interval * double6) AS total_queue_wait_ms,
+       SUM(_sample_interval * double7) AS total_completed_match_ms
+FROM red_dragon_match_metrics
+WHERE timestamp >= NOW() - INTERVAL '1' DAY
+```
 
 ## GitHub Pages + Render
 

@@ -4,6 +4,7 @@ import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
 import { askJosh, displayJoshReply } from './josh.js';
+import { WebAnalytics } from './analytics.js';
 import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
 import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
@@ -33,6 +34,34 @@ function toast(message) {
   $('toast').textContent = message; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6500);
 }
+let webAnalytics;
+function renderAnalytics() {
+  $('analytics-enable').disabled = !webAnalytics?.token || webAnalytics.enabled;
+  $('analytics-disable').disabled = !webAnalytics?.enabled;
+  $('analytics-status').textContent = !webAnalytics?.token ? 'Website analytics is not configured.' :
+    webAnalytics.enabled ? (!webAnalytics.injected ? 'Analytics is enabled but has not started on this page.' : 'Website analytics is enabled for this browser.') :
+      'Website analytics is off for this browser.';
+}
+try {
+  webAnalytics = new WebAnalytics({
+    token: import.meta.env.VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN || '', storage: localStorage, document, location, onError: toast,
+  });
+  webAnalytics.start();
+} catch (error) { toast(`Website analytics unavailable: ${error.message}`); }
+renderAnalytics();
+$('privacy-button').addEventListener('click', () => $('privacy').showModal());
+$('menu-privacy-button').addEventListener('click', () => { $('menu').close(); $('privacy').showModal(); });
+$('close-privacy').addEventListener('click', () => $('privacy').close());
+$('analytics-enable').addEventListener('click', () => {
+  try { webAnalytics.enable(); renderAnalytics(); }
+  catch (error) { renderAnalytics(); toast(`Website analytics could not be enabled: ${error.message}`); }
+});
+$('analytics-disable').addEventListener('click', () => {
+  try {
+    const reload = webAnalytics.disable();
+    if (reload) location.reload(); else renderAnalytics();
+  } catch (error) { toast(`Analytics preference could not be saved: ${error.message}`); }
+});
 const graphicsKey = 'red-dragon-graphics-v1';
 try {
   const saved = localStorage.getItem(graphicsKey);

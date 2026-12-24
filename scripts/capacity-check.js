@@ -5,6 +5,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import { startServer } from '../server/index.js';
+import { MatchMetrics } from '../server/match-metrics.js';
 import { STEP } from '../shared/content.js';
 
 const origin = 'http://capacity.local';
@@ -97,7 +98,7 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
   let measuring = false, checkpoints = 0;
   const delay = monitorEventLoopDelay({ resolution: 20 });
   try {
-    app = await startServer({ port: 0, host: '127.0.0.1', origins: [origin], database, autoTick: false, capacityMetrics: true });
+    app = await startServer({ port: 0, host: '127.0.0.1', origins: [origin], database, autoTick: false, capacityMetrics: true, matchMetrics: new MatchMetrics({}) });
     app.service.recordTickMetric = ms => { if (measuring) ticks.push(ms); };
     app.service.recordStepMetric = ms => { if (measuring) steps.push(ms); };
     const save = app.service.save.bind(app.service);
