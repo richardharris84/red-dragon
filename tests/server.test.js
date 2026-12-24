@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -199,13 +199,45 @@ describe('durable authoritative sessions', () => {
     const islands = game.starts.map(islandOf);
     expect(islands.slice(2)).toEqual([islands[0], islands[0], islands[1]]);
   });
-  it('records simulation-step timings only when capacity metrics are enabled', async () => {
+  it('measures all active matches and synchronous tick work when capacity metrics are enabled', async () => {
     const app = await server({ capacityMetrics: true });
-    const { host } = await startSolo(app);
+    const first = await startSolo(app), second = await startSolo(app);
+    first.runtime.data.game.tick = 19;
+    second.runtime.data.game.tick = 19;
+    const save = vi.spyOn(app.service, 'save'), announce = vi.spyOn(app.service, 'announce');
+    const record = vi.spyOn(app.service, 'recordTickMetric');
     app.service.tick();
-    expect(app.service.stepSamples).toHaveLength(1);
-    expect(app.service.stepSamples[0]).toBeGreaterThanOrEqual(0);
-    host.socket.terminate();
+    expect(app.service.stepSamples).toHaveLength(2);
+    expect(app.service.tickSamples).toHaveLength(1);
+    expect(app.service.tickSamples[0]).toBeGreaterThanOrEqual(app.service.stepSamples[0] + app.service.stepSamples[1]);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(announce).toHaveBeenCalledTimes(2);
+    expect(record.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...save.mock.invocationCallOrder, ...announce.mock.invocationCallOrder));
+    save.mockRestore(); announce.mockRestore(); record.mockRestore();
+    first.host.socket.terminate(); second.host.socket.terminate();
+  });
+  it('reports and clears separate tick and simulation metrics only when enabled', async () => {
+    const app = await server({ capacityMetrics: true });
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    app.service.lastCapacityMetricAt = Date.now() - 30_000;
+    app.service.recordStepMetric(5);
+    app.service.recordTickMetric(8);
+    expect(log).toHaveBeenCalledOnce();
+    const report = JSON.parse(log.mock.calls[0][1]);
+    expect(report).toMatchObject({
+      samples: 1, simulationSamples: 1,
+      stepMs: { p50: 5, p95: 5, max: 5 },
+      tickMs: { p50: 8, p95: 8, max: 8 },
+    });
+    expect(app.service.stepSamples).toHaveLength(0);
+    expect(app.service.tickSamples).toHaveLength(0);
+    app.service.capacityMetrics = false;
+    app.service.recordStepMetric(5);
+    app.service.recordTickMetric(8);
+    expect(app.service.stepSamples).toHaveLength(0);
+    expect(app.service.tickSamples).toHaveLength(0);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
   });
   it('lists persisted lobbies and verifies room passwords without exposing secrets', async () => {
     const app = await server();

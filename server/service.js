@@ -24,6 +24,7 @@ export class GameService {
     this.heartbeatMs = heartbeatMs;
     this.capacityMetrics = capacityMetrics;
     this.stepSamples = [];
+    this.tickSamples = [];
     this.lastCapacityMetricAt = Date.now();
     if (autoTick) this.timer = setInterval(() => this.tick(), STEP * 1000);
     this.heartbeat = setInterval(() => {
@@ -38,24 +39,34 @@ export class GameService {
   recordStepMetric(durationMs) {
     if (!this.capacityMetrics) return;
     this.stepSamples.push(durationMs);
+  }
+  recordTickMetric(durationMs) {
+    if (!this.capacityMetrics) return;
+    this.tickSamples.push(durationMs);
     const now = Date.now();
-    if (this.stepSamples.length < 1200 && now - this.lastCapacityMetricAt < 30_000) return;
-    const sorted = this.stepSamples.sort((a, b) => a - b);
-    const percentile = rank => sorted[Math.ceil(sorted.length * rank) - 1];
+    if (this.tickSamples.length < 1200 && now - this.lastCapacityMetricAt < 30_000) return;
+    const summarize = samples => {
+      if (!samples.length) return null;
+      const sorted = samples.sort((a, b) => a - b);
+      return {
+        p50: sorted[Math.ceil(sorted.length * 0.5) - 1],
+        p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+        max: sorted.at(-1),
+      };
+    };
     const active = [...this.rooms.values()].filter(runtime => runtime.data.status === 'running');
     console.info('Capacity metric:', JSON.stringify({
-      samples: sorted.length,
-      stepMs: {
-        p50: percentile(0.5),
-        p95: percentile(0.95),
-        max: sorted.at(-1),
-      },
+      samples: this.tickSamples.length,
+      simulationSamples: this.stepSamples.length,
+      stepMs: summarize(this.stepSamples),
+      tickMs: summarize(this.tickSamples),
       activeMatches: active.length,
       participants: active.reduce((count, runtime) => count + runtime.data.game.players.length, 0),
       rssBytes: process.memoryUsage().rss,
       memoryLimitBytes: process.constrainedMemory?.() || null,
     }));
     this.stepSamples = [];
+    this.tickSamples = [];
     this.lastCapacityMetricAt = now;
   }
   attach(socket) {
@@ -422,10 +433,12 @@ export class GameService {
     if (!this.sockets(session.code).length && !runtime.fault && !runtime.chatHistories.size) this.rooms.delete(session.code);
   }
   tick() {
-    let finished = false;
+    let finished = false, advanced = false;
+    const tickStarted = this.capacityMetrics ? performance.now() : null;
     for (const runtime of this.rooms.values()) {
       const room = runtime.data;
       if (room.status !== 'running' || this.paused(runtime)) continue;
+      advanced = true;
       try {
         const stepStarted = this.capacityMetrics ? performance.now() : null;
         stepGame(room.game);
@@ -445,6 +458,7 @@ export class GameService {
       }
     }
     if (finished) this.drainQueue();
+    if (advanced && tickStarted !== null) this.recordTickMetric(performance.now() - tickStarted);
   }
   close() {
     this.shuttingDown = true;
