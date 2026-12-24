@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { MatchStore } from './store.js';
 import { GameService } from './service.js';
+import { MatchMetrics, MatchMetricsConfigError } from './match-metrics.js';
 import { createJoshHandler } from './josh.js';
 import { VERSION } from '../shared/content.js';
 
@@ -16,7 +17,16 @@ export async function startServer(options = {}) {
   const maxRooms = options.maxRooms ?? Number(process.env.MAX_ROOMS || 100);
   if (!Number.isInteger(maxRooms) || maxRooms < 1) throw new Error('MAX_ROOMS must be a positive integer.');
   const store = new MatchStore(options.database ?? process.env.DATABASE_PATH ?? './data/matches.sqlite', maxRooms);
-  const service = new GameService(store, options);
+  let matchMetrics;
+  try { matchMetrics = options.matchMetrics ?? new MatchMetrics({ url: process.env.MATCH_ANALYTICS_URL, token: process.env.MATCH_ANALYTICS_TOKEN }); }
+  catch (error) {
+    if (!(error instanceof MatchMetricsConfigError)) { store.close(); throw error; }
+    console.error(`Match analytics disabled: ${error.message}`);
+    matchMetrics = new MatchMetrics({});
+  }
+  let service;
+  try { service = new GameService(store, { ...options, matchMetrics }); }
+  catch (error) { store.close(); await matchMetrics.close(); throw error; }
   const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
   const http = createServer((request, response) => {
     if (request.url === '/ask-josh') { void askJosh(request, response); return; }
@@ -24,17 +34,28 @@ export async function startServer(options = {}) {
     response.writeHead(request.url === '/healthz' ? (healthy ? 200 : 503) : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     response.end(JSON.stringify(request.url === '/healthz' ? { ok: healthy, service: 'red-dragon-isles', version: VERSION } : { error: 'Not found' }));
   });
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: false });
+  const wss = new WebSocketServer({
+    noServer: true, maxPayload: 16 * 1024,
+    perMessageDeflate: {
+      serverNoContextTakeover: true, clientNoContextTakeover: true,
+      zlibDeflateOptions: { level: 1, memLevel: 4 }, concurrencyLimit: 4, threshold: 1024,
+    },
+  });
   http.on('upgrade', (request, socket, head) => {
     if (request.url !== '/ws' || !origins.includes(request.headers.origin)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
     wss.handleUpgrade(request, socket, head, client => service.attach(client));
   });
-  await new Promise((resolveListen, reject) => {
-    http.once('error', reject);
-    http.listen(port, host, resolveListen);
-  });
+  try {
+    await new Promise((resolveListen, reject) => {
+      http.once('error', reject);
+      http.listen(port, host, resolveListen);
+    });
+  } catch (error) {
+    service.close(); store.close(); await matchMetrics.close();
+    throw error;
+  }
   return {
     http, store, service, port: http.address().port,
     close: async () => {
@@ -42,6 +63,7 @@ export async function startServer(options = {}) {
       await new Promise(resolveClose => wss.close(resolveClose));
       await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
       store.close();
+      await matchMetrics.close();
     },
   };
 }

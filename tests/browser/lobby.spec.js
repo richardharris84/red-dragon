@@ -1,11 +1,33 @@
 import { expect, test } from '@playwright/test';
 
+test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+  await page.goto('/');
+  const toggle = page.locator('#setup-toggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.locator('#player-name').fill('Commander');
+  await toggle.click();
+  await expect(toggle).toHaveText('Show panel');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#setup-content')).toBeHidden();
+  await page.setViewportSize({ width: 700, height: 390 });
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(page.locator('#player-name')).toHaveValue('Commander');
+  await toggle.click();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(toggle).toBeHidden();
+  await expect(page.locator('#setup-content')).toBeVisible();
+  await expect(page.locator('#player-name')).toHaveValue('Commander');
+});
+
 test('discovers and joins a password-protected island room without entering a code', async ({ browser }) => {
   test.setTimeout(120000);
-  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, reducedMotion: 'reduce' });
   await context.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   const host = await context.newPage();
-  const guestContext = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const guestContext = await browser.newContext({ viewport: { width: 1000, height: 700 }, reducedMotion: 'reduce' });
   await guestContext.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   const guest = await guestContext.newPage();
   const errors = [];
@@ -26,6 +48,18 @@ test('discovers and joins a password-protected island room without entering a co
   await guest.locator('#join-password').fill('swordfish');
   await guest.locator('#join-button').click();
   await expect(guest.locator('#lobby')).toBeVisible();
+  await expect(guest.locator('[data-slot="1"][data-field="team"]')).toBeDisabled();
+  await host.locator('[data-slot="1"][data-field="team"]').selectOption('0');
+  await expect(guest.locator('[data-slot="1"][data-field="team"]')).toHaveValue('0');
+  await host.locator('#chat-toggle').click();
+  await host.locator('#chat-channel').selectOption('allies');
+  await host.locator('#chat-message').fill('<b>Ready?</b>');
+  await host.locator('#chat-message').press('Enter');
+  await guest.locator('#chat-toggle').click();
+  await expect(guest.locator('#chat-log')).toContainText('[Allies] Harbor Host: <b>Ready?</b>');
+  await expect(guest.locator('#chat-log b')).toHaveCount(0);
+  await guest.locator('#chat-message').press('Escape');
+  await host.locator('#chat-message').press('Escape');
   await host.locator('details[data-island="0"] summary').click();
   await host.evaluate(() => { window.originalLobbySummary = document.querySelector('details[data-island="0"] summary'); });
   await guest.locator('#ready-button').click();
@@ -36,7 +70,13 @@ test('discovers and joins a password-protected island room without entering a co
   await expect(host.locator('#ready-button')).toHaveText('Unready');
   await expect(guest.locator('#ready-button')).toHaveText('Unready');
   await host.locator('#start-button').click();
-  await Promise.all([expect(host.locator('#hud')).toBeVisible(), expect(guest.locator('#hud')).toBeVisible()]);
+  await Promise.all([expect(host.locator('#hud')).toBeVisible({ timeout: 30000 }), expect(guest.locator('#hud')).toBeVisible({ timeout: 30000 })]);
+  await expect(host.locator('#chat-toggle')).toBeVisible();
+  await guest.locator('#chat-toggle').click();
+  await guest.locator('#chat-message').fill('Battle ready');
+  await guest.locator('#chat-message').press('Enter');
+  await expect(host.locator('#chat-log')).toContainText('Guest Commander: Battle ready');
+  await guest.locator('#chat-message').press('Escape');
   await Promise.all([host.waitForFunction(() => window.redDragon.state?.tick > 0),
     guest.waitForFunction(() => window.redDragon.state?.tick > 0)]);
   const players = await host.evaluate(() => ({
@@ -44,6 +84,7 @@ test('discovers and joins a password-protected island room without entering a co
     islands: window.redDragon.state.map.islands.length,
   }));
   expect(players).toEqual({ players: 4, islands: 2 });
+  expect(await host.evaluate(() => window.redDragon.state.players.slice(0, 2).map(player => player.team))).toEqual([0, 0]);
   expect(errors).toEqual([]);
   await guestContext.close();
   await context.close();

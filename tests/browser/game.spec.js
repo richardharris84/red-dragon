@@ -47,7 +47,7 @@ async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate =
   await page.locator('#room-name').fill('Playtester room');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
-  await page.locator('details[data-island="0"] summary').click();
+  if (mode === 'teams' || normalSlot) await page.locator('details[data-island="0"] summary').click();
   if (mode === 'teams') for (const slot of [8, 9])
     await page.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
   if (normalSlot) {
@@ -73,16 +73,98 @@ async function selectWorker(page, touch = false) {
   await expect(page.locator('#selection-summary h3')).toContainText('Peasant');
 }
 async function resourcePoint(page, kind = 'gold') {
-  const point = await page.evaluate(kind => {
-    const { state, screenPoint } = window.redDragon;
-    const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
-    const distance = e => Math.hypot(e.x - worker.x, e.z - worker.z);
-    const mine = state.entities.filter(e => e.type === 'resource' && e.kind === kind).sort((a, b) => distance(a) - distance(b))[0];
-    return screenPoint(mine.id);
-  }, kind);
-  expect(await page.evaluate(p => document.elementFromPoint(p.x, p.y) === document.querySelector('#world canvas'), point)).toBe(true);
+  let point;
+  await expect.poll(async () => {
+    point = await page.evaluate(kind => {
+      const { state, screenPoint } = window.redDragon;
+      const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
+      const distance = e => Math.hypot(e.x - worker.x, e.z - worker.z);
+      const canvas = document.querySelector('#world canvas');
+      return state.entities.filter(e => e.type === 'resource' && e.kind === kind)
+        .sort((a, b) => distance(a) - distance(b)).map(e => screenPoint(e.id))
+        .find(p => p.visible && document.elementFromPoint(p.x, p.y) === canvas) || null;
+    }, kind);
+    return point;
+  }, { message: `No ${kind} resource is accessible on screen`, timeout: 30000 }).not.toBeNull();
   return point;
 }
+async function panToNearestGold(page) {
+  const mineLocation = await page.evaluate(() => {
+    const { state } = window.redDragon;
+    const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
+    const mine = state.entities.filter(e => e.type === 'resource' && e.kind === 'gold')
+      .sort((a, b) => Math.hypot(a.x - worker.x, a.z - worker.z) - Math.hypot(b.x - worker.x, b.z - worker.z))[0];
+    return { x: mine.x / state.map.width, y: mine.z / state.map.height };
+  });
+  await page.locator('#touch-controls [data-quick="map"]').tap();
+  const minimap = page.locator('#minimap');
+  await expect(minimap).toBeVisible();
+  const mapBounds = await minimap.boundingBox();
+  await minimap.tap({ position: { x: mineLocation.x * mapBounds.width, y: mineLocation.y * mapBounds.height } });
+  await page.locator('#touch-controls [data-quick="map"]').tap();
+}
+test('desktop shortcuts cycle idle peasants and Ctrl-click selects visible matching units', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await createSolo(page);
+  const idle = page.locator('#idle-worker');
+  await expect(idle).toBeEnabled();
+  await idle.click();
+  const first = await page.locator('#selection-list [data-select]').first().getAttribute('data-select');
+  await idle.click();
+  const second = await page.locator('#selection-list [data-select]').first().getAttribute('data-select');
+  expect(second).not.toBe(first);
+  const expected = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return state.entities.filter(e => e.owner === state.you && e.kind === 'worker' && screenPoint(e.id).visible).map(e => String(e.id));
+  });
+  const point = await page.evaluate(id => window.redDragon.screenPoint(Number(id)), second);
+  await page.keyboard.down('Control');
+  await page.mouse.click(point.x, point.y);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => page.locator('#selection-list [data-select]').evaluateAll(nodes => nodes.map(node => node.dataset.select))).toEqual(expected);
+  await page.locator('#desktop-controls [data-quick="hero"]').click();
+  await expect(page.locator('#selection-summary h3')).not.toContainText('Peasant');
+});
+
+test('opening battle lasts five seconds, can be skipped, and honors reduced motion', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 960, height: 720 });
+  await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+    window.openingTimes = [];
+    window.openingSamples = [];
+    const opening = document.querySelector('#opening');
+    new MutationObserver(() => window.openingTimes.push(performance.now())).observe(opening, { attributes: true, attributeFilter: ['hidden'] });
+    const sample = () => {
+      const positions = window.redDragon?.presentation().openingPositions;
+      if (positions?.length) window.openingSamples.push(positions[0].z);
+      if (!window.openingTimes[1]) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }));
+  await openGame(page);
+  await expect(page.locator('#opening')).toBeVisible();
+  const first = await page.evaluate(() => window.redDragon.presentation().openingPositions);
+  expect(first.filter(unit => unit.team === 0)).toHaveLength(4);
+  expect(first.filter(unit => unit.team === 1)).toHaveLength(4);
+  await expect(page.locator('#welcome')).toBeVisible({ timeout: 8000 });
+  const samples = await page.evaluate(() => window.openingSamples);
+  expect(samples.length).toBeGreaterThan(1);
+  expect(Math.max(...samples)).toBeGreaterThan(Math.min(...samples));
+  const duration = await page.evaluate(() => window.openingTimes[1] - window.openingTimes[0]);
+  expect(duration).toBeGreaterThanOrEqual(4900);
+  expect(duration).toBeLessThan(8000);
+  expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('intro');
+  await page.reload();
+  await expect(page.locator('#opening')).toBeVisible();
+  await page.locator('#skip-opening').click();
+  await expect(page.locator('#welcome')).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await expect(page.locator('#opening')).toBeHidden();
+  await expect(page.locator('#welcome')).toBeVisible();
+});
+
 test('AI-textured dragon renders as a complete animated 3D preview', async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 960, height: 720 });
@@ -125,6 +207,13 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
     window.dragonPreview.target.set(48, 0, 40); window.dragonPreview.zoom = 34;
   });
   await page.waitForFunction(() => [1, 2, 3, 4, 20, 21, 22].every(id => window.dragonPreview.models.get(id).userData.rig));
+  expect(await page.evaluate(() => {
+    const root = id => window.dragonPreview.models.get(id).userData.rig.root;
+    return {
+      differentShirts: root(1).getObjectByName('Rogue_Body').material !== root(3).getObjectByName('Rogue_Body').material,
+      sharedUntintedHeads: root(1).getObjectByName('Rogue_Head').material === root(3).getObjectByName('Rogue_Head').material,
+    };
+  })).toEqual({ differentShirts: true, sharedUntintedHeads: true });
   await page.waitForFunction(() => window.dragonPreview.models.get(1).userData.rig.state === 'work');
   await page.evaluate(() => {
     const scene = window.dragonPreview, view = scene.view;
@@ -184,11 +273,17 @@ test('cinematic intro, reduced motion and reflective match outcome preserve batt
   expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('battle');
   expect(errors).toEqual([]);
 });
-test('desktop playable economy, hero controls and refresh reconnection', async ({ page }) => {
+test('desktop playable economy, hero controls and solo refresh behavior', async ({ page }) => {
   test.setTimeout(75000);
   const errors = watchErrors(page);
+  let compactSnapshots = 0;
+  page.on('websocket', socket => socket.on('framereceived', frame => {
+    const message = JSON.parse(frame.payload.toString());
+    if (message.type === 'state' && message.state.fogPacked?.startsWith('~')) compactSnapshots++;
+  }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
+  await expect.poll(() => compactSnapshots).toBeGreaterThan(0);
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await selectWorker(page);
@@ -235,8 +330,8 @@ test('desktop playable economy, hero controls and refresh reconnection', async (
   await expect(page.locator('#player-name')).toHaveValue('Playtester');
   await page.locator('#player-name').fill('');
   await page.locator('#resume-button').click();
-  await expect(page.locator('#hud')).toBeVisible();
-  await page.waitForFunction(() => window.redDragon?.state && !window.redDragon.room.paused);
+  await expect(page.locator('#setup-error')).toContainText('Room not found', { timeout: 30000 });
+  await expect(page.locator('#hud')).toBeHidden();
   expect(errors).toEqual([]);
   expect(code).toBeDefined();
   await page.screenshot({ path: 'test-results/desktop-playable.png' });
@@ -279,15 +374,16 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await page.locator('#menu-button').click();
   await page.locator('#tips-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#abandon-button').click();
+  await expect(page.locator('#welcome')).toBeVisible();
   await page.reload();
   await expect(page.locator('#quality')).toHaveValue('low');
   await page.locator('#menu-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
   await expect(page.locator('#tips-progress')).not.toHaveText('0/18 actions explored');
   await page.locator('#close-menu').click();
-  await page.locator('#resume-button').click();
-  await expect(page.locator('#hud')).toBeVisible();
-  await page.waitForFunction(() => !window.redDragon.room.paused);
+  await createSolo(page);
   await page.locator('#menu-button').click();
   await page.locator('#tips-reset').click();
   await expect(page.locator('#tips-progress')).toHaveText('0/18 actions explored');
@@ -335,6 +431,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await selectWorker(page, true);
+  await panToNearestGold(page);
   await page.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(page);
   await page.touchscreen.tap(mine.x, mine.y);
@@ -414,16 +511,17 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
     await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
   }));
   expect(await guest.evaluate(() => window.redDragon.state.players.map(player => player.team))).toEqual([0, 1, 1]);
-  await guest.locator('[data-quick="workers"]').tap();
+  await guest.locator('#touch-controls [data-quick="workers"]').tap();
   await expect(guest.locator('#selection-summary h3')).toContainText('Peasant');
+  await panToNearestGold(guest);
   await guest.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(guest);
   await guest.touchscreen.tap(mine.x, mine.y);
   await guest.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 1 && e.kind === 'worker' && e.order?.action === 'gather'));
   const storageState = await mobile.storageState();
   await mobile.close();
-  await expect(host.locator('#battle-banner')).toContainText('Waiting for Touch commander', { timeout: 30000 });
-  const pausedTick = await host.evaluate(() => window.redDragon.state.tick);
+  await host.waitForFunction(() => !window.redDragon.room.slots[1].connected, null, { timeout: 30000 });
+  const disconnectedTick = await host.evaluate(() => window.redDragon.state.tick);
   const returning = await browser.newContext({ ...mobileOptions, storageState });
   const rejoined = await returning.newPage();
   rejoined.setDefaultTimeout(30000);
@@ -434,7 +532,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   await expect(resumeButton).toBeVisible({ timeout: 30000 });
   await resumeButton.tap({ timeout: 30000 });
   await expect(rejoined.locator('#hud')).toBeVisible({ timeout: 30000 });
-  await host.waitForFunction(tick => !window.redDragon.room.paused && window.redDragon.state.tick > tick, pausedTick);
+  await host.waitForFunction(tick => !window.redDragon.room.paused && window.redDragon.state.tick > tick, disconnectedTick);
   expect(await rejoined.evaluate(() => window.redDragon.state.you)).toBe(1);
   await expect(host.locator('#battle-banner')).toBeHidden();
   expect(errors.flat()).toEqual([]);

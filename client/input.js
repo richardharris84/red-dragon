@@ -1,8 +1,9 @@
 export function edgePan(event, width, height) {
   if (event.pointerType !== 'mouse' || event.buttons || event.clientX < 0 || event.clientY < 0 || event.clientX >= width || event.clientY >= height)
     return { x: 0, z: 0 };
-  const x = event.clientX < 40 ? -1 : event.clientX >= width - 40 ? 1 : 0;
-  const z = event.clientY < 40 ? -1 : event.clientY >= height - 40 ? 1 : 0;
+  const zone = Math.min(100, width * 0.15, height * 0.15);
+  const x = event.clientX < zone ? -1 : event.clientX >= width - zone ? 1 : 0;
+  const z = event.clientY < zone ? -1 : event.clientY >= height - zone ? 1 : 0;
   const length = Math.hypot(x, z) || 1;
   return { x: x / length, z: z / length };
 }
@@ -49,6 +50,6 @@ export class PointerInput {
     if (p.button === 1) return null;
     if (p.dragged) return p.mode === 'selectArea' || (!p.touch && !p.mode) ?
       { type: 'area', x1: p.startX, y1: p.startY, x2: event.clientX, y2: event.clientY, additive: event.shiftKey } : null;
-    return { type: p.button === 2 ? 'context' : 'tap', touch: p.touch, additive: event.shiftKey };
+    return { type: p.button === 2 ? 'context' : 'tap', touch: p.touch, additive: event.shiftKey, sameType: !p.touch && event.ctrlKey };
   }
 }

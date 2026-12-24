@@ -5,12 +5,49 @@ import { findPath, blockedCells } from '../server/navigation.js';
 import { placementPreview } from '../shared/placement.js';
 import { unpackFog } from '../shared/fog.js';
 import { messageSchema } from '../shared/protocol.js';
+import { mapLand } from '../shared/islands.js';
 
 const slots = (mode = 'ffa', ai = false) => [0, 1, 2].map(i => ({ name: `Player ${i}`, controller: ai ? 'ai' : 'human', hero: ['warden', 'mage', 'tide'][i], team: mode === 'teams' ? (i ? 1 : 0) : i }));
 const own = (s, kind, owner = 0) => s.entities.find(e => e.owner === owner && e.kind === kind);
 function run(s, ticks) { for (let i = 0; i < ticks; i++) stepGame(s); }
 
 describe('authoritative RTS', () => {
+  it('starts full island rosters on land without overlapping entities', () => {
+    for (const humans of [1, 2, 3, 4, 5, 6, 7, 8]) for (const seed of [1, 42]) {
+      const participants = Array.from({ length: humans * 3 }, (_, i) => ({
+        name: `Player ${i}`, controller: i % 3 ? 'ai' : 'human',
+        hero: 'warden', team: i, island: Math.floor(i / 3),
+      }));
+      const s = createGame(participants, seed, { multiIsland: true });
+      const overlaps = [];
+      for (const [i, entity] of s.entities.entries()) {
+        if (entity.owner >= 0) {
+          expect(mapLand(s.map, entity.x, entity.z)).toBe(true);
+          if (entity.type === 'building') {
+            for (const [dx, dz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]])
+              expect(mapLand(s.map, entity.x + dx * entity.radius, entity.z + dz * entity.radius)).toBe(true);
+          }
+        }
+        for (const other of s.entities.slice(i + 1))
+          if (distance(entity, other) < entity.radius + other.radius) overlaps.push([entity.id, other.id]);
+      }
+      expect(overlaps).toEqual([]);
+      const blocked = blockedCells(s);
+      for (let owner = 0; owner < participants.length; owner++) {
+        const worker = own(s, 'worker', owner);
+        for (const kind of ['gold', 'lumber']) {
+          const resource = s.entities.filter(entity => entity.kind === kind)
+            .sort((a, b) => distance(a, worker) - distance(b, worker))[0];
+          expect(resource).toBeDefined();
+          const stop = resource.radius + 3.5;
+          if (distance(worker, resource) <= stop) continue;
+          const path = findPath(worker, resource, blocked, stop, s.map);
+          expect(path.length, `${humans} humans, seed ${seed}, owner ${owner}, ${kind}`).toBeGreaterThan(0);
+          expect(distance(path.at(-1), resource)).toBeLessThanOrEqual(stop);
+        }
+      }
+    }
+  }, 30000);
   it('initializes multi-island matches with separate vision and map-aware commands', () => {
     const participants = Array.from({ length: 6 }, (_, i) => ({
       name: `Player ${i}`, controller: i % 3 === 0 ? 'human' : 'ai',
@@ -64,7 +101,7 @@ describe('authoritative RTS', () => {
     expect(placement(s, 'tower', { x: worker.x, z: worker.z })).toBe(false);
   });
   it('previews clear, blocked and uncertain building sites without revealing hidden entities', () => {
-    const s = createGame(slots()), point = { x: 48, z: 24 };
+    const s = createGame(slots()), point = { x: 42, z: 30 };
     const view = { fog: Array(48 * 48).fill(2), entities: [] };
     expect(placement(s, 'barracks', point)).toBe(true);
     expect(placementPreview('barracks', point, view)).toBe('valid');
@@ -78,11 +115,12 @@ describe('authoritative RTS', () => {
   });
   it('gathers and drops off resources, constructs and completes production', () => {
     const s = createGame(slots()), worker = own(s, 'worker'), mine = s.entities.find(e => e.kind === 'gold');
+    s.entities = s.entities.filter(e => e.owner >= 0 || e.type === 'resource');
     const before = s.players[0].gold;
     expect(applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: mine.id }).ok).toBe(true);
     run(s, 700);
     expect(s.players[0].gold).toBeGreaterThan(before);
-    expect(applyCommand(s, 0, { action: 'build', ids: [worker.id], kind: 'barracks', point: { x: 48, z: 24 } }).ok).toBe(true);
+    expect(applyCommand(s, 0, { action: 'build', ids: [worker.id], kind: 'barracks', point: { x: 42, z: 30 } }).ok).toBe(true);
     const site = own(s, 'barracks');
     applyCommand(s, 0, { action: 'stop', ids: [worker.id] });
     expect(applyCommand(s, 0, { action: 'construct', ids: [worker.id], target: site.id }).ok).toBe(true);
@@ -196,6 +234,18 @@ describe('authoritative RTS', () => {
     expect(seen.attackTick).toBe(s.tick);
     hero.x = STARTS[0].x; hero.z = STARTS[0].z;
     expect(snapshot(s, 2).entities.some(e => e.id === hero.id)).toBe(false);
+  });
+  it('reports whether an owned worker is automatically fighting', () => {
+    const s = createGame(slots()), worker = own(s, 'worker');
+    s.entities = s.entities.filter(e => e.owner >= 0 || e.type === 'resource');
+    stepGame(s);
+    expect(snapshot(s, 0).entities.find(e => e.id === worker.id).inCombat).toBe(false);
+    const enemy = spawnUnit(s, 1, 'guard', { x: worker.x + 3, z: worker.z });
+    stepGame(s);
+    expect(snapshot(s, 0).entities.find(e => e.id === worker.id).inCombat).toBe(true);
+    enemy.hp = 0;
+    stepGame(s);
+    expect(snapshot(s, 0).entities.find(e => e.id === worker.id).inCombat).toBe(false);
   });
   it('validates skill learning, range, mana and cooldown and persists a hero kit', () => {
     const s = createGame(slots()), hero = own(s, 'hero');
@@ -332,6 +382,21 @@ describe('authoritative RTS', () => {
     expect(army.filter(e => e.baseReserve)).toHaveLength(2);
     expect(army.filter(e => e.order?.action === 'attackMove').length).toBeLessThanOrEqual(8);
     expect(army.filter(e => e.baseReserve).every(e => e.order?.action !== 'attackMove')).toBe(true);
+  });
+  it('returns AI reserves to the edge of their stronghold instead of its blocked center', () => {
+    const players = [
+      { name: 'Human', controller: 'human', hero: 'warden', team: 0, island: 0 },
+      { name: 'AI', controller: 'ai', hero: 'warden', team: 1, island: 0, difficulty: 'easy' },
+    ];
+    const s = createGame(players, 42, { multiIsland: true });
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    s.ai[1].next = 10000;
+    const hero = own(s, 'hero', 1), keep = own(s, 'keep', 1);
+    stepGame(s);
+    expect(hero.order).toMatchObject({ action: 'move', stop: keep.radius + 3.5 });
+    run(s, 100);
+    expect(distance(hero, s.starts[1])).toBeLessThanOrEqual(keep.radius + 3.5);
+    expect(hero.order).toBeNull();
   });
   it('reassigns the base reserve after losses and new combat units', () => {
     const players = slots();

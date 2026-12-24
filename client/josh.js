@@ -1,10 +1,10 @@
 export function displayJoshReply(reply) {
   const prefix = `About "${reply.word}": `;
   const advice = reply.message.startsWith(prefix) ? reply.message.slice(prefix.length) : reply.message;
-  return advice.toLowerCase().includes(reply.word.toLowerCase()) ? advice : `${reply.word}: ${advice}`;
+  return advice;
 }
 
-export async function askJosh(server, question, signal) {
+export async function askJosh(server, question, signal, seen = []) {
   let url;
   try { url = new URL(server); }
   catch { throw new Error('Enter a valid game server address in Connection settings before asking Josh.'); }
@@ -16,7 +16,7 @@ export async function askJosh(server, question, signal) {
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   try {
     const response = await fetch(url, {
-      method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: question, signal: combined,
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, seen }), signal: combined,
     });
     let reply;
     try { reply = await response.json(); }
@@ -26,7 +26,8 @@ export async function askJosh(server, question, signal) {
     }
     if (!response.ok) throw new Error(typeof reply?.error === 'string' ? reply.error : `Josh is unavailable (${response.status}). Please try again.`);
     if (!reply || typeof reply.word !== 'string' || !reply.word || typeof reply.message !== 'string' || typeof reply.art !== 'string' ||
-        !reply.message.includes(reply.word) || !reply.art.includes(reply.word)) throw new Error('Josh returned an incomplete reply. Please try again.');
+        !reply.message.includes(reply.word) || !reply.art.includes(reply.word) || !Number.isInteger(reply.adviceId) || reply.adviceId < 0)
+      throw new Error('Josh returned an incomplete reply. Please try again.');
     return reply;
   } finally { clearTimeout(timer); }
 }

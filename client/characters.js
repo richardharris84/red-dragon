@@ -6,6 +6,13 @@ import mageUrl from './assets/characters/mage.glb?url';
 import rogueUrl from './assets/characters/rogue.glb?url';
 
 const templates = new Map(), reported = new Set();
+const clothing = new Map();
+const shirtColors = { worker: '#edb75c', guard: '#dc695c', ranger: '#62be86', mender: '#b895e8', hero: '#72b8e4' };
+const clothMasks = {
+  knight: 'cloth.r > cloth.g * 1.3 && cloth.r > cloth.b * 1.2',
+  mage: 'cloth.b > cloth.r * 1.05 && cloth.b > cloth.g * 1.1',
+  rogue: 'cloth.g > cloth.r * 1.1 && cloth.g > cloth.b * 1.05',
+};
 const urls = { knight: knightUrl, mage: mageUrl, rogue: rogueUrl };
 const shaftGeometry = new THREE.CylinderGeometry(0.035, 0.045, 1, 5), headGeometry = new THREE.BoxGeometry(0.55, 0.12, 0.12);
 const clips = { idle: 'Idle', walk: 'Walking_A', run: 'Running_A', work: '1H_Melee_Attack_Chop', attack: '1H_Melee_Attack_Chop', cast: 'Spellcasting' };
@@ -27,7 +34,31 @@ export function attachCharacter(group, entity, withVision, onError) {
     if (group.userData.disposed) return;
     const root = clone(gltf.scene);
     root.traverse(node => {
-      if (!node.isMesh || node.isSkinnedMesh) return;
+      if (!node.isMesh) return;
+      if (node.isSkinnedMesh) {
+        if (!node.name.endsWith('_Body')) return;
+        const key = `${kind}:${entity.kind}`;
+        if (!clothing.has(key)) {
+          const color = new THREE.Color(shirtColors[entity.kind]);
+          const makeClothing = original => {
+            const material = withVision(original.clone()), visionShader = material.onBeforeCompile;
+            material.onBeforeCompile = shader => {
+              visionShader(shader); shader.uniforms.unitClothColor = { value: color };
+              shader.fragmentShader = `uniform vec3 unitClothColor;\n${shader.fragmentShader}`.replace('#include <map_fragment>', `#include <map_fragment>
+                vec3 cloth = diffuseColor.rgb;
+                if (${clothMasks[kind]}) {
+                  float shade = max(max(cloth.r, cloth.g), cloth.b);
+                  diffuseColor.rgb = unitClothColor * (0.25 + shade * 0.9);
+                }`);
+            };
+            material.customProgramCacheKey = () => `unit-cloth:${key}`;
+            return material;
+          };
+          clothing.set(key, Array.isArray(node.material) ? node.material.map(makeClothing) : makeClothing(node.material));
+        }
+        node.material = clothing.get(key);
+        return;
+      }
       node.visible = /Cape|Helmet|Hat|Hood/i.test(node.name) ||
         (kind === 'knight' && ['1H_Sword', 'Badge_Shield'].includes(node.name)) ||
         (kind === 'mage' && /Staff/i.test(node.name)) ||

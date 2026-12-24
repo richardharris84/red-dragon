@@ -6,7 +6,8 @@ class JoshError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const ignored = new Set('a an the is are can i you how what do does to me about my your why when where should will would please josh tell of and on in with it'.split(' '));
-export function joshReply(question) {
+const advicePool = [...new Set(joshTopics.flatMap(topic => topic.advice))];
+export function joshReply(question, seen = []) {
   if (typeof question !== 'string' || question.length > 240 || [...question].some(char => char.codePointAt(0) < 32 || char.codePointAt(0) === 127)) {
     throw new JoshError(400, 'Ask a question of up to 240 characters without control characters.');
   }
@@ -15,8 +16,15 @@ export function joshReply(question) {
   const topic = joshTopics.find(value => value.pattern.test(question)) || joshTopics.at(-1);
   const word = words.find(value => value.toLowerCase() === topic.word) || words.find(value => !ignored.has(value.toLowerCase())) || words[0];
   const hash = [...question].reduce((value, char) => (value * 31 + char.codePointAt(0)) >>> 0, 0);
-  const advice = topic.advice[hash % topic.advice.length];
-  return { word, message: `About "${word}": ${advice}` };
+  if (!Array.isArray(seen) || seen.length > advicePool.length ||
+      seen.some(id => !Number.isInteger(id) || id < 0 || id >= advicePool.length))
+    throw new JoshError(400, 'Invalid Josh answer history.');
+  const used = new Set(seen);
+  const relevant = topic.advice.filter(advice => !used.has(advicePool.indexOf(advice)));
+  const unused = advicePool.filter((_advice, id) => !used.has(id));
+  const choices = relevant.length ? relevant : unused.length ? unused : topic.advice;
+  const advice = choices[hash % choices.length];
+  return { word, message: `About "${word}": ${advice}`, adviceId: advicePool.indexOf(advice) };
 }
 export function renderDragon(message, signal) {
   const script = fileURLToPath(new URL('./vendor/cowsay/cowsay', import.meta.url));
@@ -30,7 +38,7 @@ export function renderDragon(message, signal) {
     child.stdin.end(message);
   });
 }
-function readQuestion(request, signal) {
+function readQuestion(request, signal, maxBytes = 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let bytes = 0;
@@ -40,7 +48,7 @@ function readQuestion(request, signal) {
     };
     const data = chunk => {
       bytes += chunk.length;
-      if (bytes > 1024) { finish(reject, new JoshError(413, 'Your question is too large.')); request.resume(); }
+      if (bytes > maxBytes) { finish(reject, new JoshError(413, 'Your question is too large.')); request.resume(); }
       else chunks.push(chunk);
     };
     const end = () => finish(resolve, Buffer.concat(chunks).toString('utf8'));
@@ -67,7 +75,8 @@ export function createJoshHandler(origins, { render = renderDragon, deadlineMs =
       response.writeHead(204, { 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' }); response.end(); return;
     }
     if (request.method !== 'POST') { response.setHeader('Allow', 'POST, OPTIONS'); send(405, { error: 'Ask Josh using POST.' }); return; }
-    if (!/^text\/plain(?:;|$)/i.test(request.headers['content-type'] || '')) { request.resume(); send(415, { error: 'Send your question as plain text.' }); return; }
+    const type = request.headers['content-type'] || '';
+    if (!/^(text\/plain|application\/json)(?:;|$)/i.test(type)) { request.resume(); send(415, { error: 'Send your question as plain text or JSON.' }); return; }
     if (Date.now() - windowStart >= 60000) { count = 0; windowStart = Date.now(); }
     if (active >= 2 || count >= 60) {
       request.resume(); response.setHeader('Retry-After', '60'); send(429, { error: 'Josh is resting. Please try again in a minute.' }); return;
@@ -79,9 +88,18 @@ export function createJoshHandler(origins, { render = renderDragon, deadlineMs =
     response.once('close', disconnected);
     let stage = 'archive';
     try {
-      const reply = joshReply(await readQuestion(request, controller.signal));
+      const body = await readQuestion(request, controller.signal, /^application\/json(?:;|$)/i.test(type) ? 2048 : 1024);
+      let question = body, seen = [];
+      if (/^application\/json(?:;|$)/i.test(type)) {
+        let payload;
+        try { payload = JSON.parse(body); }
+        catch { throw new JoshError(400, 'Invalid Josh request.'); }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new JoshError(400, 'Invalid Josh request.');
+        question = payload.question; seen = payload.seen;
+      }
+      const reply = joshReply(question, seen);
       const remembered = archive.loadJosh(reply.message);
-      if (remembered) { send(200, remembered); return; }
+      if (remembered) { send(200, { ...remembered, adviceId: reply.adviceId }); return; }
       stage = 'generation';
       const art = await render(reply.message, controller.signal);
       if (typeof art !== 'string' || !art.includes(reply.word)) throw new Error('cowsay did not preserve the requested word.');

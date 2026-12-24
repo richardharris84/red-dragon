@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer } from '../server/index.js';
 import { MatchStore } from '../server/store.js';
+import { MatchMetrics } from '../server/match-metrics.js';
 import { VERSION } from '../shared/content.js';
+import { unpackFog } from '../shared/fog.js';
 import Database from 'better-sqlite3';
 
 const apps = [], clients = [], dirs = [];
@@ -15,11 +17,11 @@ afterEach(async () => {
   dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true }));
 });
 async function server(options = {}) {
-  const app = await startServer({ port: 0, database: ':memory:', autoTick: false, ...options });
+  const app = await startServer({ port: 0, database: ':memory:', autoTick: false, matchMetrics: new MatchMetrics({}), ...options });
   apps.push(app); return app;
 }
-async function client(app) {
-  const socket = new WebSocket(`ws://127.0.0.1:${app.port}/ws`, { origin: 'http://localhost:5173' });
+async function client(app, options = {}) {
+  const socket = new WebSocket(`ws://127.0.0.1:${app.port}/ws`, { origin: 'http://localhost:5173', ...options });
   const messages = [], waiting = [];
   socket.on('message', raw => {
     const value = JSON.parse(raw);
@@ -49,7 +51,7 @@ async function room(app, mode = 'ffa') {
   const session = await host.wait(m => m.type === 'session');
   return { host, session, runtime: app.service.rooms.get(session.code) };
 }
-async function startSolo(app, mode = 'ffa') {
+async function prepareSolo(app, mode = 'ffa') {
   const setup = await room(app, mode), { host, runtime } = setup;
   for (const slot of [1, 2]) {
     host.send({ type: 'configure', slot, controller: 'ai', hero: 'mage', team: mode === 'ffa' ? slot : 1 });
@@ -57,13 +59,98 @@ async function startSolo(app, mode = 'ffa') {
   }
   host.send({ type: 'ready', ready: true });
   await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready);
+  return { ...setup, runtime };
+}
+async function startSolo(app, mode = 'ffa') {
+  const setup = await prepareSolo(app, mode), { host } = setup;
   host.send({ type: 'start' });
   const state = await host.wait(m => m.type === 'state');
   host.send({ type: 'synced', tick: state.state.tick });
   await host.wait(m => m.type === 'state' && !m.room.paused);
-  return { ...setup, runtime };
+  return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('negotiates compact fog per client while preserving legacy snapshots', async () => {
+    const app = await server(), host = await client(app, { perMessageDeflate: false }), guest = await client(app);
+    expect(host.socket.extensions).toBe('');
+    expect(guest.socket.extensions).toContain('permessage-deflate');
+    expect((await guest.wait(m => m.type === 'hello')).features).toContain('fog-rle-v1');
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.type === 'session');
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'start' });
+    const firstHost = await host.wait(m => m.type === 'state');
+    const firstGuest = await guest.wait(m => m.type === 'state');
+    expect(firstHost.state.fogPacked.startsWith('~')).toBe(false);
+    expect(firstGuest.state.fogPacked.startsWith('~')).toBe(false);
+    host.send({ type: 'synced', tick: firstHost.state.tick });
+    guest.send({ type: 'synced', tick: firstGuest.state.tick, fogRle: true });
+    const legacy = await host.wait(m => m.type === 'state' && !m.needsSync);
+    const compact = await guest.wait(m => m.type === 'state' && !m.needsSync && m.state.fogPacked.startsWith('~'));
+    const cells = compact.state.map.width * compact.state.map.height / 4;
+    expect(legacy.state.fogPacked.startsWith('~')).toBe(false);
+    expect(compact.state.fogPacked.length).toBeLessThan(firstGuest.state.fogPacked.length / 4);
+    expect(unpackFog(compact.state.fogPacked, cells)).toEqual(unpackFog(firstGuest.state.fogPacked, cells));
+  });
+  it('limits decompressed WebSocket messages and keeps the server available', async () => {
+    const app = await server(), peer = await client(app);
+    expect(peer.socket.extensions).toContain('permessage-deflate');
+    const closed = new Promise(resolve => peer.socket.once('close', resolve));
+    peer.send({ type: 'chat', channel: 'all', text: 'x'.repeat(17000) });
+    expect(await closed).toBe(1009);
+    const next = await client(app);
+    next.send({ type: 'list' });
+    await next.wait(m => m.type === 'rooms');
+  });
+  it('rejects oversized command selections and continues accepting valid messages', async () => {
+    const app = await server(), peer = await client(app);
+    peer.send({ type: 'command', seq: 1, command: { action: 'move', ids: Array(1000).fill(null), point: { x: 1, z: 1 } } });
+    await peer.wait(m => m.type === 'error' && m.message === 'Invalid message or unsupported command.');
+    peer.send({ type: 'list' });
+    await peer.wait(m => m.type === 'rooms');
+  });
+  it('keeps chat private to authorized recipients across reconnects and team changes', async () => {
+    const app = await server(), host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    const ally = await client(app);
+    ally.send({ type: 'join', code: session.code, name: 'Ally', hero: 'mage' });
+    const credentials = await ally.wait(m => m.type === 'session');
+    host.send({ type: 'configure', slot: 1, controller: 'human', hero: 'mage', team: 0 });
+    await ally.wait(m => m.type === 'lobby' && m.room.slots[1].team === 0);
+    host.send({ type: 'chat', channel: 'allies', text: 'private plan' });
+    await ally.wait(m => m.type === 'chat' && m.entry.text === 'private plan');
+    const enemy = await client(app);
+    enemy.send({ type: 'join', code: session.code, name: 'Enemy', hero: 'tide' });
+    await enemy.wait(m => m.type === 'session');
+    expect((await enemy.wait(m => m.type === 'chat-history')).entries).toEqual([]);
+    host.send({ type: 'chat', channel: 'allies', text: 'second plan' });
+    await ally.wait(m => m.type === 'chat' && m.entry.text === 'second plan');
+    enemy.send({ type: 'list' });
+    await enemy.wait(m => m.type === 'rooms');
+    expect(enemy.messages.some(m => m.type === 'chat' && m.entry.text === 'second plan')).toBe(false);
+    const serverSocket = [...app.service.sessions].find(([, s]) => s.code === session.code && s.slot === 1)[0];
+    const closed = new Promise(resolve => serverSocket.once('close', resolve));
+    ally.socket.close(); await closed;
+    const returning = await client(app);
+    returning.send({ type: 'resume', code: session.code, token: credentials.token });
+    const history = await returning.wait(m => m.type === 'chat-history');
+    expect(history.entries.map(entry => entry.text)).toEqual(['private plan', 'second plan']);
+    host.send({ type: 'configure', slot: 1, controller: 'human', hero: 'mage', team: 2 });
+    await returning.wait(m => m.type === 'lobby' && m.room.slots[1].team === 2);
+    returning.send({ type: 'chat', channel: 'allies', text: 'new alliance' });
+    await enemy.wait(m => m.type === 'chat' && m.entry.text === 'new alliance');
+    host.send({ type: 'list' }); await host.wait(m => m.type === 'rooms');
+    expect(host.messages.some(m => m.type === 'chat' && m.entry.text === 'new alliance')).toBe(false);
+    host.send({ type: 'chat', channel: 'all', text: 'public hello' });
+    await enemy.wait(m => m.type === 'chat' && m.entry.text === 'public hello');
+    expect(JSON.stringify(app.store.load(session.code))).not.toContain('private plan');
+    for (let i = 0; i < 3; i++) host.send({ type: 'chat', channel: 'all', text: `message ${i}` });
+    await host.wait(m => m.type === 'error' && m.message.includes('too quickly'));
+  });
   it('starts separate islands with closed slots and reconnects a remapped human', async () => {
     const app = await server(), host = await client(app);
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Isles' });
@@ -139,13 +226,91 @@ describe('durable authoritative sessions', () => {
     const updates = await Promise.all(humans.map(peer => peer.wait(m => m.type === 'state' && m.state.tick > 0)));
     expect(updates.every(update => update.state.tick <= 4)).toBe(true);
   });
-  it('records simulation-step timings only when capacity metrics are enabled', async () => {
-    const app = await server({ capacityMetrics: true });
-    const { host } = await startSolo(app);
+  it('keeps both optional computers on their assigned human island', async () => {
+    const app = await server(), host = await client(app);
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    const guest = await client(app);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.type === 'session');
+    host.send({ type: 'configure', slot: 9, controller: 'ai', hero: 'warden', team: 9 });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[9].controller === 'ai');
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'start' }); await host.wait(m => m.type === 'state');
+    const game = app.service.rooms.get(session.code).data.game;
+    const islandOf = start => game.map.islands.find(island => island.sites.some(site => site.x === start.x && site.z === start.z)).id;
+    const islands = game.starts.map(islandOf);
+    expect(islands.slice(2)).toEqual([islands[0], islands[0], islands[1]]);
+  });
+  it('measures all active matches and synchronous tick work when capacity metrics are enabled', async () => {
+    const app = await server({ capacityMetrics: true, activeMatchLimit: 2 });
+    const first = await startSolo(app), second = await startSolo(app);
+    first.runtime.data.game.tick = 19;
+    second.runtime.data.game.tick = 19;
+    const save = vi.spyOn(app.service, 'save'), announce = vi.spyOn(app.service, 'announce');
+    const record = vi.spyOn(app.service, 'recordTickMetric');
     app.service.tick();
-    expect(app.service.stepSamples).toHaveLength(1);
-    expect(app.service.stepSamples[0]).toBeGreaterThanOrEqual(0);
-    host.socket.terminate();
+    expect(app.service.stepSamples).toHaveLength(2);
+    expect(app.service.tickSamples).toHaveLength(1);
+    expect(app.service.tickSamples[0]).toBeGreaterThanOrEqual(app.service.stepSamples[0] + app.service.stepSamples[1]);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(announce).toHaveBeenCalledTimes(2);
+    expect(record.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...save.mock.invocationCallOrder, ...announce.mock.invocationCallOrder));
+    save.mockRestore(); announce.mockRestore(); record.mockRestore();
+    first.host.socket.terminate(); second.host.socket.terminate();
+  });
+  it('reports and clears separate tick and simulation metrics only when enabled', async () => {
+    const app = await server({ capacityMetrics: true });
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    app.service.lastCapacityMetricAt = Date.now() - 30_000;
+    app.service.recordStepMetric(5);
+    app.service.recordTickMetric(8);
+    expect(log).toHaveBeenCalledOnce();
+    const report = JSON.parse(log.mock.calls[0][1]);
+    expect(report).toMatchObject({
+      samples: 1, simulationSamples: 1,
+      stepMs: { p50: 5, p95: 5, max: 5 },
+      tickMs: { p50: 8, p95: 8, max: 8 },
+    });
+    expect(app.service.stepSamples).toHaveLength(0);
+    expect(app.service.tickSamples).toHaveLength(0);
+    app.service.capacityMetrics = false;
+    app.service.recordStepMetric(5);
+    app.service.recordTickMetric(8);
+    expect(app.service.stepSamples).toHaveLength(0);
+    expect(app.service.tickSamples).toHaveLength(0);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+  });
+  it('continues a match if aggregate analytics delivery fails', async () => {
+    const fetcher = vi.fn().mockRejectedValue(new Error('offline'));
+    const matchMetrics = new MatchMetrics({ url: 'https://metrics.example.test/ingest', token: 'test-token-012345678901234567890123456789', fetcher });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const app = await server({ matchMetrics });
+      const { runtime } = await startSolo(app);
+      await matchMetrics.flush();
+      expect(matchMetrics.pending).toMatchObject({ joins: 1, starts: 1 });
+      app.service.tick();
+      expect(runtime.data.game.tick).toBe(1);
+      expect(runtime.fault).toBeNull();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('delivery failed'));
+      fetcher.mockResolvedValue({ ok: true });
+    } finally { log.mockRestore(); }
+  });
+  it('logs invalid analytics configuration without preventing the server from starting', async () => {
+    vi.stubEnv('MATCH_ANALYTICS_URL', 'not-an-https-url');
+    vi.stubEnv('MATCH_ANALYTICS_TOKEN', 'test-token-012345678901234567890123456789');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const app = await startServer({ port: 0, database: ':memory:', autoTick: false });
+      apps.push(app);
+      expect(app.service.matchMetrics.enabled).toBe(false);
+      expect((await fetch(`http://127.0.0.1:${app.port}/healthz`)).status).toBe(200);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('Match analytics disabled'));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('test-token');
+    } finally { vi.unstubAllEnvs(); log.mockRestore(); }
   });
   it('lists persisted lobbies and verifies room passwords without exposing secrets', async () => {
     const app = await server();
@@ -184,7 +349,7 @@ describe('durable authoritative sessions', () => {
     expect(results.filter(result => result.type === 'error').map(result => result.message)).toEqual(['Room is full.']);
     expect(app.store.load(session.code).slots.slice(3, 8).every(slot => slot.controller === 'closed')).toBe(true);
   });
-  it.each([['ffa', 3], ['teams', 3], ['ffa', 2], ['teams', 2]])('runs %s with %i humans and pauses for a missing guest', async (mode, humanCount) => {
+  it.each([['ffa', 3], ['teams', 3], ['ffa', 2], ['teams', 2]])('runs %s with %i humans and continues while a guest reconnects', async (mode, humanCount) => {
     const app = await server(), { host, session, runtime } = await room(app, mode);
     const humans = [host], credentials = [session];
     for (let i = 1; i < humanCount; i++) {
@@ -212,14 +377,14 @@ describe('durable authoritative sessions', () => {
     const closed = new Promise(resolve => serverSocket.once('close', resolve));
     guest.socket.close(); await closed;
     for (let i = 0; i < 50; i++) app.service.tick();
-    expect(runtime.data.game.tick).toBe(1);
+    expect(runtime.data.game.tick).toBe(51);
     expect(runtime.data.slots[1].controller).toBe('human');
     const returning = await client(app);
     returning.send({ type: 'resume', code: session.code, token: credentials[1].token });
     const restored = await returning.wait(m => m.type === 'state');
     returning.send({ type: 'synced', tick: restored.state.tick });
     await returning.wait(m => m.type === 'state' && !m.room.paused);
-    app.service.tick(); expect(runtime.data.game.tick).toBe(2);
+    app.service.tick(); expect(runtime.data.game.tick).toBe(52);
   });
   it.each(['ffa', 'teams'])('starts %s with AI and rejects stale commands', async mode => {
     const app = await server(), { host, runtime } = await startSolo(app, mode);
@@ -235,11 +400,11 @@ describe('durable authoritative sessions', () => {
     await host.wait(m => m.type === 'error' && m.message.includes('stale'));
     expect(runtime.data.slots[0].lastSeq).toBe(2);
   });
-  it('reserves disconnected humans indefinitely and restores every system from SQLite', async () => {
+  it('preserves interrupted checkpoints without resuming or consuming match capacity', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'red-dragon-test-')); dirs.push(dir);
     const path = join(dir, 'matches.sqlite');
     let app = await server({ database: path });
-    const { host, session, runtime } = await startSolo(app);
+    const { session, runtime } = await startSolo(app);
     for (let i = 0; i < 25; i++) app.service.tick();
     const game = runtime.data.game, hero = game.entities.find(e => e.kind === 'hero' && e.owner === 0);
     hero.inventory = ['edge', 'salve']; hero.skills = [1, 1, 1, 0]; hero.level = 4;
@@ -247,31 +412,115 @@ describe('durable authoritative sessions', () => {
     const keep = game.entities.find(e => e.kind === 'keep' && e.owner === 0);
     keep.queue.push({ kind: 'worker', time: 6, remaining: 3 });
     game.items.push({ id: game.nextId++, kind: 'boots', x: 48, z: 30 });
-    const serverSocket = [...app.service.sessions].find(([, connection]) => connection.code === session.code)[0];
-    const disconnected = new Promise(resolve => serverSocket.once('close', resolve));
-    host.socket.close();
-    await disconnected;
+    app.store.save(runtime.data);
     const saved = app.store.load(session.code);
     expect(saved.slots[1].difficulty).toBe('easy');
     expect(saved.game.players[1].difficulty).toBe('easy');
     expect(saved.game.tick).toBe(25);
     expect(saved.slots[0].controller).toBe('human');
-    for (let i = 0; i < 5000; i++) app.service.tick();
-    expect(app.store.load(session.code).game).toEqual(saved.game);
+    runtime.fault = 'Simulated interruption';
     await app.close(); apps.splice(apps.indexOf(app), 1);
     app = await server({ database: path });
     const returning = await client(app);
     returning.send({ type: 'resume', code: session.code, token: session.token });
-    const restored = await returning.wait(m => m.type === 'state');
-    expect(restored.room.paused).toBe(true);
-    expect(restored.room.recovered).toBe(true);
-    const restoredGame = app.service.rooms.get(session.code).data.game;
-    expect(restoredGame).toEqual(saved.game);
-    for (let i = 0; i < 50; i++) app.service.tick();
-    expect(restoredGame.tick).toBe(25);
-    returning.send({ type: 'synced', tick: 25 });
-    await returning.wait(m => m.type === 'state' && !m.room.paused);
-    app.service.tick(); expect(restoredGame.tick).toBe(26);
+    await returning.wait(m => m.code === 'INTERRUPTED_MATCH');
+    expect(app.store.load(session.code).game).toEqual(saved.game);
+    expect(app.service.activeMatches()).toBe(0);
+  });
+  it('queues starts FIFO, permits cancellation, and releases a slot on host exit', async () => {
+    const matchMetrics = { record: vi.fn(), close: vi.fn(async () => {}) };
+    const app = await server({ activeMatchLimit: 2, matchMetrics });
+    const first = await startSolo(app), second = await startSolo(app);
+    const third = await prepareSolo(app), fourth = await prepareSolo(app);
+    third.host.send({ type: 'start' });
+    await third.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
+    fourth.host.send({ type: 'start' });
+    await fourth.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 2);
+    expect(app.service.activeMatches()).toBe(2);
+    third.host.send({ type: 'cancelQueue' });
+    await fourth.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
+    first.host.send({ type: 'exit' });
+    await first.host.wait(m => m.type === 'abandoned');
+    await fourth.host.wait(m => m.type === 'state');
+    expect(app.service.activeMatches()).toBe(2);
+    expect(app.store.load(first.session.code)).toBeNull();
+    expect(app.service.queue).toEqual([]);
+    expect(second.runtime.data.status).toBe('running');
+    expect(matchMetrics.record.mock.calls.filter(([key]) => key === 'joins')).toHaveLength(4);
+    expect(matchMetrics.record.mock.calls.filter(([key]) => key === 'starts')).toHaveLength(3);
+    expect(matchMetrics.record).toHaveBeenCalledWith('exits');
+    expect(matchMetrics.record).toHaveBeenCalledWith('queueAdmissions');
+    expect(matchMetrics.record).toHaveBeenCalledWith('queueWaitMs', expect.any(Number));
+    expect(matchMetrics.record.mock.calls.every(([, value]) => value === undefined || typeof value === 'number')).toBe(true);
+  });
+  it('eliminates an exiting guest and cleans up when the last player disconnects', async () => {
+    const app = await server(), { host, session, runtime } = await room(app);
+    const guest = await client(app);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    const credentials = await guest.wait(m => m.type === 'session');
+    host.send({ type: 'configure', slot: 2, controller: 'ai', hero: 'tide', team: 2 });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[2].controller === 'ai');
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'start' }); await guest.wait(m => m.type === 'state');
+    guest.send({ type: 'exit' }); await guest.wait(m => m.type === 'left');
+    expect(runtime.data.game.players[1].eliminated).toBe(true);
+    expect(runtime.data.game.entities.some(entity => entity.owner === 1)).toBe(false);
+    const retry = await client(app);
+    retry.send({ type: 'resume', code: session.code, token: credentials.token });
+    await retry.wait(m => m.code === 'INVALID_SESSION');
+    const serverSocket = [...app.service.sessions].find(([, peer]) => peer.code === session.code)[0];
+    const closed = new Promise(resolve => serverSocket.once('close', resolve));
+    host.socket.close(); await closed;
+    expect(app.store.load(session.code)).toBeNull();
+    expect(app.service.activeMatches()).toBe(0);
+    expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM josh_messages').get().count).toBeGreaterThan(0);
+  });
+  it('queues at the one-match default, cancels on readiness changes, and releases capacity on completion', async () => {
+    const matchMetrics = { record: vi.fn(), close: vi.fn(async () => {}) };
+    const app = await server({ matchMetrics });
+    const active = await startSolo(app), waiting = await prepareSolo(app);
+    waiting.host.send({ type: 'start' });
+    await waiting.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
+    waiting.host.messages.length = 0;
+    waiting.host.send({ type: 'ready', ready: false });
+    await waiting.host.wait(m => m.type === 'lobby' && !m.room.slots[0].ready && !m.room.queuePosition);
+    expect(app.service.queue).toEqual([]);
+    waiting.host.send({ type: 'ready', ready: true });
+    await waiting.host.wait(m => m.type === 'lobby' && m.room.slots[0].ready);
+    waiting.host.messages.length = 0;
+    waiting.host.send({ type: 'start' });
+    await waiting.host.wait(m => m.type === 'lobby' && m.room.queuePosition === 1);
+    active.runtime.data.game.winner = 0;
+    app.service.tick();
+    await waiting.host.wait(m => m.type === 'state');
+    expect(active.runtime.data.status).toBe('finished');
+    expect(app.store.load(active.session.code).status).toBe('finished');
+    expect(app.service.activeMatches()).toBe(1);
+    expect(matchMetrics.record).toHaveBeenCalledWith('completions');
+    expect(matchMetrics.record).toHaveBeenCalledWith('matchDurationMs', expect.any(Number));
+    expect(matchMetrics.record.mock.calls.filter(([key]) => key === 'queueAdmissions')).toHaveLength(1);
+  });
+  it('preserves an eliminated guest and their reconnect key if exit checkpointing fails', async () => {
+    const app = await server(), { host, session, runtime } = await room(app);
+    const guest = await client(app);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.type === 'session');
+    host.send({ type: 'configure', slot: 2, controller: 'ai', hero: 'tide', team: 2 });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[2].controller === 'ai');
+    host.send({ type: 'ready', ready: true }); guest.send({ type: 'ready', ready: true });
+    await host.wait(m => m.type === 'lobby' && m.room.slots[0].ready && m.room.slots[1].ready);
+    host.send({ type: 'start' }); await guest.wait(m => m.type === 'state');
+    runtime.data.game.players[1].eliminated = true;
+    const tokenHash = runtime.data.slots[1].tokenHash;
+    const save = app.store.save.bind(app.store);
+    app.store.save = () => { throw new Error('test disk full'); };
+    guest.send({ type: 'exit' });
+    await guest.wait(m => m.type === 'state' && m.room.fault);
+    expect(runtime.data.game.players[1].eliminated).toBe(true);
+    expect(runtime.data.slots[1].tokenHash).toBe(tokenHash);
+    expect([...app.service.sessions.values()].some(peer => peer.code === session.code && peer.slot === 1)).toBe(true);
+    app.store.save = save;
   });
   it('does not admit invalid tokens or duplicate slot connections', async () => {
     const app = await server(), { session } = await room(app);
