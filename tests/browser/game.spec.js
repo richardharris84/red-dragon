@@ -73,15 +73,35 @@ async function selectWorker(page, touch = false) {
   await expect(page.locator('#selection-summary h3')).toContainText('Peasant');
 }
 async function resourcePoint(page, kind = 'gold') {
-  const point = await page.evaluate(kind => {
-    const { state, screenPoint } = window.redDragon;
-    const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
-    const distance = e => Math.hypot(e.x - worker.x, e.z - worker.z);
-    const mine = state.entities.filter(e => e.type === 'resource' && e.kind === kind).sort((a, b) => distance(a) - distance(b))[0];
-    return screenPoint(mine.id);
-  }, kind);
-  expect(await page.evaluate(p => document.elementFromPoint(p.x, p.y) === document.querySelector('#world canvas'), point)).toBe(true);
+  let point;
+  await expect.poll(async () => {
+    point = await page.evaluate(kind => {
+      const { state, screenPoint } = window.redDragon;
+      const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
+      const distance = e => Math.hypot(e.x - worker.x, e.z - worker.z);
+      const canvas = document.querySelector('#world canvas');
+      return state.entities.filter(e => e.type === 'resource' && e.kind === kind)
+        .sort((a, b) => distance(a) - distance(b)).map(e => screenPoint(e.id))
+        .find(p => p.visible && document.elementFromPoint(p.x, p.y) === canvas) || null;
+    }, kind);
+    return point;
+  }, { message: `No ${kind} resource is accessible on screen`, timeout: 30000 }).not.toBeNull();
   return point;
+}
+async function panToNearestGold(page) {
+  const mineLocation = await page.evaluate(() => {
+    const { state } = window.redDragon;
+    const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
+    const mine = state.entities.filter(e => e.type === 'resource' && e.kind === 'gold')
+      .sort((a, b) => Math.hypot(a.x - worker.x, a.z - worker.z) - Math.hypot(b.x - worker.x, b.z - worker.z))[0];
+    return { x: mine.x / state.map.width, y: mine.z / state.map.height };
+  });
+  await page.locator('#touch-controls [data-quick="map"]').tap();
+  const minimap = page.locator('#minimap');
+  await expect(minimap).toBeVisible();
+  const mapBounds = await minimap.boundingBox();
+  await minimap.tap({ position: { x: mineLocation.x * mapBounds.width, y: mineLocation.y * mapBounds.height } });
+  await page.locator('#touch-controls [data-quick="map"]').tap();
 }
 test('desktop shortcuts cycle idle peasants and Ctrl-click selects visible matching units', async ({ page }) => {
   test.setTimeout(90000);
@@ -404,6 +424,7 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await selectWorker(page, true);
+  await panToNearestGold(page);
   await page.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(page);
   await page.touchscreen.tap(mine.x, mine.y);
@@ -485,6 +506,7 @@ test('three human commanders reconnect across desktop and touch in 2v1', async (
   expect(await guest.evaluate(() => window.redDragon.state.players.map(player => player.team))).toEqual([0, 1, 1]);
   await guest.locator('#touch-controls [data-quick="workers"]').tap();
   await expect(guest.locator('#selection-summary h3')).toContainText('Peasant');
+  await panToNearestGold(guest);
   await guest.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(guest);
   await guest.touchscreen.tap(mine.x, mine.y);
