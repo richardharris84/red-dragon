@@ -21,7 +21,7 @@ function setMarkup(id, value) {
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
 let placementPoint = null;
-let lastBattleSound = 0;
+let lastBattleSound = 0, lastBuildingSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
 const input = new PointerInput();
 const sound = new Soundscape(toast);
@@ -194,11 +194,18 @@ function receive(message) {
   if (message.type === 'lobby') renderLobby();
   else {
     if (view && !message.needsSync && !room.paused && message.state.tick > view.tick) {
-      const previous = new Map(view.entities.map(entity => [entity.id, entity.attackTick]));
-      const attack = message.state.entities.some(entity => previous.has(entity.id) && entity.attackTick !== undefined &&
+      const previous = new Map(view.entities.map(entity => [entity.id, entity]));
+      const attacks = message.state.entities.filter(entity => previous.has(entity.id) && entity.attackTick !== undefined &&
         message.state.tick - entity.attackTick <= 4 &&
-        entity.attackTick !== previous.get(entity.id));
-      if (attack && performance.now() - lastBattleSound >= 300) { sound.play('battle'); lastBattleSound = performance.now(); }
+        entity.attackTick !== previous.get(entity.id).attackTick);
+      const buildingHit = message.state.entities.some(entity => entity.type === 'building' && previous.has(entity.id) &&
+        entity.hp < previous.get(entity.id).hp);
+      const now = performance.now();
+      if (attacks.length && now - lastBattleSound >= 300) {
+        sound.play(attacks.some(entity => entity.kind === 'ram') ? 'catapult' : attacks.some(entity => entity.kind === 'tower') ? 'tower' : 'battle');
+        lastBattleSound = now;
+      }
+      if (buildingHit && now - lastBuildingSound >= 280) { sound.play('buildingHit'); lastBuildingSound = now; }
     }
     view = message.state;
     scene.setView(view);
@@ -448,9 +455,11 @@ function renderSelection() {
     return;
   }
   const name = e.kind === 'hero' ? HEROES[e.archetype].name : (BUILDINGS[e.kind] || UNITS[e.kind] || { name: resourceNames[e.kind] }).name;
+  const combatStats = e.kind === 'ram' ? UNITS.ram : e.kind === 'tower' ? BUILDINGS.tower : null;
   $('selection-summary').innerHTML = `<h3>${safe(name)} ${e.kind === 'hero' ? `<small>· Level ${e.level}</small>` : entities.length > 1 ? `<small>+${entities.length - 1}</small>` : ''}</h3>
     <p>${e.type === 'resource' ? `${Math.floor(e.amount)} ${e.kind} remaining` : `${Math.ceil(e.hp)} / ${e.maxHp} health ${e.construction ? `· Building: ${Math.ceil(e.construction)}s` : ''}`}${e.remembered ? ' · Last seen, not live' : ''}</p>
     ${e.type !== 'resource' ? `<div class="meter"><i style="width:${Math.max(0, e.hp / e.maxHp * 100)}%"></i></div>` : ''}
+    ${combatStats ? `<p>Base damage ${combatStats.damage}${e.kind === 'ram' ? ' · triple vs. buildings' : ''} · Range ${combatStats.range} · Armor ${combatStats.armor}</p>` : ''}
     ${e.kind === 'hero' ? `<div class="meter mana"><i style="width:${e.mana / e.maxMana * 100}%"></i></div><p>${Math.floor(e.mana)} mana ${own ? `· ${e.level < 10 ? `${e.xp}/${e.level * 100} XP` : 'Maximum level'} · ${e.points} skill points` : ''}</p>` : ''}
     ${own && e.queue?.length ? `<p>${e.queue.map(q => `${safe(q.kind === 'upgrade' ? 'Army upgrade' : UNITS[q.kind].name)} ${Math.ceil(q.remaining)}s`).join(' / ')}</p>` : ''}`;
   setMarkup('selection-list', entities.slice(0, 30).map(unit => `<button data-select="${unit.id}" style="--team:${COLORS[unit.owner] || '#b58d60'}">${safe(unit.kind === 'hero' ? HEROES[unit.archetype].name : (UNITS[unit.kind] || BUILDINGS[unit.kind] || { name: unit.kind }).name)}</button>`).join(''));

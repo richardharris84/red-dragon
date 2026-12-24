@@ -8,7 +8,14 @@ beforeEach(() => {
   vi.stubGlobal('document', { hidden: false });
   context = {
     state: 'suspended', sampleRate: 10, currentTime: 0, destination: {},
-    createGain: () => ({ gain: { value: 0, cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn() }, connect: vi.fn() }),
+    createGain: () => ({ gain: {
+      value: 0, cancelScheduledValues: vi.fn(), setTargetAtTime: vi.fn(),
+      setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
+    }, connect: vi.fn(), disconnect: vi.fn() }),
+    createOscillator: vi.fn(() => ({
+      type: 'sine', frequency: { value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(),
+    })),
     createBuffer: vi.fn((channels, length, sampleRate) => {
       const samples = new Float32Array(length);
       return { sampleRate, duration: length / sampleRate, getChannelData: () => samples };
@@ -114,6 +121,17 @@ describe('default sound and sea ambience', () => {
     await sound.toggle(); finish(); await activation;
     expect(sound.enabled).toBe(false);
     expect(context.suspend).toHaveBeenCalled();
+  });
+  it('plays distinct catapult, tower and building-impact cues', async () => {
+    const sound = new Soundscape(error);
+    await sound.unlock();
+    context.createOscillator.mockClear();
+    sound.play('catapult'); sound.play('tower'); sound.play('buildingHit');
+    const oscillators = context.createOscillator.mock.results.map(result => result.value);
+    expect(oscillators.map(oscillator => oscillator.type)).toContain('sawtooth');
+    expect(oscillators.map(oscillator => oscillator.type)).toContain('triangle');
+    expect(oscillators).toHaveLength(6);
+    expect(oscillators.every(oscillator => oscillator.start.mock.calls.length === 1 && oscillator.stop.mock.calls.length === 1)).toBe(true);
   });
   it('surfaces storage and activation errors without automatically retrying every gesture', async () => {
     localStorage.getItem = () => { throw new Error('Blocked'); };

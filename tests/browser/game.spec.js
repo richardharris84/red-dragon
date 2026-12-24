@@ -121,11 +121,21 @@ test('AI-textured dragon renders as a complete animated 3D preview', async ({ pa
     const buildings = [['keep', 3], ['lodge', 2], ['barracks', 2.5], ['sanctuary', 2.5], ['tower', 1.5]].map(([kind, radius], i) => ({
       id: 30 + i, type: 'building', kind, owner: 0, x: 30 + i * 9, z: 32, radius, hp: 700, maxHp: 700,
     }));
-    window.dragonPreview.setView({ you: 0, entities: [...units, ...heroes, ...buildings], fog: Array(48 * 48).fill(2), items: [], effects: [], projectiles: [] });
+    window.dragonPreview.setView({ you: 0, tick: 1, entities: [...units, ...heroes, ...buildings], fog: Array(48 * 48).fill(2), items: [], effects: [], projectiles: [] });
     window.dragonPreview.target.set(48, 0, 40); window.dragonPreview.zoom = 34;
   });
   await page.waitForFunction(() => [1, 2, 3, 4, 20, 21, 22].every(id => window.dragonPreview.models.get(id).userData.rig));
   await page.waitForFunction(() => window.dragonPreview.models.get(1).userData.rig.state === 'work');
+  await page.evaluate(() => {
+    const scene = window.dragonPreview, view = scene.view;
+    scene.setView({
+      ...view, tick: 2,
+      entities: view.entities.map(entity => [5, 34].includes(entity.id) ? { ...entity, attackTick: 2 } : entity),
+    });
+  });
+  await page.waitForFunction(() => window.dragonPreview.models.get(5).userData.attackLeft > 0);
+  await page.waitForFunction(() => window.dragonPreview.models.get(5).userData.catapult.arm.rotation.x > 0);
+  await page.waitForFunction(() => window.dragonPreview.models.get(34).userData.tower.bow.position.z < 0.15);
   const toolPose = await page.evaluate(() => window.dragonPreview.models.get(1).userData.rig.root.getObjectByName('handr').quaternion.toArray());
   await page.waitForFunction(pose => window.dragonPreview.models.get(1).userData.rig.root.getObjectByName('handr').quaternion.toArray()
     .some((value, i) => Math.abs(value - pose[i]) > 0.02), toolPose);

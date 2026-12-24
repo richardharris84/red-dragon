@@ -152,17 +152,30 @@ export class Soundscape {
   }
   play(kind) {
     if (!this.enabled || this.context?.state !== 'running') return;
-    const notes = kind === 'level' ? [392, 494, 587] : kind === 'order' ? [196, 294] : kind === 'battle' ? [115, 370] : [440];
     const now = this.context.currentTime;
-    notes.forEach((frequency, index) => {
+    const sweep = (startFrequency, endFrequency, duration, level, type, delay = 0) => {
       const oscillator = this.context.createOscillator(), envelope = this.context.createGain();
-      oscillator.type = kind === 'battle' ? 'triangle' : 'sine'; oscillator.frequency.value = frequency;
-      const at = now + index * 0.07;
-      envelope.gain.setValueAtTime(0, at); envelope.gain.linearRampToValueAtTime(0.35, at + 0.015);
-      envelope.gain.exponentialRampToValueAtTime(0.001, at + 0.22);
-      oscillator.connect(envelope); envelope.connect(this.master); oscillator.start(at); oscillator.stop(at + 0.24);
+      const at = now + delay;
+      oscillator.type = type; oscillator.frequency.setValueAtTime(startFrequency, at);
+      oscillator.frequency.exponentialRampToValueAtTime(endFrequency, at + duration);
+      envelope.gain.setValueAtTime(0, at); envelope.gain.linearRampToValueAtTime(level, at + 0.01);
+      envelope.gain.exponentialRampToValueAtTime(0.001, at + duration);
+      oscillator.connect(envelope); envelope.connect(this.master); oscillator.start(at); oscillator.stop(at + duration + 0.02);
       oscillator.onended = () => { oscillator.disconnect(); envelope.disconnect(); };
-    });
+    };
+    if (kind === 'catapult') {
+      sweep(105, 38, 0.38, 0.55, 'sawtooth');
+      sweep(520, 155, 0.2, 0.24, 'triangle', 0.04);
+    } else if (kind === 'tower') {
+      sweep(1180, 360, 0.13, 0.26, 'triangle');
+      sweep(440, 220, 0.16, 0.18, 'sine', 0.035);
+    } else if (kind === 'buildingHit') {
+      sweep(170, 52, 0.3, 0.42, 'sawtooth');
+      sweep(560, 190, 0.18, 0.2, 'triangle', 0.025);
+    } else {
+      const notes = kind === 'level' ? [392, 494, 587] : kind === 'order' ? [196, 294] : kind === 'battle' ? [115, 370] : [440];
+      notes.forEach((frequency, index) => sweep(frequency, frequency * 0.94, 0.22, 0.35, kind === 'battle' ? 'triangle' : 'sine', index * 0.07));
+    }
   }
   async visibility() {
     if (this.context) await this.sync();

@@ -290,6 +290,37 @@ describe('authoritative RTS', () => {
       expect(guards.some(e => e.order?.action === 'attackMove')).toBe(true);
     }
   });
+  it('halves Easy AI damage and lets armored siege damage buildings', () => {
+    const aiDamage = difficulty => {
+      const players = slots();
+      players[1] = { ...players[1], controller: 'ai', difficulty };
+      const s = createGame(players);
+      const catapult = spawnUnit(s, 1, 'ram', { x: 19, z: 67 });
+      const tower = spawnBuilding(s, 0, 'tower', { x: 22, z: 67 });
+      const keeps = [own(s, 'keep'), own(s, 'keep', 1)];
+      s.entities = s.entities.filter(entity => entity === catapult || entity === tower || keeps.includes(entity));
+      catapult.order = { action: 'attack', target: tower.id };
+      s.ai[1].next = 100;
+      const before = tower.hp;
+      run(s, 3);
+      return before - tower.hp;
+    };
+    const normalDamage = aiDamage('normal');
+    expect(normalDamage).toBeGreaterThan(0);
+    expect(aiDamage('easy')).toBeCloseTo(normalDamage / 2);
+
+    const s = createGame(slots());
+    const catapult = spawnUnit(s, 0, 'ram', { x: 48, z: 20 });
+    const tower = spawnBuilding(s, 1, 'tower', { x: 51, z: 20 });
+    const keep = own(s, 'keep');
+    s.entities = s.entities.filter(entity => [catapult.id, tower.id, keep.id].includes(entity.id));
+    catapult.order = { action: 'attack', target: tower.id };
+    const before = tower.hp;
+    run(s, 3);
+    expect(before - tower.hp).toBeCloseTo(44 * 3 * 100 / (100 + 6 * 10));
+    expect(stats(s, catapult)).toMatchObject({ damage: 44, range: 13, armor: 4, hp: 620 });
+    expect(stats(s, tower)).toMatchObject({ damage: 25, range: 14, armor: 6, hp: 900 });
+  });
   it('reserves at least 20 percent of combat units, including heroes, while attacking', () => {
     const players = slots();
     players[0] = { ...players[0], controller: 'ai', difficulty: 'normal' };
