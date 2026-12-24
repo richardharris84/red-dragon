@@ -47,7 +47,7 @@ async function createSolo(page, mode = 'ffa', normalSlot = false, beforeCreate =
   await page.locator('#room-name').fill('Playtester room');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
-  await page.locator('details[data-island="0"] summary').click();
+  if (mode === 'teams' || normalSlot) await page.locator('details[data-island="0"] summary').click();
   if (mode === 'teams') for (const slot of [8, 9])
     await page.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
   if (normalSlot) {
@@ -368,15 +368,16 @@ test('default audio, selectable Easy AI and remembered contextual guide controls
   await page.locator('#menu-button').click();
   await page.locator('#tips-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#abandon-button').click();
+  await expect(page.locator('#welcome')).toBeVisible();
   await page.reload();
   await expect(page.locator('#quality')).toHaveValue('low');
   await page.locator('#menu-button').click();
   await expect(page.locator('#tips-button')).toHaveText('Show beginner tips');
   await expect(page.locator('#tips-progress')).not.toHaveText('0/18 actions explored');
   await page.locator('#close-menu').click();
-  await page.locator('#resume-button').click();
-  await expect(page.locator('#hud')).toBeVisible();
-  await page.waitForFunction(() => !window.redDragon.room.paused);
+  await createSolo(page);
   await page.locator('#menu-button').click();
   await page.locator('#tips-reset').click();
   await expect(page.locator('#tips-progress')).toHaveText('0/18 actions explored');
