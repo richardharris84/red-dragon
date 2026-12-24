@@ -69,6 +69,13 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('rejects oversized command selections and continues accepting valid messages', async () => {
+    const app = await server(), peer = await client(app);
+    peer.send({ type: 'command', seq: 1, command: { action: 'move', ids: Array(1000).fill(null), point: { x: 1, z: 1 } } });
+    await peer.wait(m => m.type === 'error' && m.message === 'Invalid message or unsupported command.');
+    peer.send({ type: 'list' });
+    await peer.wait(m => m.type === 'rooms');
+  });
   it('keeps chat private to authorized recipients across reconnects and team changes', async () => {
     const app = await server(), host = await client(app);
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
