@@ -16,13 +16,13 @@ export const BUILDINGS = {
   lodge: { name: 'Wayfarer Lodge', gold: 80, lumber: 40, hp: 550, radius: 2, time: 12, sight: 11, supply: 12, trains: [], description: 'Provides 12 supply, up to 60 total.' },
   barracks: { name: 'Armory', gold: 150, lumber: 70, hp: 950, radius: 2.5, time: 18, sight: 13, supply: 0, trains: ['guard', 'ranger', 'ram', 'mender'], description: 'Trains frontline, ranged, siege and support units.' },
   sanctuary: { name: 'Oath Sanctuary', gold: 160, lumber: 80, hp: 850, radius: 2.5, time: 20, sight: 13, supply: 0, trains: ['hero'], description: 'Revives your fallen hero.' },
-  tower: { name: 'Beacon Tower', gold: 120, lumber: 70, hp: 700, radius: 1.5, time: 15, sight: 18, supply: 0, range: 13, damage: 22, cooldown: 1.3, description: 'A ranged defense that reveals nearby enemies.' },
+  tower: { name: 'Beacon Tower', gold: 120, lumber: 70, hp: 900, armor: 6, radius: 1.5, time: 15, sight: 18, supply: 0, range: 14, damage: 25, cooldown: 1.2, description: 'An armored stone defense that reveals and strikes nearby enemies.' },
 };
 export const UNITS = {
   worker: { name: 'Peasant', gold: 50, lumber: 0, hp: 110, speed: 5, range: 1.8, damage: 5, cooldown: 1.2, sight: 12, supply: 1, time: 6, radius: 0.55 },
   guard: { name: 'Ashguard', gold: 90, lumber: 10, hp: 340, speed: 4.5, range: 2, damage: 22, cooldown: 1.1, sight: 13, supply: 2, time: 9, radius: 0.7 },
   ranger: { name: 'Dawnshot', gold: 100, lumber: 30, hp: 200, speed: 4.8, range: 10, damage: 20, cooldown: 1.4, sight: 16, supply: 2, time: 11, radius: 0.6 },
-  ram: { name: 'Stonebreaker', gold: 160, lumber: 70, hp: 500, speed: 3.2, range: 12, damage: 40, cooldown: 2.6, sight: 14, supply: 4, time: 17, radius: 0.95 },
+  ram: { name: 'Stonebreaker Catapult', gold: 160, lumber: 70, hp: 620, armor: 4, speed: 3.2, range: 13, damage: 44, cooldown: 2.6, sight: 14, supply: 4, time: 17, radius: 0.95 },
   mender: { name: 'Tide Mender', gold: 110, lumber: 40, hp: 175, speed: 4.5, range: 8, damage: 10, cooldown: 1.6, sight: 14, supply: 2, time: 12, radius: 0.6 },
   hero: { name: 'Oathbound', gold: 180, lumber: 30, hp: 650, speed: 5.2, range: 2.5, damage: 28, cooldown: 1.1, sight: 17, supply: 5, time: 22, radius: 0.85 },
   prowler: { name: 'Briar Prowler', hp: 230, speed: 4, range: 2, damage: 16, cooldown: 1.3, sight: 10, radius: 0.7, xp: 65, reward: 25 },

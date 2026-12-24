@@ -240,7 +240,7 @@ export function snapshot(s, player) {
       ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
     })),
     entities, items: s.items.filter(seen),
-    projectiles: s.projectiles.filter(p => seen(p) && seen(p.targetPoint)).map(p => ({ id: p.id, x: p.x, z: p.z, targetPoint: p.targetPoint, color: p.color })),
+    projectiles: s.projectiles.filter(p => seen(p) && seen(p.targetPoint)).map(p => ({ id: p.id, x: p.x, z: p.z, targetPoint: p.targetPoint, color: p.color, kind: p.kind })),
     effects: s.effects.filter(seen),
     ...(s.map ? { fogPacked: packFog(grid, s.explored[player]) } :
       { fog: Array.from(grid, (v, i) => v ? 2 : s.explored[player][i] ? 1 : 0) }),
@@ -362,7 +362,10 @@ export function applyCommand(s, playerId, c) {
 
 function hurt(s, target, amount, source) {
   if (target.hp <= 0) return;
-  target.hp -= amount;
+  const armor = stats(s, target).armor || 0;
+  const attacker = source.owner >= 0 ? s.players[source.owner] : null;
+  const difficultyScale = attacker?.controller === 'ai' && attacker.difficulty === 'easy' ? 0.5 : 1;
+  target.hp -= Math.max(1, amount * difficultyScale * 100 / (100 + armor * 10));
   if (target.hp > 0) return;
   if (target.kind === 'hero') {
     for (const kind of target.inventory) s.items.push({ id: s.nextId++, kind, x: target.x + random(s) * 2 - 1, z: target.z + random(s) * 2 - 1 });
@@ -415,7 +418,7 @@ function combat(s, e, target, blocked) {
   let amount = def.damage;
   if (e.kind === 'ram' && target.type === 'building') amount *= 3;
   if (def.range > 4) {
-    s.projectiles.push({ id: s.nextId++, source: { owner: e.owner, team: e.team }, target: target.id, x: e.x, z: e.z, targetPoint: { x: target.x, z: target.z }, damage: amount, color: e.owner < 0 ? 'red' : 'gold', ttl: 3 });
+    s.projectiles.push({ id: s.nextId++, source: { owner: e.owner, team: e.team }, kind: e.kind, target: target.id, x: e.x, z: e.z, targetPoint: { x: target.x, z: target.z }, damage: amount, color: e.owner < 0 ? 'red' : 'gold', ttl: 3 });
   } else hurt(s, target, amount, e);
 }
 function gathering(s, e, target, blocked) {

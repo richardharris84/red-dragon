@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SIZE, CELL, STARTS, TRADER, COLORS, BUILDINGS, HEROES, land } from '../shared/content.js';
+import { SIZE, CELL, STARTS, TRADER, COLORS, BUILDINGS, UNITS, HEROES, land } from '../shared/content.js';
 import { paintedGround, paintedWater } from './textures.js';
 import dragonSkinUrl from './assets/dragon-scales.jpg';
 import { attachCharacter, animateCharacter, releaseCharacter } from './characters.js';
@@ -82,6 +82,18 @@ function cone(group, radius, height, point, color, segments = 5) {
 function sphere(group, radius, point, color) {
   const mesh = new THREE.Mesh(geometry(`sphere${radius}`, () => new THREE.IcosahedronGeometry(radius, 0)), material(color));
   mesh.position.set(...point); mesh.castShadow = true; group.add(mesh); return mesh;
+}
+function aimAt(pivot, source, entities, range, dt) {
+  let target, nearest = Infinity;
+  for (const entity of entities) {
+    if (!['unit', 'building'].includes(entity.type) || entity.team === source.team || entity.hp <= 0 || entity.remembered) continue;
+    const distance = Math.hypot(entity.x - source.x, entity.z - source.z);
+    if (distance <= range + entity.radius && distance < nearest) { target = entity; nearest = distance; }
+  }
+  if (!target) return;
+  const desired = Math.atan2(target.x - source.x, target.z - source.z) - pivot.parent.rotation.y;
+  const delta = ((desired - pivot.rotation.y + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  pivot.rotation.y += delta * Math.min(1, dt * 6);
 }
 function blocks(group, entries, color, options) {
   const mesh = new THREE.InstancedMesh(geometry('detailCube', () => new THREE.BoxGeometry(1, 1, 1)), material(color, options), entries.length);
@@ -200,8 +212,14 @@ function makeEntity(e, onError) {
     box(group, [r * 1.6, 2.5, r * 1.5], [0, 1.8, 0], '#cfb99a');
     box(group, [0.8, 1.4, 0.12], [0, 1, r * 0.77], '#423f37');
     if (e.kind === 'tower') {
-      box(group, [1.7, 3.3, 1.7], [0, 3.5, 0], '#9a9b88');
-      cone(group, 1.8, 1.5, [0, 5.5, 0], color, 4);
+      const turret = new THREE.Group(); turret.position.y = 4.3; group.add(turret);
+      box(turret, [1.7, 1.3, 1.7], [0, 0, 0], '#9a9b88');
+      cone(turret, 1.8, 1.5, [0, 1.3, 0], color, 4);
+      const bow = new THREE.Group(); bow.position.set(0, 0.1, 0.15); turret.add(bow);
+      box(bow, [0.32, 0.32, 1.7], [0, 0.15, 0.55], '#634934');
+      box(bow, [1.55, 0.14, 0.16], [0, 0.35, 0.05], '#c3a36a');
+      box(bow, [0.12, 0.15, 1.3], [0, 0.28, 0.65], '#d7c18b');
+      group.userData.tower = { turret, bow };
     } else {
       const roof = cone(group, r * 1.5, 2.1, [0, 3.9, 0], '#854b3d', 4); roof.rotation.y = Math.PI / 4;
       box(group, [r * 1.7, 0.35, 0.15], [0, 2.9, r * 0.8], color);
@@ -241,9 +259,25 @@ function makeEntity(e, onError) {
     sphere(group, 0.55, [0, 1.3, 1], '#b8a382');
     for (const x of [-0.4, 0.4]) for (const z of [-0.6, 0.6]) box(group, [0.2, 0.8, 0.2], [x, 0.4, z], '#655345');
   } else if (e.kind === 'ram') {
-    box(group, [1.4, 0.8, 2.2], [0, 0.8, 0], '#96724a');
-    for (const x of [-0.85, 0.85]) for (const z of [-0.7, 0.7]) sphere(group, 0.45, [x, 0.5, z], '#454d48');
-    const arm = box(group, [0.3, 0.3, 2.7], [0, 1.5, 0], color); arm.rotation.x = -0.3;
+    box(group, [2.4, 0.48, 3.3], [0, 0.85, 0], '#765237');
+    const wheels = [];
+    for (const x of [-1.1, 1.1]) for (const z of [-0.95, 0.95]) {
+      const wheel = new THREE.Group(); wheel.position.set(x, 0.48, z);
+      const rim = new THREE.Mesh(geometry('catapultWheel', () => new THREE.CylinderGeometry(0.44, 0.44, 0.28, 8)), material('#454a46'));
+      rim.rotation.z = Math.PI / 2; rim.castShadow = true; wheel.add(rim); group.add(wheel); wheels.push(wheel);
+    }
+    const swivel = new THREE.Group(); swivel.position.y = 1.1; group.add(swivel);
+    for (const sign of [-1, 1]) {
+      const support = box(swivel, [0.18, 2.05, 0.18], [sign * 0.62, 0.9, 0.05], '#61462f');
+      support.rotation.z = sign * 0.28;
+    }
+    const arm = new THREE.Group(); arm.position.set(0, 1.85, 0); swivel.add(arm);
+    box(arm, [0.22, 0.22, 3.35], [0, 0, 0.2], '#a17a4c');
+    box(arm, [0.62, 0.16, 0.5], [0, 0.15, 1.42], '#5a4940');
+    sphere(arm, 0.27, [0, 0.35, 1.55], '#747b76');
+    box(arm, [0.65, 0.5, 0.42], [0, -0.42, -1.25], '#6b5140');
+    arm.rotation.x = -0.45;
+    group.userData.catapult = { swivel, arm, wheels };
   } else {
     const hero = e.kind === 'hero', scale = hero ? 1.3 : 1;
     const body = new THREE.Group(); body.scale.setScalar(scale); group.add(body);
@@ -256,11 +290,6 @@ function makeEntity(e, onError) {
       box(leg, [0.25, 0.7, 0.28], [0, -0.35, 0], '#4a5351'); legs.push(leg);
     }
     if (e.owner >= 0 && e.type === 'unit' && e.kind !== 'ram') attachCharacter(group, e, withVision, onError);
-    if (e.owner >= 0 && e.type === 'unit') {
-      const teamRing = new THREE.Mesh(geometry(`teamRing:${e.radius}`, () => new THREE.RingGeometry(e.radius * 0.7, e.radius * 0.95, 20)),
-        material(color, { emissive: color, emissiveIntensity: 0.15, side: THREE.DoubleSide }));
-      teamRing.rotation.x = -Math.PI / 2; teamRing.position.y = 0.14; group.add(teamRing);
-    }
     for (const x of [-0.52, 0.52]) {
       const arm = new THREE.Group(); arm.position.set(x, 1.5, 0); body.add(arm);
       box(arm, [0.22, 0.8, 0.24], [0, -0.4, 0.1], '#d7bd99'); arms.push(arm);
@@ -298,8 +327,11 @@ function makeEntity(e, onError) {
       box(arms[0], [0.6, 0.85, 0.22], [-0.13, -0.3, 0.3], color);
     }
   }
-  if (e.type === 'unit' && e.owner >= 0)
-    box(group, [0.55, 0.7, 0.12], [0, e.kind === 'ram' ? 1.4 : 1.7, e.kind === 'ram' ? 1.1 : 0.6], color);
+  if (e.owner >= 0 && e.type === 'unit') {
+    const teamRing = new THREE.Mesh(geometry(`teamRing:${e.radius}`, () => new THREE.RingGeometry(e.radius * 0.7, e.radius * 0.95, 20)),
+      material(color, { emissive: color, emissiveIntensity: 0.15, side: THREE.DoubleSide }));
+    teamRing.rotation.x = -Math.PI / 2; teamRing.position.y = 0.14; group.add(teamRing);
+  }
   const ring = new THREE.Mesh(geometry(`ring${e.radius}`, () => new THREE.RingGeometry(e.radius + 0.25, e.radius + 0.4, 32)), new THREE.MeshBasicMaterial({ color: '#b2ecb6', side: THREE.DoubleSide }));
   if (e.type === 'resource') ring.material.color.set(e.kind === 'gold' ? '#f5cb68' : '#71dba6');
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; ring.visible = false; group.add(ring); group.userData.ring = ring;
@@ -560,7 +592,9 @@ export class Battlefield {
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.35, e.z); this.effectRoot.add(mesh);
     }
     for (const p of view.projectiles) {
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 4), new THREE.MeshBasicMaterial({ color: p.color === 'red' ? '#ff7950' : '#ffe0a2' }));
+      const geometry = p.kind === 'ram' ? new THREE.IcosahedronGeometry(0.36, 0) : new THREE.SphereGeometry(p.kind === 'tower' ? 0.14 : 0.18, 6, 4);
+      const color = p.color === 'red' ? '#ff7950' : p.kind === 'ram' ? '#747b76' : p.kind === 'tower' ? '#f6d487' : '#ffe0a2';
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
       mesh.position.set(p.x, surfaceHeight(p.x, p.z, this.map) + 1.65, p.z); this.effectRoot.add(mesh);
     }
   }
@@ -684,6 +718,7 @@ export class Battlefield {
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
+      if (!model.userData.rig) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
       if (dest) {
         const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
         model.position.x += dx * Math.min(1, dt * 14); model.position.z += dz * Math.min(1, dt * 14);
@@ -704,6 +739,17 @@ export class Battlefield {
             limbs.arms[1].rotation.x = -0.65 + Math.sin(time * 8 + e.id) * 0.8;
           }
         }
+      }
+      const attackPhase = model.userData.attackLeft > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp(1 - model.userData.attackLeft / 0.65, 0, 1)) : 0;
+      if (model.userData.catapult) {
+        model.userData.catapult.arm.rotation.x = -0.45 + attackPhase * 1.45;
+        aimAt(model.userData.catapult.swivel, e, this.view?.entities || [], UNITS.ram.range, dt);
+        const moving = dest && Math.hypot(dest.x - model.position.x, dest.z - model.position.z) > 0.08;
+        if (moving) for (const wheel of model.userData.catapult.wheels) wheel.rotation.x += dt * 2.5;
+      }
+      if (model.userData.tower) {
+        aimAt(model.userData.tower.turret, e, this.view?.entities || [], BUILDINGS.tower.range, dt);
+        model.userData.tower.bow.position.z = 0.15 - attackPhase * 0.2;
       }
       if (model.userData.cape) model.userData.cape.rotation.x = -0.2 + Math.sin(time * 3 + id) * 0.08;
       if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(time * 3 + id) * 0.18;
