@@ -1,5 +1,5 @@
 import './style.css';
-import { Battlefield } from './scene.js';
+import { Battlefield, OPENING_DURATION_MS } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
@@ -81,7 +81,7 @@ function startOpening() {
   if (!scene.beginOpening()) return;
   $('welcome').hidden = true;
   $('opening').hidden = false;
-  openingTimer = setTimeout(finishOpening, 5000);
+  openingTimer = setTimeout(finishOpening, OPENING_DURATION_MS);
 }
 $('skip-opening').addEventListener('click', finishOpening);
 scene.reducedMotion.addEventListener('change', () => { if (scene.reducedMotion.matches && !$('opening').hidden) finishOpening(); });
@@ -92,11 +92,12 @@ const setupMobile = matchMedia('(max-width: 760px), (hover: none) and (pointer: 
 function setSetupExpanded(expanded) {
   $('setup-content').hidden = !expanded;
   $('setup-toggle').setAttribute('aria-expanded', String(expanded));
-  $('setup-toggle').textContent = expanded ? 'Hide panel' : 'Show panel';
+  $('setup-toggle').textContent = expanded ? 'Hide panel' : 'Start';
   $('welcome').classList.toggle('setup-collapsed', !expanded);
 }
 $('setup-toggle').addEventListener('click', () => setSetupExpanded($('setup-content').hidden));
-setupMobile.addEventListener('change', () => { if (!setupMobile.matches) setSetupExpanded(true); });
+setSetupExpanded(!setupMobile.matches);
+setupMobile.addEventListener('change', () => setSetupExpanded(!setupMobile.matches));
 let joshRequest = null;
 const joshHistoryKey = 'red-dragon-josh-history-v1';
 const joshArt = $('josh-art');
@@ -283,6 +284,8 @@ function receive(message) {
   const commanderName = room.slots[room.you].name;
   if ($('player-name').value !== commanderName) { $('player-name').value = commanderName; rememberCommanderName(commanderName); }
   $('welcome').hidden = true;
+  const chatContainer = message.type === 'lobby' ? $('lobby').querySelector('.lobby-panel') : document.body;
+  if ($('chat').parentElement !== chatContainer) chatContainer.append($('chat'));
   $('chat').hidden = !connection.features.includes('chat');
   $('lobby').hidden = message.type !== 'lobby';
   $('hud').hidden = message.type !== 'state';
@@ -453,10 +456,11 @@ function renderAudio() { $('sound-button').textContent = sound.enabled ? 'Mute m
 renderAudio();
 function unlockAudio(event) {
   if (!event.isTrusted || event.target.closest?.('#sound-button')) return;
-  sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Retry from Menu.`));
+  sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Interact with the game to retry.`));
 }
-window.addEventListener('pointerdown', unlockAudio);
-window.addEventListener('keydown', unlockAudio);
+window.addEventListener('pointerdown', unlockAudio, true);
+window.addEventListener('keydown', unlockAudio, true);
+sound.unlock().catch(error => toast(`Audio unavailable: ${error.message}. Interact with the game to retry.`));
 $('tip-dismiss').addEventListener('click', () => { guide.dismiss(); renderGuide(0); });
 $('tip-hide').addEventListener('click', () => { guide.hide(); renderGuide(0); });
 $('tips-button').addEventListener('click', () => { guide.hide(!guide.hidden); renderGuide(0); });

@@ -9,6 +9,7 @@ import { surfaceHeight } from './terrain.js';
 import { updateBuildingOcclusion, releaseBuildingOcclusion } from './occlusion.js';
 import { mapLand } from '../shared/islands.js';
 
+export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
 let dragonSkin;
 const vision = { texture: { value: null }, enabled: { value: 0 }, size: { value: new THREE.Vector2(SIZE, SIZE) } };
@@ -441,6 +442,7 @@ export class Battlefield {
       rocks.setMatrixAt(i, rockTransform.matrix);
     }
     rocks.castShadow = true; if (!map) root.add(rocks);
+    this.traderStalls = [];
     for (const point of this.mapTraders || [TRADER]) {
       const trader = new THREE.Group();
       box(trader, [3, 0.6, 2.4], [0, 0.5, 0], '#7c6244');
@@ -448,6 +450,7 @@ export class Battlefield {
       const tent = cone(trader, 2.4, 1.2, [0, 3, 0], '#d8ae6d', 4); tent.rotation.y = Math.PI / 4;
       sphere(trader, 0.45, [0, 1.4, 0], '#69d3cb');
       trader.position.set(point.x, surfaceHeight(point.x, point.z, map) + 0.05, point.z); root.add(trader);
+      this.traderStalls.push(trader);
     }
     if (map) for (const bridge of map.bridges) {
       const a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
@@ -533,17 +536,36 @@ export class Battlefield {
   }
   beginOpening() {
     if (!this.cinematic || this.reducedMotion.matches || this.view || this.opening) return false;
-    const root = new THREE.Group(), models = [];
-    for (const [team, start] of [[0, 37], [1, 57]]) for (let i = 0; i < 4; i++) {
-      const entity = { id: -200 - team * 4 - i, type: 'unit', kind: i === 3 ? 'ranger' : 'guard', owner: team, team, radius: 0.7, x: 42 + i * 4, z: start };
-      const model = makeEntity(entity, this.onError);
-      model.position.set(entity.x, surfaceHeight(entity.x, entity.z), entity.z);
-      model.rotation.y = team === 0 ? 0 : Math.PI;
-      model.userData.entity = entity;
-      model.userData.health.parent.visible = false;
-      root.add(model); models.push(model);
+    const root = new THREE.Group(), models = [], arrows = [];
+    for (const [team, start] of [[0, 37], [1, 57]]) {
+      const direction = team === 0 ? 1 : -1;
+      const formation = [
+        ...[40, 44, 48, 52, 56].map(x => ({ x, kind: 'guard', z: start })),
+        { x: 42, kind: 'ranger', z: start - direction * 4 },
+        { x: 48, kind: 'hero', archetype: 'mage', z: start - direction * 4 },
+        { x: 54, kind: 'ranger', z: start - direction * 4 },
+      ];
+      for (const [index, unit] of formation.entries()) {
+        const entity = { id: -200 - team * formation.length - index, type: 'unit', owner: team, team, radius: 0.7, ...unit };
+        const model = makeEntity(entity, this.onError);
+        model.position.set(entity.x, surfaceHeight(entity.x, entity.z), entity.z);
+        model.rotation.y = team === 0 ? 0 : Math.PI;
+        model.userData.entity = entity;
+        model.userData.health.parent.visible = false;
+        root.add(model); models.push(model);
+        if (entity.kind === 'ranger') {
+          const arrow = new THREE.Group();
+          box(arrow, [0.09, 0.09, 1.3], [0, 0, 0], '#b99b6d');
+          const tip = cone(arrow, 0.16, 0.35, [0, 0, 0.75], '#d4ded8', 4);
+          tip.rotation.x = Math.PI / 2;
+          arrow.rotation.y = team === 0 ? 0 : Math.PI;
+          arrow.visible = false; root.add(arrow);
+          arrows.push({ mesh: arrow, shooter: model, direction, offset: arrows.length * 350 });
+        }
+      }
     }
-    this.opening = { root, models, started: performance.now() };
+    this.opening = { root, models, arrows, started: performance.now() };
+    for (const trader of this.traderStalls) trader.visible = false;
     this.introRoot.visible = false;
     this.scene.add(root);
     return true;
@@ -556,6 +578,7 @@ export class Battlefield {
     }
     this.scene.remove(this.opening.root);
     this.opening = null;
+    for (const trader of this.traderStalls) trader.visible = true;
     this.introRoot.visible = !this.view || this.celebrating;
   }
   celebrate(value) {
@@ -715,7 +738,8 @@ export class Battlefield {
   }
   updateCamera() {
     if (this.opening) {
-      this.camera.position.set(48, 25, 72);
+      const scale = Math.max(1, 1 / this.camera.aspect);
+      this.camera.position.set(48, 25 * scale, 47 + 25 * scale);
       this.camera.lookAt(48, 0, 47); this.camera.updateMatrixWorld(); return;
     }
     if (this.cinematic && (!this.view || this.celebrating)) {
@@ -735,13 +759,23 @@ export class Battlefield {
     this.lastIntroFrame = now;
     const elapsed = this.clock.getDelta(), dt = Math.min(0.1, elapsed), time = this.clock.elapsedTime;
     if (this.opening) {
-      const progress = Math.min(1, (now - this.opening.started) / 4000);
+      const openingElapsed = now - this.opening.started;
+      const progress = Math.min(1, openingElapsed / OPENING_DURATION_MS);
       for (const model of this.opening.models) {
         const entity = model.userData.entity;
-        const z = entity.z + (entity.team === 0 ? 1 : -1) * progress * 7;
+        const front = entity.kind === 'guard', advance = Math.min(1, progress / 0.6);
+        const z = entity.z + (entity.team === 0 ? 1 : -1) * advance * (front ? 6.5 : 2);
         model.position.set(entity.x, surfaceHeight(entity.x, z), z);
-        if (progress >= 0.7) model.userData.attackLeft = 0.2;
-        animateCharacter(model, dt, progress < 0.7, entity);
+        if (front && progress >= 0.6) model.userData.attackLeft = 0.2;
+        if (entity.kind === 'ranger' && progress >= 0.16) model.userData.attackLeft = 0.2;
+        if (entity.archetype === 'mage' && progress >= 0.3) model.userData.castLeft = 0.2;
+        animateCharacter(model, dt, front && progress < 0.6, entity);
+      }
+      for (const arrow of this.opening.arrows) {
+        const phase = ((openingElapsed + arrow.offset) % 1800) / 1800;
+        arrow.mesh.visible = progress >= 0.16 && phase < 0.8;
+        const z = arrow.shooter.position.z + arrow.direction * (2 + phase * 18);
+        arrow.mesh.position.set(arrow.shooter.position.x, surfaceHeight(arrow.shooter.position.x, z) + 2 + Math.sin(phase * Math.PI) * 2, z);
       }
     }
     atmosphere.time.value = showcase && this.reducedMotion.matches ? 0 : time;
@@ -823,7 +857,11 @@ export class Battlefield {
       mode: this.opening ? 'opening' : this.celebrating ? 'outcome' : this.view ? 'battle' : 'intro',
       rigs: visible.filter(model => model.userData.rig).length,
       states: visible.flatMap(model => model.userData.rig ? [model.userData.rig.state] : []),
-      openingPositions: this.opening ? visible.map(model => ({ team: model.userData.entity.team, z: model.position.z })) : [],
+      openingPositions: this.opening ? visible.map(model => ({ team: model.userData.entity.team, kind: model.userData.entity.kind,
+        archetype: model.userData.entity.archetype, x: model.position.x, z: model.position.z,
+        screen: model.position.clone().setY(model.position.y + 2).project(this.camera).toArray() })) : [],
+      openingArrows: this.opening ? this.opening.arrows.map(arrow => ({ visible: arrow.mesh.visible, z: arrow.mesh.position.z })) : [],
+      traderVisibility: this.traderStalls.map(trader => trader.visible),
       camera: this.camera.position.toArray(), time: this.clock.elapsedTime,
       reducedMotion: this.reducedMotion.matches,
     };

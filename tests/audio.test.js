@@ -34,11 +34,10 @@ describe('default sound and sea ambience', () => {
   it('yields the first interaction before composing music and never duplicates pending initialization', async () => {
     vi.useFakeTimers();
     const sound = new Soundscape(error);
-    const activation = sound.unlock();
-    await sound.unlock();
+    const activation = sound.unlock(), retry = sound.unlock();
     expect(context.createBufferSource).toHaveBeenCalledTimes(1);
     await vi.runAllTimersAsync();
-    await activation;
+    await Promise.all([activation, retry]);
     expect(context.createBufferSource).toHaveBeenCalledTimes(2);
   });
   it('waits for activation, creates one ocean and music loop for rapid interactions, and obeys visibility', async () => {
@@ -133,16 +132,29 @@ describe('default sound and sea ambience', () => {
     expect(oscillators).toHaveLength(6);
     expect(oscillators.every(oscillator => oscillator.start.mock.calls.length === 1 && oscillator.stop.mock.calls.length === 1)).toBe(true);
   });
-  it('surfaces storage and activation errors without automatically retrying every gesture', async () => {
+  it('retries rejected activation on a later interaction without duplicating sources', async () => {
     localStorage.getItem = () => { throw new Error('Blocked'); };
     const sound = new Soundscape(error);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
-    context.resume.mockRejectedValue(new Error('Audio blocked'));
+    context.resume.mockRejectedValueOnce(new Error('Audio blocked'));
     await expect(sound.unlock()).rejects.toThrow('Audio blocked');
     await sound.unlock();
-    expect(context.resume).toHaveBeenCalledTimes(1);
+    expect(context.resume).toHaveBeenCalledTimes(2);
+    expect(context.state).toBe('running');
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
     localStorage.setItem = () => { throw new Error('Blocked'); };
     await sound.toggle();
     expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be remembered'));
+  });
+  it('retries a pending autoplay activation during a subsequent interaction', async () => {
+    let finish;
+    context.resume.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const sound = new Soundscape(error), autoplay = sound.unlock();
+    await sound.unlock();
+    expect(context.resume).toHaveBeenCalledTimes(2);
+    expect(context.state).toBe('running');
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
+    finish(); await autoplay;
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
   });
 });

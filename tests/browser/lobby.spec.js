@@ -2,13 +2,17 @@ import { expect, test } from '@playwright/test';
 
 test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   await page.goto('/');
   const toggle = page.locator('#setup-toggle');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveText('Start');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#setup-content')).toBeHidden();
+  await toggle.click();
   await page.locator('#player-name').fill('Commander');
   await toggle.click();
-  await expect(toggle).toHaveText('Show panel');
+  await expect(toggle).toHaveText('Start');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('#setup-content')).toBeHidden();
   await page.setViewportSize({ width: 700, height: 390 });
@@ -20,6 +24,32 @@ test('collapses and restores the mobile welcome panel without losing input', asy
   await expect(toggle).toBeHidden();
   await expect(page.locator('#setup-content')).toBeVisible();
   await expect(page.locator('#player-name')).toHaveValue('Commander');
+});
+
+test('places chat at the top right of the mobile war room', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+  await page.goto('/');
+  await page.locator('#setup-toggle').click();
+  await page.locator('#player-name').fill('Mobile commander');
+  await page.locator('#room-name').fill('Mobile war room');
+  await page.locator('#create-button').click();
+  await expect(page.locator('#lobby')).toBeVisible();
+  await expect(page.locator('#chat-toggle')).toHaveText('🗣️ Chat');
+  expect(await page.evaluate(() => {
+    const button = document.querySelector('#chat-toggle').getBoundingClientRect();
+    const panel = document.querySelector('.lobby-panel').getBoundingClientRect();
+    const invite = document.querySelector('#invite-button').getBoundingClientRect();
+    const overlap = button.left < invite.right && button.right > invite.left && button.top < invite.bottom && button.bottom > invite.top;
+    return button.right <= panel.right && button.right > panel.right - 30 && button.top >= panel.top && !overlap;
+  })).toBe(true);
+  await page.locator('#chat-toggle').click();
+  await expect(page.locator('#chat-panel')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('mobile-war-room-chat.png') });
+  await page.locator('#chat-message').fill('Ready on mobile');
+  await page.locator('#chat-message').press('Enter');
+  await expect(page.locator('#chat-log')).toContainText('Ready on mobile');
 });
 
 test('discovers and joins a password-protected island room without entering a code', async ({ browser }) => {
@@ -51,6 +81,14 @@ test('discovers and joins a password-protected island room without entering a co
   await expect(guest.locator('[data-slot="1"][data-field="team"]')).toBeDisabled();
   await host.locator('[data-slot="1"][data-field="team"]').selectOption('0');
   await expect(guest.locator('[data-slot="1"][data-field="team"]')).toHaveValue('0');
+  await expect(host.locator('#chat-toggle')).toHaveText('🗣️ Chat');
+  expect(await host.locator('#chat').evaluate(element => element.closest('.lobby-panel') !== null)).toBe(true);
+  expect(await host.evaluate(() => {
+    const button = document.querySelector('#chat-toggle').getBoundingClientRect();
+    const panel = document.querySelector('.lobby-panel').getBoundingClientRect();
+    const invite = document.querySelector('#invite-button').getBoundingClientRect();
+    return button.right <= panel.right && button.top >= panel.top && button.left >= invite.right;
+  })).toBe(true);
   await host.locator('#chat-toggle').click();
   await host.locator('#chat-channel').selectOption('allies');
   await host.locator('#chat-message').fill('<b>Ready?</b>');
@@ -72,6 +110,7 @@ test('discovers and joins a password-protected island room without entering a co
   await host.locator('#start-button').click();
   await Promise.all([expect(host.locator('#hud')).toBeVisible({ timeout: 30000 }), expect(guest.locator('#hud')).toBeVisible({ timeout: 30000 })]);
   await expect(host.locator('#chat-toggle')).toBeVisible();
+  expect(await host.locator('#chat').evaluate(element => element.parentElement === document.body)).toBe(true);
   await guest.locator('#chat-toggle').click();
   await guest.locator('#chat-message').fill('Battle ready');
   await guest.locator('#chat-message').press('Enter');
