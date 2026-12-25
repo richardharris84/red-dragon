@@ -3,5 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "dependencies": { "ws": "^8.18.3", "better-sqlite3": "^11.10.0" }
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "obscenity": "^0.4.6",
+    "ws": "^8.18.3"
+  }
 }

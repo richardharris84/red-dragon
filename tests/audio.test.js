@@ -31,6 +31,15 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('default sound and sea ambience', () => {
+  it('prepares the intro even when autoplay remains blocked', async () => {
+    context.resume.mockImplementation(() => new Promise(() => {}));
+    const sound = new Soundscape(error);
+    void sound.unlock();
+    await sound.prepare();
+    expect(sound.tracks.get('intro')).toBeDefined();
+    expect(context.createBufferSource).toHaveBeenCalledTimes(2);
+    expect(context.state).toBe('suspended');
+  });
   it('yields the first interaction before composing music and never duplicates pending initialization', async () => {
     vi.useFakeTimers();
     const sound = new Soundscape(error);

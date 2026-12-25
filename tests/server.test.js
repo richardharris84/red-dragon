@@ -9,6 +9,8 @@ import { MatchMetrics } from '../server/match-metrics.js';
 import { VERSION } from '../shared/content.js';
 import { unpackFog } from '../shared/fog.js';
 import Database from 'better-sqlite3';
+import { EventEmitter } from 'node:events';
+import { GameService } from '../server/service.js';
 
 const apps = [], clients = [], dirs = [];
 afterEach(async () => {
@@ -70,6 +72,69 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('rejects profane commander and war room names at every server entry point', async () => {
+    const app = await server(), host = await client(app), guest = await client(app);
+    host.send({ type: 'create', name: 'fuck', hero: 'warden', mode: 'ffa', multi: true });
+    await host.wait(m => m.type === 'error' && m.code === 'INVALID_NAME');
+    host.send({ type: 'create', name: 'Host', roomName: 'f.u.c.k', hero: 'warden', mode: 'ffa', multi: true });
+    await host.wait(m => m.type === 'error' && m.code === 'INVALID_NAME' && host.messages.filter(v => v.code === 'INVALID_NAME').length === 2);
+    host.send({ type: 'create', name: 'Host', roomName: 'Clean room', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    guest.send({ type: 'join', code: session.code, name: 'fuck', hero: 'mage' });
+    await guest.wait(m => m.type === 'error' && m.code === 'INVALID_NAME');
+    host.send({ type: 'profile', name: 'fuck', hero: 'mage' });
+    await host.wait(m => m.type === 'error' && m.code === 'INVALID_NAME' && host.messages.filter(v => v.code === 'INVALID_NAME').length === 3);
+    expect(app.store.load(session.code).slots[0].name).toBe('Host');
+  });
+  it('starts the authoritative countdown only while eligible, resetting on changes and handling the queue', async () => {
+    vi.useFakeTimers();
+    const store = new MatchStore(':memory:');
+    const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+    const socket = () => {
+      const peer = new EventEmitter();
+      Object.assign(peer, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(peer);
+      return peer;
+    };
+    const send = (peer, message) => service.receive(peer, JSON.stringify(message));
+    try {
+      const host = socket();
+      await send(host, { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+      const code = service.sessions.get(host).code, runtime = service.rooms.get(code);
+      expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(runtime.data.game).toBeNull();
+      const guest = socket();
+      await send(guest, { type: 'join', code, name: 'Guest', hero: 'mage' });
+      expect(runtime.countdownDeadline).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(runtime.data.game).toBeNull();
+      await send(guest, { type: 'ready', ready: true });
+      expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await send(guest, { type: 'ready', ready: false });
+      expect(runtime.countdownDeadline).toBeUndefined();
+      await send(guest, { type: 'ready', ready: true });
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(runtime.data.game).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runtime.data.status).toBe('running');
+      expect(runtime.data.slots[0].ready).toBe(false);
+      const second = socket();
+      await send(second, { type: 'create', name: 'Other', hero: 'warden', mode: 'ffa', multi: true });
+      const queued = service.rooms.get(service.sessions.get(second).code);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(service.queue).toEqual([queued.data.code]);
+      await send(second, { type: 'cancelQueue' });
+      expect(queued.countdownDeadline).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(queued.data.game).toBeNull();
+      await send(second, { type: 'computerRatio', computersPerHuman: 2 });
+      expect(queued.countdownDeadline - Date.now()).toBe(60_000);
+    } finally {
+      service.close(); store.close(); vi.useRealTimers();
+    }
+  });
   it('negotiates compact fog per client while preserving legacy snapshots', async () => {
     const app = await server(), host = await client(app, { perMessageDeflate: false }), guest = await client(app);
     expect(host.socket.extensions).toBe('');
