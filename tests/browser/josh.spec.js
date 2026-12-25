@@ -56,6 +56,7 @@ test('Ask Josh shows a dragon portrait and reports unavailable replies', async (
 
 test('Josh reports a portrait loading failure', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   await page.route('**/assets/josh-portrait.*', route =>
     route.request().resourceType() === 'image' ? route.abort() : route.continue());
   await page.goto('/');
@@ -66,6 +67,7 @@ test('Josh reports a portrait loading failure', async ({ page }) => {
 
 test('Josh uses the JPEG portrait when WebP is unsupported', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   await page.goto('/');
   await page.locator('#josh-art-webp').evaluate(source => { source.type = 'image/unsupported'; });
   await page.locator('#ask-josh-button').click();
