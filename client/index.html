@@ -4,9 +4,46 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#111d22">
-  <meta name="description" content="An original three-player island strategy game. Gather, build, lead your hero, and challenge the red dragons.">
+  <meta name="description" content="Play Red Dragon Isles, a free browser strategy game. Build your island, command heroes, and battle computer opponents with up to eight players.">
+  <link rel="canonical" href="https://dragonisles.app/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Red Dragon Isles">
+  <meta property="og:title" content="Red Dragon Isles - Free Multiplayer Browser Strategy Game">
+  <meta property="og:description" content="Build your island, command heroes, and battle computer opponents with up to eight players. Play free in your browser.">
+  <meta property="og:url" content="https://dragonisles.app/">
+  <meta property="og:image" content="https://dragonisles.app/social-card.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Illustrated Red Dragon Isles key art with a knight, dragon, and skyline">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Red Dragon Isles - Free Multiplayer Browser Strategy Game">
+  <meta name="twitter:description" content="Build your island, command heroes, and battle computer opponents with up to eight players. Play free in your browser.">
+  <meta name="twitter:image" content="https://dragonisles.app/social-card.jpg">
+  <meta name="twitter:image:alt" content="Illustrated Red Dragon Isles key art with a knight, dragon, and skyline">
   <link rel="icon" href="./favicon.ico" sizes="any">
-  <title>Red Dragon Isles</title>
+  <title>Red Dragon Isles - Free Multiplayer Browser Strategy Game</title>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "name": "Red Dragon Isles",
+          "url": "https://dragonisles.app/"
+        },
+        {
+          "@type": "VideoGame",
+          "name": "Red Dragon Isles",
+          "url": "https://dragonisles.app/",
+          "description": "A free browser strategy game where up to eight players build islands, command heroes, and battle computer opponents.",
+          "genre": "Real-time strategy",
+          "gamePlatform": "Web browser",
+          "numberOfPlayers": { "@type": "QuantitativeValue", "minValue": 1, "maxValue": 8 },
+          "author": { "@type": "Person", "name": "Richard Harris" }
+        }
+      ]
+    }
+  </script>
 </head>
 <body>
   <div id="world" aria-label="Island battlefield"></div>
@@ -44,7 +81,7 @@
         <button id="setup-toggle" type="button" class="quiet" aria-controls="setup-content" aria-expanded="true">Hide panel</button>
       </div>
       <div id="setup-content">
-      <p class="muted">Your island. Your alliances. Your story.</p>
+      <p class="muted">Play free in your browser with friends or against computer opponents.</p>
       <label>Commander name (required) <input id="player-name" maxlength="24" autocomplete="nickname" required></label>
       <label>Your oathbound hero <select id="hero-select"><option value="warden">Ashwarden — Vanguard</option><option value="mage">Cinderweaver — Spellcaster</option><option value="tide">Tidekeeper — Support</option></select></label>
       <p id="hero-description" class="hero-description"></p>
@@ -108,7 +145,8 @@
         <select id="computer-ratio"><option value="" disabled>Choose a ratio</option><option value="1">1 Human : 1 Computer</option><option value="2">1 Human : 2 Computers</option></select>
       </label>
       <div id="slots"></div>
-      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
+      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. <span id="countdown-help" hidden>A 60-second countdown starts when the host is alone or all guests are ready. </span>Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
+      <p id="countdown-status" hidden></p>
       <p id="queue-status" role="status" hidden></p>
       <div class="lobby-footer"><button id="abandon-lobby" class="quiet">Exit room</button><button id="ready-button">Ready</button><button id="cancel-queue" hidden>Cancel wait</button><button id="start-button" class="primary">Set sail →</button></div>
     </div>

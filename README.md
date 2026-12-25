@@ -21,9 +21,9 @@ In another terminal:
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, set human alliances and choose one or two computer opponents per human. When all joined humans are ready, the host can select **Set sail**; open slots need not be filled. Existing lobbies created before the ratio setting require the host to choose a ratio before starting.
+Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, set human alliances and choose one or two computer opponents per human. A 60-second countdown starts when the host is alone or all connected guests are ready; the host can also select **Set sail**. Open slots need not be filled. Roster or setting changes reset the countdown, and a disconnected guest must reconnect and become ready. At capacity, eligible rooms enter the start queue; a host who cancels the wait can start manually or change the lobby to begin a new countdown. Existing lobbies created before the ratio setting require the host to choose a ratio before starting.
 
-Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
+Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. The server rejects commander and room names detected by an English profanity filter; automated filtering can miss variations or incorrectly flag names. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
 
 The local defaults bind to loopback. A phone cannot reach your computer through its own `localhost`. Use an approved HTTPS frontend and WSS server deployment for internet/mobile multiplayer.
 
@@ -163,6 +163,14 @@ WHERE timestamp >= NOW() - INTERVAL '1' DAY
 6. Verify `/healthz`, a complete HTTPS/WSS match, disconnect/rejoin, and restart behavior before calling the hosted game ready.
 
 Without a configured server, Pages is only a static frontend and cannot run multiplayer or AI practice. The interface displays this limitation explicitly. Render's normal filesystem is ephemeral; putting the database outside the disk mount loses saves on redeploy.
+
+The homepage has canonical, social sharing and structured-data metadata. The
+static `robots.txt` points crawlers to `sitemap.xml`, which lists the canonical
+homepage. After deployment, check the public files and submit the sitemap in
+Google Search Console after verifying ownership. Cloudflare may serve managed
+robots directives instead of the origin file, so check the live response rather
+than assuming the sitemap directive is visible. Search indexing and placement
+are controlled by search engines and are not guaranteed.
 
 Vercel is an optional frontend alternative, not required. Its current Functions support WebSockets, but duration limits and external-state coordination make it a poor drop-in replacement for this continuous single-instance simulation.
 

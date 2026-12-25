@@ -115,7 +115,12 @@ export class Soundscape {
     this.musicMode = mode;
     if (this.context) await this.sync();
   }
-  async sync() {
+  async prepare() {
+    if (!this.enabled) return;
+    this.ensureContext();
+    await this.ensureTrack('intro').ready;
+  }
+  ensureContext() {
     if (this.enabled && !this.context) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) throw new Error('This browser does not support Web Audio.');
@@ -129,9 +134,9 @@ export class Soundscape {
       ocean.buffer = buffer; ocean.loop = true; filter.type = 'lowpass'; filter.frequency.value = 380;
       ocean.connect(filter); filter.connect(this.master); ocean.start();
     }
-    if (!this.context) return;
-    const mode = this.musicMode;
-    if (this.enabled && !this.tracks.has(mode)) {
+  }
+  ensureTrack(mode) {
+    if (!this.tracks.has(mode)) {
       const gain = this.context.createGain();
       gain.gain.value = 0; gain.connect(this.master);
       const track = { gain, ready: null };
@@ -142,6 +147,13 @@ export class Soundscape {
         music.connect(gain); music.start();
       });
     }
+    return this.tracks.get(mode);
+  }
+  async sync() {
+    this.ensureContext();
+    if (!this.context) return;
+    const mode = this.musicMode;
+    if (this.enabled) this.ensureTrack(mode);
     const running = this.enabled && !document.hidden;
     if (running) await this.context.resume(); else await this.context.suspend();
     await this.tracks.get(mode)?.ready;

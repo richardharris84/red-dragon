@@ -113,8 +113,8 @@ test('discovers and joins a password-protected island room without entering a co
   await guest.locator('#ready-button').click();
   await expect(host.locator('[data-slot="1"][data-field="controller"]').locator('..').locator('..').locator('.slot-status')).toContainText('Ready');
   expect(await host.evaluate(() => window.originalRatioControl === document.querySelector('#computer-ratio'))).toBe(true);
-  await host.locator('#ready-button').click();
-  await expect(host.locator('#ready-button')).toHaveText('Unready');
+  await expect(host.locator('#ready-button')).toBeHidden();
+  await expect(host.locator('#countdown-status')).toContainText('Setting sail in');
   await expect(guest.locator('#ready-button')).toHaveText('Unready');
   await host.locator('#start-button').click();
   await Promise.all([expect(host.locator('#hud')).toBeVisible({ timeout: 30000 }), expect(guest.locator('#hud')).toBeVisible({ timeout: 30000 })]);

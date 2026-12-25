@@ -78,10 +78,13 @@ function finishOpening() {
   $('opening').hidden = true;
   if (!room) $('welcome').hidden = false;
 }
-function startOpening() {
-  if (room) return;
-  if (!scene.beginOpening()) return;
+async function startOpening() {
+  if (room || scene.reducedMotion.matches) return;
   $('welcome').hidden = true;
+  try { await sound.prepare(); }
+  catch (error) { toast(`Intro audio unavailable: ${error.message}. The cinematic will continue silently.`); }
+  if (room) return;
+  if (!scene.beginOpening()) { $('welcome').hidden = false; return; }
   $('opening').hidden = false;
   openingTimer = setTimeout(finishOpening, OPENING_DURATION_MS);
 }
@@ -190,6 +193,13 @@ if (!$('server-url').value) {
 $('resume-button').hidden = !connection.session;
 $('forget-button').hidden = !connection.session;
 let selectedRoom = null, rooms = [], opening = null;
+let countdownUntil = null;
+function renderCountdown() {
+  const seconds = countdownUntil === null ? 0 : Math.max(0, Math.ceil((countdownUntil - performance.now()) / 1000));
+  $('countdown-status').hidden = countdownUntil === null;
+  $('countdown-status').textContent = countdownUntil === null ? '' : `Setting sail in ${seconds} seconds.`;
+}
+setInterval(renderCountdown, 1000);
 async function ensureRoomConnection() {
   const url = $('server-url').value.trim();
   if (connection.socket?.readyState === WebSocket.OPEN && connection.url === new URL(url).href) return;
@@ -346,23 +356,28 @@ function receive(message) {
 }
 function renderLobby() {
   $('lobby-code').textContent = room.roomName || 'Your company';
+  countdownUntil = typeof room.startInMs === 'number' ? performance.now() + room.startInMs : null;
+  renderCountdown();
   $('queue-status').hidden = !room.queuePosition;
   $('queue-status').textContent = room.queuePosition ? `Waiting for a match slot · position ${room.queuePosition}. Wait time varies.` : '';
   $('cancel-queue').hidden = !room.queuePosition || room.you !== room.creator;
   const ratioSupported = room.multi && connection.features.includes('computer-ratio');
+  $('countdown-help').hidden = !room.multi || !connection.features.includes('auto-start-v1');
   $('computer-ratio-label').hidden = !ratioSupported;
   $('computer-ratio').disabled = room.you !== room.creator;
   $('computer-ratio').value = String(room.computersPerHuman ?? '');
   if (room.multi) {
     $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
     const creator = room.you === room.creator;
+    const automatic = connection.features.includes('auto-start-v1');
+    $('ready-button').hidden = creator && automatic;
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
       const options = humanSlot ? ['human', 'open', 'closed'] : ['ai', 'closed'];
       return `<article class="slot" style="--team:${COLORS[index]}">
         <div class="eyebrow">${label}${index === room.you ? ' · YOU' : ''}</div>
         <h3>${safe(slot.name)}</h3>
-        <div class="slot-status">${human ? `${slot.connected ? 'Connected' : 'Disconnected'} · ${slot.ready ? 'Ready' : 'Not ready'}` : slot.controller === 'ai' ? 'Computer opponent' : slot.controller === 'closed' ? 'Closed' : 'Awaiting a commander'}</div>
+        <div class="slot-status">${human ? `${slot.connected ? 'Connected' : 'Disconnected'} · ${index === room.creator && automatic ? 'Host' : slot.ready ? 'Ready' : 'Not ready'}` : slot.controller === 'ai' ? 'Computer opponent' : slot.controller === 'closed' ? 'Closed' : 'Awaiting a commander'}</div>
         <label>Slot<select data-slot="${index}" data-field="controller" ${!creator || human ? 'disabled' : ''}>
           ${options.map(kind => `<option value="${kind}" ${kind === slot.controller ? 'selected' : ''} ${kind === 'human' && !human ? 'disabled' : ''}>${kind === 'ai' ? 'Computer' : kind === 'open' ? 'Open for human' : kind === 'closed' ? 'Closed' : 'Human'}</option>`).join('')}
         </select></label>
@@ -403,6 +418,7 @@ function renderLobby() {
     return;
   }
   $('lobby-description').textContent = `${room.mode === 'ffa' ? '1v1v1 · Three-way free-for-all' : '2v1 · Unequal alliances'} · You are ${room.slots[room.you].name}`;
+  $('ready-button').hidden = false;
   const creator = room.you === room.creator;
   $('slots').innerHTML = room.slots.map((slot, i) => `
     <article class="slot" style="--team:${COLORS[i]}">

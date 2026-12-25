@@ -20,6 +20,7 @@ async function openGame(page, { skipOpening = true } = {}) {
     sessionStorage.setItem('test-low-graphics-initialized', 'true');
   });
   await page.goto('/', { waitUntil: 'load' });
+  await page.locator('#opening:not([hidden]), #welcome:not([hidden])').first().waitFor();
   if (skipOpening && await page.locator('#opening').isVisible()) await page.locator('#skip-opening').click();
   if (await page.locator('#setup-toggle').isVisible() && await page.locator('#setup-content').isHidden())
     await page.locator('#setup-toggle').click();
@@ -54,8 +55,7 @@ async function createSolo(page, mode = 'ffa', twoComputers = false, beforeCreate
     await page.locator('#computer-ratio').selectOption('2');
     await page.waitForFunction(() => window.redDragon?.room?.computersPerHuman === 2);
   }
-  await page.locator('#ready-button').click();
-  await expect(page.locator('#ready-button')).toHaveText('Unready');
+  await expect(page.locator('#countdown-status')).toContainText('Setting sail in');
   await page.locator('#start-button').click();
   await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
   await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
@@ -529,9 +529,9 @@ test('three human commanders reconnect across desktop and touch with alliances',
     await host.locator(`[data-slot="${slot}"][data-field="team"]`).selectOption('1');
     await host.waitForFunction(index => window.redDragon.room.slots[index].team === 1, slot);
   }
-  for (const [index, page] of [host, guest, ally].entries()) {
+  for (const [index, page] of [guest, ally].entries()) {
     await page.locator('#ready-button').click();
-    await page.waitForFunction(slot => window.redDragon.room.slots[slot].ready, index);
+    await page.waitForFunction(slot => window.redDragon.room.slots[slot].ready, index + 1);
     await expect(page.locator('#ready-button')).toHaveText('Unready');
   }
   await host.locator('#start-button').click({ timeout: 30000 });
