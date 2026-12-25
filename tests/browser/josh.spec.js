@@ -3,14 +3,21 @@ import { test, expect } from '@playwright/test';
 test('Ask Josh shows a dragon portrait and reports unavailable replies', async ({ page }) => {
   test.setTimeout(90000);
   const errors = [];
+  const portraitRequests = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (request.resourceType() === 'image' && request.url().includes('josh-portrait.')) portraitRequests.push(request.url());
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
   await page.goto('/');
+  expect(portraitRequests).toEqual([]);
+  await expect(page.locator('#josh-image-error')).toBeHidden();
   await page.locator('#setup-toggle').click();
   await page.locator('#ask-josh-button').click();
   await expect(page.locator('#josh')).toBeVisible();
+  await expect.poll(() => portraitRequests.length).toBeGreaterThan(0);
   await page.locator('#josh-question').fill('How do I gather gold?');
   const start = Date.now();
   await page.locator('#josh-submit').click();
@@ -45,4 +52,35 @@ test('Ask Josh shows a dragon portrait and reports unavailable replies', async (
   await expect(page.locator('#welcome')).toBeVisible();
   await expect(page.locator('#player-name')).toHaveValue('');
   expect(errors).toEqual([]);
+});
+
+test('Josh reports a portrait loading failure', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+  await page.route('**/assets/josh-portrait.*', route =>
+    route.request().resourceType() === 'image' ? route.abort() : route.continue());
+  await page.goto('/');
+  await expect(page.locator('#josh-image-error')).toBeHidden();
+  await page.locator('#ask-josh-button').click();
+  await expect(page.locator('#josh-image-error')).toBeVisible();
+});
+
+test('Josh uses the JPEG portrait when WebP is unsupported', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+  await page.goto('/');
+  await page.locator('#josh-art-webp').evaluate(source => { source.type = 'image/unsupported'; });
+  await page.locator('#ask-josh-button').click();
+  await expect.poll(() => page.locator('#josh-art').evaluate(image =>
+    image.complete && image.naturalWidth > 0 && image.currentSrc.includes('josh-portrait.jpg'))).toBe(true);
+  await expect(page.locator('#josh-image-error')).toBeHidden();
+});
+
+test('serves the dragon favicon', async ({ page, request }) => {
+  await page.goto('/');
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute('href', './favicon.ico');
+  const response = await request.get('/favicon.ico');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/image\/(x-icon|vnd\.microsoft\.icon)/);
 });

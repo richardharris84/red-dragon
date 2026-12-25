@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#111d22">
   <meta name="description" content="An original three-player island strategy game. Gather, build, lead your hero, and challenge the red dragons.">
+  <link rel="icon" href="./favicon.ico" sizes="any">
   <title>Red Dragon Isles</title>
 </head>
 <body>
@@ -68,7 +69,10 @@
   <dialog id="josh" aria-labelledby="josh-title">
     <div class="eyebrow">WORDS FROM THE RED WINGS</div>
     <h2 id="josh-title">Ask Josh the Dragon</h2>
-    <img id="josh-art" src="./assets/josh-dragon.jpg" alt="Josh, a red dragon adviser" width="768" height="768">
+    <picture>
+      <source id="josh-art-webp" type="image/webp">
+      <img id="josh-art" alt="Josh, a red dragon adviser" width="420" height="420">
+    </picture>
     <p id="josh-image-error" role="alert" hidden>Josh's portrait could not be loaded.</p>
     <p class="muted">Ask a short question. Josh gives playful, rule-based advice, not AI answers. The server runs classic cowsay; replies time out after 10 seconds.</p>
     <p class="muted">Josh remembers every unique reply, including a word from your question. Do not enter personal or sensitive information.</p>
