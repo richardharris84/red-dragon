@@ -4,6 +4,7 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import knightUrl from './assets/characters/knight.glb?url';
 import mageUrl from './assets/characters/mage.glb?url';
 import rogueUrl from './assets/characters/rogue.glb?url';
+import { animateCreature } from './creatures.js';
 
 const templates = new Map(), reported = new Set();
 const clothing = new Map();
@@ -105,6 +106,7 @@ export function attachCharacter(group, entity, withVision, onError) {
 }
 
 export function animateCharacter(group, dt, moving, entity) {
+  if (group.userData.creature) { animateCreature(group, dt, moving, entity); return; }
   const rig = group.userData.rig;
   if (!rig) return;
   group.userData.castLeft = Math.max(0, (group.userData.castLeft || 0) - dt);

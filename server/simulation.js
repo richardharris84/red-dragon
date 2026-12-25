@@ -486,7 +486,8 @@ function aiTurn(s, player) {
     }
   }
   if (s.tick < state.next) return;
-  state.next = s.tick + (player.difficulty === 'easy' ? 80 : 40);
+  const previousCadence = player.difficulty === 'easy' ? 80 : 40;
+  state.next = s.tick + previousCadence * 2;
   const own = ownerEntities(s, player.id), units = own.filter(e => e.type === 'unit'), buildings = own.filter(e => e.type === 'building');
   const seen = visionGrid(s, player.id);
   const resources = s.entities.filter(e => e.type === 'resource' && e.amount > 0 && seen[worldCell(s, e.x, e.z)]);
@@ -517,10 +518,14 @@ function aiTurn(s, player) {
   for (const building of buildings.filter(b => !b.construction && b.queue.length < 1)) {
     if (building.kind === 'keep' && units.filter(e => e.kind === 'worker').length < 7)
       applyCommand(s, player.id, { action: 'train', building: building.id, kind: 'worker' });
-    if (building.kind === 'barracks') {
+    if (building.kind === 'barracks' && s.tick >= (building.aiTrainAfter || 0)) {
       const roster = ['guard', 'ranger', 'guard', 'mender', 'ram'];
       const kind = roster[state.wave % roster.length];
-      if (applyCommand(s, player.id, { action: 'train', building: building.id, kind }).ok) state.wave++;
+      if (applyCommand(s, player.id, { action: 'train', building: building.id, kind }).ok) {
+        state.wave++;
+        // Double the old production interval, including its decision-tick rounding.
+        building.aiTrainAfter = s.tick + Math.ceil(UNITS[kind].time / (previousCadence * STEP)) * previousCadence * 2;
+      }
     }
     if (building.kind === 'sanctuary' && !units.some(e => e.kind === 'hero'))
       applyCommand(s, player.id, { action: 'train', building: building.id, kind: 'hero' });
