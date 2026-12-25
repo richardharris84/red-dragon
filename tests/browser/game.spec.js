@@ -130,13 +130,18 @@ test('opening battle lasts ten seconds, shows the formation and arrows, and supp
   await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
     window.openingTimes = [];
     window.openingSamples = [];
+    window.meleeGaps = [];
     window.arrowSamples = [];
     const opening = document.querySelector('#opening');
     new MutationObserver(() => window.openingTimes.push(performance.now())).observe(opening, { attributes: true, attributeFilter: ['hidden'] });
     const sample = () => {
       const presentation = window.redDragon?.presentation();
       const positions = presentation?.openingPositions;
-      if (positions?.length) window.openingSamples.push(positions[0].z);
+      if (positions?.length) {
+        window.openingSamples.push(positions[0].z);
+        const guards = positions.filter(unit => unit.kind === 'guard' && unit.x === 48);
+        if (guards.length === 2) window.meleeGaps.push(Math.abs(guards[0].z - guards[1].z));
+      }
       if (presentation?.openingArrows[0]?.visible) window.arrowSamples.push(presentation.openingArrows[0].z);
       if (!window.openingTimes[1]) requestAnimationFrame(sample);
     };
@@ -161,6 +166,9 @@ test('opening battle lasts ten seconds, shows the formation and arrows, and supp
   const samples = await page.evaluate(() => window.openingSamples);
   expect(samples.length).toBeGreaterThan(1);
   expect(Math.max(...samples)).toBeGreaterThan(Math.min(...samples));
+  const meleeGaps = await page.evaluate(() => window.meleeGaps);
+  expect(Math.min(...meleeGaps)).toBeGreaterThanOrEqual(1.4);
+  expect(Math.min(...meleeGaps)).toBeLessThan(2);
   const arrows = await page.evaluate(() => window.arrowSamples);
   expect(arrows.length).toBeGreaterThan(1);
   expect(Math.max(...arrows) - Math.min(...arrows)).toBeGreaterThan(2);

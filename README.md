@@ -68,7 +68,9 @@ Original synthesized music, sound cues and sea ambience are enabled by default. 
 
 The top navigation credits **Built by Richard Harris**, linking to [his GitHub profile](https://github.com/richardharris84) in a new tab without leaving the match.
 
-Computer opponents in island rooms use **Easy** and the default hero. Each computer has its own alliance, opposing all humans and other computers. Easy deals half damage, plans every four simulation seconds instead of two and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. There is **no extra unit cap** or resource bonus. In legacy three-slot rooms, the creator can still select **Normal**, which plans every two seconds; saved slots without a difficulty setting remain Normal.
+Computer opponents in island rooms use **Easy** and the default hero. Each computer has its own alliance, opposing all humans and other computers. Easy deals half damage, plans every eight simulation seconds instead of four and does not initiate planned enemy-base raids for the first five simulation minutes; it still defends and can fight neutral camps. Computer army production orders are also paced more slowly. There is **no extra unit cap** or resource bonus. In legacy three-slot rooms, the creator can still select **Normal**, which plans every four seconds; saved slots without a difficulty setting remain Normal.
+
+Computer workers, rangers and menders appear as goblins; their guards and heroes appear as orcs. Their unit roles and team colors remain unchanged.
 
 Computer players reserve at least 20% of their combat units, including heroes, near their own base; the reserve can defend against nearby threats. The reserve is rounded up and reassigned as armies change.
 

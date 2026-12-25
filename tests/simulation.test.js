@@ -310,13 +310,14 @@ describe('authoritative RTS', () => {
   });
   it('advances AI economy and fields an army without privileged resources', () => {
     const s = createGame(slots('ffa', true));
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
     run(s, 1200);
     expect(s.entities.some(e => e.kind === 'barracks' && e.owner === 0)).toBe(true);
     expect(s.entities.some(e => ['guard', 'ranger'].includes(e.kind) && e.owner === 0)).toBe(true);
     expect(s.players.every(p => p.gold >= 0 && p.lumber >= 0)).toBe(true);
     expect(own(s, 'hero').skills.some(rank => rank > 0)).toBe(true);
   });
-  it.each([['easy', 100, false], ['normal', 60, true], [undefined, 60, true]])('preserves %s planning cadence and raid policy with a base reserve', (difficulty, next, raids) => {
+  it.each([['easy', 180, false], ['normal', 100, true], [undefined, 100, true]])('slows %s planning while preserving raid policy and a base reserve', (difficulty, next, raids) => {
     const players = slots();
     players[0] = { ...players[0], controller: 'ai', difficulty };
     const s = createGame(players);
@@ -331,14 +332,58 @@ describe('authoritative RTS', () => {
     expect(barracks.queue).toHaveLength(1);
     const guards = s.entities.filter(e => e.owner === 0 && e.kind === 'guard');
     expect(guards.some(e => e.order?.action === 'attackMove')).toBe(raids);
-    stepGame(s);
+    for (const guard of guards) guard.order = null;
+    run(s, next - s.tick - 1);
     expect(s.ai[0].next).toBe(next);
+    expect(guards.every(e => e.order?.action !== 'attackMove')).toBe(true);
+    stepGame(s);
+    expect(guards.some(e => e.order?.action === 'attackMove')).toBe(raids);
     if (difficulty === 'easy') {
       s.tick = 5998; s.ai[0].next = 5999; stepGame(s);
       expect(guards.every(e => e.order?.action !== 'attackMove')).toBe(true);
       s.ai[0].next = 6000; stepGame(s);
       expect(guards.some(e => e.order?.action === 'attackMove')).toBe(true);
     }
+  });
+  it.each([['normal', 420], ['easy', 500]])('paces %s army orders without slowing human training', (difficulty, secondOrderTick) => {
+    const players = slots();
+    players[0] = { ...players[0], controller: 'ai', difficulty };
+    const s = createGame(players);
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    const botBarracks = spawnBuilding(s, 0, 'barracks', { x: 56, z: 15 });
+    const humanBarracks = spawnBuilding(s, 1, 'barracks', { x: 28, z: 67 });
+    s.players[0].gold = s.players[1].gold = 1000;
+    s.players[0].lumber = s.players[1].lumber = 1000;
+    s.tick = 19;
+    for (let i = 0; i < 2; i++)
+      expect(applyCommand(s, 1, { action: 'train', building: humanBarracks.id, kind: 'guard' }).ok).toBe(true);
+    stepGame(s);
+    expect(botBarracks.queue[0].remaining).toBeCloseTo(humanBarracks.queue[0].remaining);
+    expect(s.ai[0].wave).toBe(1);
+    run(s, secondOrderTick - s.tick - 1);
+    expect(botBarracks.queue).toHaveLength(0);
+    expect(s.ai[0].wave).toBe(1);
+    expect(s.entities.filter(e => e.owner === 1 && e.kind === 'guard')).toHaveLength(2);
+    stepGame(s);
+    expect(s.ai[0].wave).toBe(2);
+    expect(botBarracks.queue[0].kind).toBe('ranger');
+  });
+  it('retries failed army orders independently for each barracks', () => {
+    const players = slots();
+    players[0].controller = 'ai';
+    const s = createGame(players);
+    s.entities = s.entities.filter(e => !(e.owner < 0 && e.type === 'unit'));
+    const first = spawnBuilding(s, 0, 'barracks', { x: 56, z: 15 });
+    const second = spawnBuilding(s, 0, 'barracks', { x: 40, z: 15 });
+    s.players[0].gold = 140; s.players[0].lumber = 1000;
+    s.tick = 19; stepGame(s);
+    expect(first.queue).toHaveLength(1);
+    expect(second.queue).toHaveLength(0);
+    expect(s.ai[0].wave).toBe(1);
+    s.players[0].gold = 1000;
+    run(s, 80);
+    expect(second.queue[0].kind).toBe('ranger');
+    expect(s.ai[0].wave).toBe(2);
   });
   it('halves Easy AI damage and lets armored siege damage buildings', () => {
     const aiDamage = difficulty => {

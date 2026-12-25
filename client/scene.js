@@ -3,6 +3,7 @@ import { SIZE, CELL, STARTS, TRADER, COLORS, BUILDINGS, UNITS, HEROES, land } fr
 import { paintedGround, paintedWater } from './textures.js';
 import dragonSkinUrl from './assets/dragon-scales.jpg';
 import { attachCharacter, animateCharacter, releaseCharacter } from './characters.js';
+import { attachCreature, creatureKind } from './creatures.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceHeight } from './terrain.js';
@@ -187,7 +188,7 @@ function dragon(group, elder) {
   for (let i = 0; i < 6; i++) cone(body, 0.22, elder ? 0.95 : 0.7, [0, 2.95 - i * 0.12, 1 - i * 0.65], '#eab675');
   batchStaticMeshes(body, `dragon:${elder}:body`);
 }
-function makeEntity(e, onError) {
+function makeEntity(e, onError, species = null) {
   const group = new THREE.Group(), color = e.owner < 0 ? '#c87853' : COLORS[e.owner];
   if (e.type === 'resource') {
     if (e.kind === 'gold') {
@@ -292,7 +293,7 @@ function makeEntity(e, onError) {
       const leg = new THREE.Group(); leg.position.set(x, 0.7, 0); body.add(leg);
       box(leg, [0.25, 0.7, 0.28], [0, -0.35, 0], '#4a5351'); legs.push(leg);
     }
-    if (e.owner >= 0 && e.type === 'unit' && e.kind !== 'ram') attachCharacter(group, e, withVision, onError);
+    if (!species && e.owner >= 0 && e.type === 'unit' && e.kind !== 'ram') attachCharacter(group, e, withVision, onError);
     for (const x of [-0.52, 0.52]) {
       const arm = new THREE.Group(); arm.position.set(x, 1.5, 0); body.add(arm);
       box(arm, [0.22, 0.8, 0.24], [0, -0.4, 0.1], '#d7bd99'); arms.push(arm);
@@ -330,6 +331,7 @@ function makeEntity(e, onError) {
       box(arms[0], [0.6, 0.85, 0.22], [-0.13, -0.3, 0.3], color);
     }
   }
+  if (species) attachCreature(group, e, species, color, withVision);
   if (e.owner >= 0 && e.type === 'unit') {
     const teamRing = new THREE.Mesh(geometry(`teamRing:${e.radius}`, () => new THREE.RingGeometry(e.radius * 0.7, e.radius * 0.95, 20)),
       material(color, { emissive: color, emissiveIntensity: 0.15, side: THREE.DoubleSide }));
@@ -605,10 +607,21 @@ export class Battlefield {
     }
     for (const e of view.entities) {
       let model = this.models.get(e.id);
+      const species = creatureKind(e, view.players);
+      const appearance = JSON.stringify([e.type, e.kind, e.archetype, e.owner, species]);
+      if (model && model.userData.appearance !== appearance) {
+        const previous = model;
+        model = makeEntity(e, this.onError, species);
+        model.position.copy(previous.position); model.rotation.copy(previous.rotation);
+        model.userData.entity = previous.userData.entity;
+        releaseBuildingOcclusion(previous); releaseCharacter(previous); previous.userData.ring?.material.dispose();
+        this.entityRoot.remove(previous); this.models.set(e.id, model); this.entityRoot.add(model);
+      }
       if (!model) {
-        model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.05, e.z);
+        model = makeEntity(e, this.onError, species); model.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.05, e.z);
         this.models.set(e.id, model); this.entityRoot.add(model);
       }
+      model.userData.appearance = appearance;
       if (e.kind === 'hero' && model.userData.entity?.mana - e.mana > 10) model.userData.castLeft = 1;
       if (!this.reducedMotion.matches && model.userData.entity && e.attackTick !== undefined &&
           view.tick - e.attackTick <= 4 && e.attackTick !== model.userData.entity.attackTick)
@@ -764,7 +777,7 @@ export class Battlefield {
       for (const model of this.opening.models) {
         const entity = model.userData.entity;
         const front = entity.kind === 'guard', advance = Math.min(1, progress / 0.6);
-        const z = entity.z + (entity.team === 0 ? 1 : -1) * advance * (front ? 6.5 : 2);
+        const z = entity.z + (entity.team === 0 ? 1 : -1) * advance * (front ? 9.15 : 2);
         model.position.set(entity.x, surfaceHeight(entity.x, z), z);
         if (front && progress >= 0.6) model.userData.attackLeft = 0.2;
         if (entity.kind === 'ranger' && progress >= 0.16) model.userData.attackLeft = 0.2;
@@ -797,7 +810,7 @@ export class Battlefield {
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
-      if (!model.userData.rig) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
+      if (!model.userData.rig && !model.userData.creature) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
       if (dest) {
         const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
         model.position.x += dx * Math.min(1, dt * 14); model.position.z += dz * Math.min(1, dt * 14);
@@ -807,7 +820,7 @@ export class Battlefield {
           model.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 12);
         }
         model.position.y = surfaceHeight(model.position.x, model.position.z, this.map) + 0.05;
-        if (e.type === 'unit' && e.kind !== 'ram' && !model.userData.rig && moving) model.position.y += Math.sin(time * 12 + e.id) * 0.08;
+        if (e.type === 'unit' && e.kind !== 'ram' && !model.userData.rig && !model.userData.creature && moving) model.position.y += Math.sin(time * 12 + e.id) * 0.08;
         animateCharacter(model, dt, moving, e);
         const limbs = model.userData.limbs;
         if (limbs) {
