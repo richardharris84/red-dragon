@@ -7,6 +7,8 @@ import { askJosh, displayJoshReply } from './josh.js';
 import { WebAnalytics } from './analytics.js';
 import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
 import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
+import joshPortraitUrl from './assets/josh-portrait.jpg?url';
+import joshPortraitWebpUrl from './assets/josh-portrait.webp?url';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
 import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
 import { placementPreview } from '../shared/placement.js';
@@ -103,8 +105,13 @@ const joshHistoryKey = 'red-dragon-josh-history-v1';
 const joshArt = $('josh-art');
 const reportJoshImageError = () => { $('josh-image-error').hidden = false; };
 joshArt.addEventListener('error', reportJoshImageError);
-if (joshArt.complete && !joshArt.naturalWidth) reportJoshImageError();
-$('ask-josh-button').addEventListener('click', () => $('josh').showModal());
+$('ask-josh-button').addEventListener('click', () => {
+  if (!joshArt.hasAttribute('src')) {
+    $('josh-art-webp').srcset = joshPortraitWebpUrl;
+    joshArt.src = joshPortraitUrl;
+  }
+  $('josh').showModal();
+});
 $('close-josh').addEventListener('click', () => $('josh').close());
 $('josh').addEventListener('close', () => joshRequest?.abort());
 $('josh-form').addEventListener('submit', async event => {
