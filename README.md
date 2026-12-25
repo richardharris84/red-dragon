@@ -2,7 +2,7 @@
 
 An original, browser-based island RTS built with JavaScript and Three.js. Commanders gather resources, build strongholds, lead heroes, and challenge neutral red dragons.
 
-**Free public playtest:** [Play Red Dragon Isles](https://richardharris84.github.io/red-dragon/). The hosted client connects to the game server automatically; players do not need to enter a server address.
+**Free public playtest:** [Play Red Dragon Isles](https://dragonisles.app/). The hosted client connects to the game server automatically; players do not need to enter a server address.
 
 **Development build:** the game is being playtested, not presented as a finished AAA production. Mobile browser emulation does not certify performance on a physical phone.
 
@@ -127,7 +127,7 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 
 ### Optional website analytics
 
-Cloudflare Web Analytics is not active until the owner adds the site in the Cloudflare dashboard, verifies the account's plan and limits, and configures the public site token. For GitHub Pages, add the hostname `richardharris84.github.io` as a site not proxied through Cloudflare and set the repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` to the **public site token** from its snippet. Do not put an account API token or other secret in that variable. Do not also install a second beacon. See [Cloudflare setup](https://developers.cloudflare.com/web-analytics/get-started/).
+Cloudflare Web Analytics is not active until the owner adds the site in the Cloudflare dashboard, verifies the account's plan and limits, and configures the public site token. For GitHub Pages, add the hostname `dragonisles.app` as a site not proxied through Cloudflare and set the repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` to the **public site token** from its snippet. Do not put an account API token or other secret in that variable. Do not also install a second beacon. See [Cloudflare setup](https://developers.cloudflare.com/web-analytics/get-started/).
 
 Website analytics is opt-in per browser through **Privacy & analytics**, even when configured. The game loads the official Cloudflare beacon only with consent and skips loading it when the current URL or referrer contains a query string or fragment. Disabling an already-loaded beacon reloads the page and may disconnect an active match. Cloudflare receives website and performance measurements; see its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service is not configured by this site token. Verify applicable consent requirements, account quotas, costs and data flows before enabling either service.
 
@@ -155,9 +155,9 @@ WHERE timestamp >= NOW() - INTERVAL '1' DAY
 
 1. Publish the repository and enable GitHub Pages with **GitHub Actions** as its source.
 2. Provision the Render Node service described in [render.yaml](render.yaml), including its **paid persistent disk**. The blueprint does not itself authorize a purchase.
-3. Configure `ALLOWED_ORIGINS` as `https://richardharris84.github.io` (or your exact custom-domain origin), without `/red-dragon`.
+3. Configure `ALLOWED_ORIGINS` to include `https://dragonisles.app` (and any other exact origin you intend to support).
 4. Configure the repository Actions variable `GAME_SERVER_URL` with the resulting `wss://YOUR-SERVICE.onrender.com/ws`.
-5. Run the **Validate and deploy** workflow. It builds with `/red-dragon/` for the project site.
+5. Run the **Validate and deploy** workflow. It builds with `/` for the custom domain. If switching back to a GitHub Pages project URL, change the workflow's `PAGES_BASE` to `/red-dragon/`.
 6. Verify `/healthz`, a complete HTTPS/WSS match, disconnect/rejoin, and restart behavior before calling the hosted game ready.
 
 Without a configured server, Pages is only a static frontend and cannot run multiplayer or AI practice. The interface displays this limitation explicitly. Render's normal filesystem is ephemeral; putting the database outside the disk mount loses saves on redeploy.
