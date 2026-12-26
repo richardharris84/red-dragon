@@ -3,6 +3,10 @@ main = "index.js"
 compatibility_date = "2024-09-23"
 compatibility_flags = ["nodejs_compat"]
 
-[[analytics_engine_datasets]]
-binding = "MATCH_METRICS"
-dataset = "red_dragon_match_metrics"
+[triggers]
+crons = ["0 0 * * *"]
+
+[[d1_databases]]
+binding = "MATCH_METRICS_DB"
+database_name = "red-dragon-match-metrics"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

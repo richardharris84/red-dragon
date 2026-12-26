@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { MatchStore } from './store.js';
 import { GameService } from './service.js';
-import { MatchMetrics, MatchMetricsConfigError } from './match-metrics.js';
+import { MatchMetrics } from './match-metrics.js';
 import { createJoshHandler } from './josh.js';
 import { VERSION } from '../shared/content.js';
 
@@ -18,15 +18,18 @@ export async function startServer(options = {}) {
   if (!Number.isInteger(maxRooms) || maxRooms < 1) throw new Error('MAX_ROOMS must be a positive integer.');
   const store = new MatchStore(options.database ?? process.env.DATABASE_PATH ?? './data/matches.sqlite', maxRooms);
   let matchMetrics;
-  try { matchMetrics = options.matchMetrics ?? new MatchMetrics({ url: process.env.MATCH_ANALYTICS_URL, token: process.env.MATCH_ANALYTICS_TOKEN }); }
+  try {
+    matchMetrics = options.matchMetrics ?? new MatchMetrics({ url: process.env.MATCH_ANALYTICS_URL, token: process.env.MATCH_ANALYTICS_TOKEN });
+    matchMetrics.attachStore?.(store);
+  }
   catch (error) {
-    if (!(error instanceof MatchMetricsConfigError)) { store.close(); throw error; }
-    console.error(`Match analytics disabled: ${error.message}`);
-    matchMetrics = new MatchMetrics({});
+    await matchMetrics?.close();
+    store.close();
+    throw error;
   }
   let service;
   try { service = new GameService(store, { ...options, matchMetrics }); }
-  catch (error) { store.close(); await matchMetrics.close(); throw error; }
+  catch (error) { await matchMetrics.close(); store.close(); throw error; }
   const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
   const http = createServer((request, response) => {
     if (request.url === '/ask-josh') { void askJosh(request, response); return; }
@@ -53,7 +56,7 @@ export async function startServer(options = {}) {
       http.listen(port, host, resolveListen);
     });
   } catch (error) {
-    service.close(); store.close(); await matchMetrics.close();
+    service.close(); await matchMetrics.close(); store.close();
     throw error;
   }
   return {
@@ -62,8 +65,8 @@ export async function startServer(options = {}) {
       service.close();
       await new Promise(resolveClose => wss.close(resolveClose));
       await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
-      store.close();
       await matchMetrics.close();
+      store.close();
     },
   };
 }

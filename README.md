@@ -122,38 +122,27 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `MAX_ROOMS` | Durable saved-room capacity; default 100. Not a performance guarantee. |
 | `PERL_BIN` | Perl executable for Josh's cowsay command; defaults to `perl` on PATH. |
 | `VITE_SERVER_URL` | Public `wss://…/ws` endpoint baked into the client build. Never put secrets in `VITE_` variables. |
-| `VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN` | Optional **public** Cloudflare Web Analytics site token baked into the client. Empty disables the app-managed beacon, not Cloudflare's automatic injection. |
 | `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
 | `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
 | `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
 
 ### Cloudflare Web Analytics
 
-The app's own beacon is configured by the repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN`, which is passed to the build as `VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN`. Use only the **public site token**, never an account API token or other secret. The app attempts to load the Cloudflare beacon only after the visitor opts in via **Privacy & analytics**, and skips it when the current URL or referrer has a query string or fragment. Disabling an app-loaded beacon reloads the page and may disconnect an active match.
+The production hostname uses Cloudflare's automatically injected Web Analytics beacon. As of 26 December 2026, the dashboard is configured to exclude visitors estimated to be in the EEA, UK or Switzerland; check the current setting before relying on it. The app does not load a second beacon and has no switch for Cloudflare's automatic collection. Earlier app-level analytics preferences remain in browser storage but do not control the automatically injected beacon. The **Privacy & analytics** dialog discloses this behavior.
 
-**Production caveat:** On 26 December 2026, the proxied HTML response to a browser-style request contained an automatically injected Cloudflare beacon before the app's consent choice. The app's toggle does not control that separate injection; when the app detects an existing beacon, it reports an error instead of loading another. Review the Cloudflare dashboard's automatic injection settings and the live HTML before relying on the site's opt-in promise. No dashboard setting is changed by this documentation.
+Two entries named `dragonisles.app` exist in the [Web Analytics site list](https://dash.cloudflare.com/?to=/:account/web-analytics). Select **Automatic setup** for the current production site; the separate **JS Snippet installation** entry contains older, independently collected measurements. Do not combine their counts as if they were deduplicated, or delete either entry without considering its historical data. The old repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` is no longer used.
 
-Web Analytics reports browser-beacon measurements such as page views; blockers, connectivity, consent and sampling can affect counts. Cloudflare's zone/edge analytics counts traffic observed at the proxy, potentially including bots, and is not equivalent to unique human visitors. See [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) and its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service does not use this site token.
+Web Analytics reports browser-beacon measurements such as page views; blockers, connectivity, geographic exclusions and sampling can affect counts. Cloudflare's zone/edge analytics counts traffic observed at the proxy, potentially including bots, and is not equivalent to unique human visitors. A page view is not a unique player, and unrecorded past traffic cannot be recovered.
+
+Cloudflare documents that its beacon does not read or write browser storage such as cookies, but its measurements include landing and referring URLs. Its dashboard does not log query strings; do not assume URL information never reaches Cloudflare or that automatically injected analytics honors the old app-level query and fragment exclusions. Review the actual data flow, applicable privacy notice and consent requirements before deployment or changing Cloudflare settings. See [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) and its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service does not use the website beacon.
 
 ### Optional aggregate match analytics
 
-The separately deployed Worker in `analytics-worker` accepts only authenticated, bounded aggregate counters. No name, chat, room code, password, reconnect key or player identifier is included. This is separate from website analytics and is off unless both server settings are configured. Successful new room joins (including hosts), explicit exits, successful match starts, completed matches, queue admissions, total queue wait milliseconds and total completed-match duration milliseconds are aggregated in memory and sent at most once per minute, plus a possible final shutdown flush. Reconnects and accidental disconnects are not counted as joins or explicit exits; aborted matches are not counted as completions or in completed-match duration.
+The separately deployed Worker in `analytics-worker` accepts authenticated aggregate batches and stores them in Cloudflare D1. No name, chat, room code, password, reconnect key or player identifier is included. The server counts successful new room joins (including hosts), explicit exits, successful match starts, completed matches, queue admissions, total queue wait milliseconds and total completed-match duration milliseconds. Reconnects and accidental disconnects are not counted as joins or explicit exits; aborted matches are not counted as completions or in completed-match duration. These counts do not identify people or provide individual visitor-to-player conversion rates.
 
-Before provisioning, verify your Cloudflare account plan, Worker and Analytics Engine quotas, abuse protections, consent obligations and spending controls. The documented free quotas are account-wide and may change; a Worker endpoint can still receive unwanted requests. Deploy `analytics-worker/wrangler.toml` to your own account using Cloudflare's Wrangler tooling and set a random 32–256-character URL-safe `MATCH_ANALYTICS_TOKEN` as a Worker secret. Set the same secret and the Worker's HTTPS `/ingest` URL in the Render server's private environment. Never place either secret in a `VITE_` variable, the repository, browser or chat. Remove both server settings to disable sending. Invalid configuration is logged and disables metrics without stopping the game.
+When enabled, events are recorded in the server's SQLite outbox with the corresponding saved room state. Batches retain their UTC event day through retries, and D1 rejects conflicting reuse of a batch identifier. D1 deletes details older than 180 UTC calendar days; expired retries remain in the outbox for operator reconciliation. Delivery failures leave batches on disk; a full outbox or disk can prevent affected operations, so monitor both. Disabled analytics retains any backlog but does not collect new events. Socket delivery and in-memory queues are not transactional with SQLite, so do not claim perfect counts.
 
-Counts are approximate: pending data is lost on an unexpected server restart, failed batches are retried, and a response lost after successful ingestion can cause double-counting. Delivery failures are logged without halting gameplay. Sampling may also apply. The Worker does not expose a public query endpoint. The account owner can query the `red_dragon_match_metrics` dataset using Cloudflare's [SQL API](https://developers.cloudflare.com/analytics/analytics-engine/sql-api/) with a private **Account Analytics: Read** token. For example:
-
-```sql
-SELECT SUM(_sample_interval * double1) AS starts,
-       SUM(_sample_interval * double2) AS completions,
-       SUM(_sample_interval * double3) AS joins,
-       SUM(_sample_interval * double4) AS explicit_exits,
-       SUM(_sample_interval * double5) AS queue_admissions,
-       SUM(_sample_interval * double6) AS total_queue_wait_ms,
-       SUM(_sample_interval * double7) AS total_completed_match_ms
-FROM red_dragon_match_metrics
-WHERE timestamp >= NOW() - INTERVAL '1' DAY
-```
+Before provisioning, verify Cloudflare D1 and Worker quotas, costs, privacy obligations and spending controls. See [match analytics operations](analytics-worker/OPERATIONS.md) for deployment order, backups, retention, recovery, counter definitions and daily SQL reports. The Worker does not expose a public query endpoint. Store the server-to-Worker token only in private Render and Worker secret settings.
 
 ## Production infrastructure
 
@@ -173,7 +162,7 @@ The browser connects directly to the Render hostname for gameplay and Josh, rath
 
 ### GitHub Pages: static frontend
 
-GitHub Pages serves the built HTML, JavaScript, styles and assets at [dragonisles.app](https://dragonisles.app/) with HTTPS enforced. It does not run the Node game server. The [Validate and deploy workflow](.github/workflows/deploy.yml) runs lint, unit tests, a build and browser-test shards; successful `main` pushes or manual workflow runs deploy the Pages artifact after validation. The build uses `PAGES_BASE=/` and injects `GAME_SERVER_URL` and, if configured, the public website analytics token from repository Actions variables.
+GitHub Pages serves the built HTML, JavaScript, styles and assets at [dragonisles.app](https://dragonisles.app/) with HTTPS enforced. It does not run the Node game server. The [Validate and deploy workflow](.github/workflows/deploy.yml) runs lint, unit tests, a build and browser-test shards; successful `main` pushes or manual workflow runs deploy the Pages artifact after validation. The build uses `PAGES_BASE=/` and injects `GAME_SERVER_URL` from repository Actions variables.
 
 ### Render: Linux game service
 
