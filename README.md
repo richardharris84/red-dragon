@@ -164,6 +164,8 @@ WHERE timestamp >= NOW() - INTERVAL '1' DAY
 
 Without a configured server, Pages is only a static frontend and cannot run multiplayer or AI practice. The interface displays this limitation explicitly. Render's normal filesystem is ephemeral; putting the database outside the disk mount loses saves on redeploy.
 
+The Cloudflare long-lived asset cache is restricted to successful, public responses under `/assets/`. That namespace is reserved for Vite's content-hashed output: do not add `client/public/assets` or emit unhashed files there. The build rejects both, and tests verify that changed script and asset contents receive new URLs. HTML, root-level public files, errors, requests with queries or credentials, and responses with private cache directives are not eligible for the 30-day policy.
+
 The homepage has canonical, social sharing and structured-data metadata. The
 static `robots.txt` points crawlers to `sitemap.xml`, which lists the canonical
 homepage. After deployment, check the public files and submit the sitemap in
