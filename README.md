@@ -122,20 +122,22 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `MAX_ROOMS` | Durable saved-room capacity; default 100. Not a performance guarantee. |
 | `PERL_BIN` | Perl executable for Josh's cowsay command; defaults to `perl` on PATH. |
 | `VITE_SERVER_URL` | Public `wss://…/ws` endpoint baked into the client build. Never put secrets in `VITE_` variables. |
-| `VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN` | Optional **public** Cloudflare Web Analytics site token baked into the client. Empty disables website analytics. |
+| `VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN` | Optional **public** Cloudflare Web Analytics site token baked into the client. Empty disables the app-managed beacon, not Cloudflare's automatic injection. |
 | `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
 | `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
 | `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
 
-### Optional website analytics
+### Cloudflare Web Analytics
 
-Cloudflare Web Analytics is not active until the owner adds the site in the Cloudflare dashboard, verifies the account's plan and limits, and configures the public site token. For GitHub Pages, add the hostname `dragonisles.app` as a site not proxied through Cloudflare and set the repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` to the **public site token** from its snippet. Do not put an account API token or other secret in that variable. Do not also install a second beacon. See [Cloudflare setup](https://developers.cloudflare.com/web-analytics/get-started/).
+The app's own beacon is configured by the repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN`, which is passed to the build as `VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN`. Use only the **public site token**, never an account API token or other secret. The app attempts to load the Cloudflare beacon only after the visitor opts in via **Privacy & analytics**, and skips it when the current URL or referrer has a query string or fragment. Disabling an app-loaded beacon reloads the page and may disconnect an active match.
 
-Website analytics is opt-in per browser through **Privacy & analytics**, even when configured. The game loads the official Cloudflare beacon only with consent and skips loading it when the current URL or referrer contains a query string or fragment. Disabling an already-loaded beacon reloads the page and may disconnect an active match. Cloudflare receives website and performance measurements; see its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service is not configured by this site token. Verify applicable consent requirements, account quotas, costs and data flows before enabling either service.
+**Production caveat:** On 26 December 2026, the proxied HTML response to a browser-style request contained an automatically injected Cloudflare beacon before the app's consent choice. The app's toggle does not control that separate injection; when the app detects an existing beacon, it reports an error instead of loading another. Review the Cloudflare dashboard's automatic injection settings and the live HTML before relying on the site's opt-in promise. No dashboard setting is changed by this documentation.
+
+Web Analytics reports browser-beacon measurements such as page views; blockers, connectivity, consent and sampling can affect counts. Cloudflare's zone/edge analytics counts traffic observed at the proxy, potentially including bots, and is not equivalent to unique human visitors. See [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) and its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service does not use this site token.
 
 ### Optional aggregate match analytics
 
-The separately deployed Worker in `analytics-worker` accepts only authenticated, bounded aggregate counters. No name, chat, room code, password, reconnect key or player identifier is included. This is separate from the opt-in website beacon and is off unless both server settings are configured. Successful new room joins (including hosts), explicit exits, successful match starts, completed matches, queue admissions, total queue wait milliseconds and total completed-match duration milliseconds are aggregated in memory and sent at most once per minute, plus a possible final shutdown flush. Reconnects and accidental disconnects are not counted as joins or explicit exits; aborted matches are not counted as completions or in completed-match duration.
+The separately deployed Worker in `analytics-worker` accepts only authenticated, bounded aggregate counters. No name, chat, room code, password, reconnect key or player identifier is included. This is separate from website analytics and is off unless both server settings are configured. Successful new room joins (including hosts), explicit exits, successful match starts, completed matches, queue admissions, total queue wait milliseconds and total completed-match duration milliseconds are aggregated in memory and sent at most once per minute, plus a possible final shutdown flush. Reconnects and accidental disconnects are not counted as joins or explicit exits; aborted matches are not counted as completions or in completed-match duration.
 
 Before provisioning, verify your Cloudflare account plan, Worker and Analytics Engine quotas, abuse protections, consent obligations and spending controls. The documented free quotas are account-wide and may change; a Worker endpoint can still receive unwanted requests. Deploy `analytics-worker/wrangler.toml` to your own account using Cloudflare's Wrangler tooling and set a random 32–256-character URL-safe `MATCH_ANALYTICS_TOKEN` as a Worker secret. Set the same secret and the Worker's HTTPS `/ingest` URL in the Render server's private environment. Never place either secret in a `VITE_` variable, the repository, browser or chat. Remove both server settings to disable sending. Invalid configuration is logged and disables metrics without stopping the game.
 
@@ -153,7 +155,33 @@ FROM red_dragon_match_metrics
 WHERE timestamp >= NOW() - INTERVAL '1' DAY
 ```
 
-## GitHub Pages + Render
+## Production infrastructure
+
+The public browser frontend and the game server are separate services:
+
+```text
+Browser -- HTTPS --> Cloudflare DNS/proxy/cache --> GitHub Pages static site
+Browser -- WSS /ws, HTTPS /ask-josh --> red-dragon-server.onrender.com
+                                               --> Render Node service + SQLite disk
+```
+
+### Cloudflare: DNS, proxy and analytics
+
+`dragonisles.app` uses Cloudflare nameservers and its public site is proxied through Cloudflare. Manage the zone's DNS records, proxy status, TLS and cache rules in the [Cloudflare dashboard](https://dash.cloudflare.com/). DNS must continue to direct the custom domain to GitHub Pages; changing a record or disabling the proxy can affect HTTPS, caching and analytics. GitHub Pages must also retain `dragonisles.app` as its custom domain. Check the current records and GitHub's domain-verification instructions before changing either side; the domain registrar and DNS provider are not necessarily the same.
+
+The browser connects directly to the Render hostname for gameplay and Josh, rather than routing those endpoints through the Pages origin. DNS and cache changes for `dragonisles.app` therefore do not configure the Render service. Cloudflare Web Analytics and the separate edge-traffic dashboard are described in [Cloudflare Web Analytics](#cloudflare-web-analytics).
+
+### GitHub Pages: static frontend
+
+GitHub Pages serves the built HTML, JavaScript, styles and assets at [dragonisles.app](https://dragonisles.app/) with HTTPS enforced. It does not run the Node game server. The [Validate and deploy workflow](.github/workflows/deploy.yml) runs lint, unit tests, a build and browser-test shards; successful `main` pushes or manual workflow runs deploy the Pages artifact after validation. The build uses `PAGES_BASE=/` and injects `GAME_SERVER_URL` and, if configured, the public website analytics token from repository Actions variables.
+
+### Render: Linux game service
+
+The browser uses `wss://red-dragon-server.onrender.com/ws` for the authoritative Node.js simulation and the same host's HTTPS `/ask-josh` endpoint. The public [health check](https://red-dragon-server.onrender.com/healthz) is `/healthz`. The deployment blueprint is [render.yaml](render.yaml): it specifies one Node 22 web instance, `HOST=0.0.0.0`, a Perl syntax check during the build, `node server/index.js`, a 1 GB disk mounted at `/var/data`, and SQLite at `/var/data/matches.sqlite`. It sets automatic deployment off; verify the actual service's settings, plan, billing and deploy status in the [Render dashboard](https://dashboard.render.com/), since they can differ from the blueprint. `PORT` is supplied by the host.
+
+Configure `ALLOWED_ORIGINS` with the exact HTTPS frontend origin and keep server-side secrets in Render's environment settings. The persistent disk holds saved data and Josh's archive; it is not an independent backup. Run only one server instance against the SQLite disk, and follow [Backups and operations](#backups-and-operations) before restoring or migrating data. A server restart ends active matches as described in [Match capacity and reconnect](#match-capacity-and-reconnect).
+
+### Deployment and verification
 
 1. Publish the repository and enable GitHub Pages with **GitHub Actions** as its source.
 2. Provision the Render Node service described in [render.yaml](render.yaml), including its **paid persistent disk**. The blueprint does not itself authorize a purchase.
@@ -164,11 +192,26 @@ WHERE timestamp >= NOW() - INTERVAL '1' DAY
 
 Without a configured server, Pages is only a static frontend and cannot run multiplayer or AI practice. The interface displays this limitation explicitly. Render's normal filesystem is ephemeral; putting the database outside the disk mount loses saves on redeploy.
 
+### Cloudflare: asset caching
+
 The Cloudflare long-lived asset cache is intended only for successful, public responses under `/assets/`. That namespace is reserved for Vite's content-hashed output: do not add `client/public/assets` or emit unhashed files there. The build rejects both, and tests verify that changed script and asset contents receive new URLs. HTML, root-level public files, errors, requests with queries or credentials, and responses with private cache directives must not be eligible for the 30-day policy.
 
 Pages deployments retain retired hashed assets for 31 days after replacement. The deployment reads the published retention manifest and verifies its workflow-run identity against the latest successful Pages deployment, then checks each retained asset's SHA-256 before republishing it. Deployments fail rather than discard retention state if the manifest or assets are unavailable, inconsistent, or altered. The one-time bootstrap uses the Pages artifact from run `51881674343`, which must still be available and must match the live site; if it has expired, bootstrap requires an independently verified copy of that deployment. Manually deployed versions and sessions older than the retention window are not guaranteed. Verify the Cloudflare rules and live responses separately before enabling a long-lived policy.
 
-Cloudflare's request transforms first remove any incoming `x-dragon-cache-public` header and then set it only for qualifying public requests with untruncated headers. Keep those rules active and in that order: the cache response rules use the marker to distinguish public requests, while a separate cache rule bypasses requests with credentials, queries, truncated headers, or other methods. The unsafe-response rule adds `no-store`; the 30-day rule is limited to expected successful origin responses. Test both cache hits and bypasses after changing any rule. GitHub Pages still supplies an `Expires` date around ten minutes ahead; modern caches use the 30-day `Cache-Control` max-age in preference to that older header.
+Cloudflare's request transforms first remove any incoming `x-dragon-cache-public` header and then set it only for qualifying public requests with untruncated headers. Keep those rules active and in that order: the cache response rules use the marker to distinguish public requests, while a separate cache rule bypasses requests with credentials, queries, truncated headers, or other methods. The unsafe-response rule adds `no-store`; the 30-day rule is limited to expected successful origin responses. Test both cache hits and bypasses after changing any rule.
+
+The Pages origin supplies an `Expires` date roughly ten minutes after the origin response, which can already be in the past on a long-lived cache hit. Modern caches give the 30-day `Cache-Control: max-age=2592000, immutable` precedence over `Expires`; this does not fix that legacy header. HTML and root-level assets retain their separate, shorter origin policy. To inspect production, substitute a current hashed JavaScript filename from the homepage:
+
+```powershell
+curl.exe -sSI https://dragonisles.app/
+curl.exe -sSI "https://dragonisles.app/assets/<current-hashed-file>.js"
+curl.exe -sSI -H "Cookie: cache_test=1" "https://dragonisles.app/assets/<current-hashed-file>.js"
+curl.exe -sSI https://dragonisles.app/assets/nonexistent-cache-check.js
+```
+
+The public asset should show the 30-day policy and can show `cf-cache-status: HIT`; a credentialed request should bypass shared caching, and a missing asset should be `404` with `no-store`. Do not purge the entire zone to test a rule; use targeted URLs if a purge is necessary.
+
+### Search discovery
 
 The homepage has canonical, social sharing and structured-data metadata. The
 static `robots.txt` points crawlers to `sitemap.xml`, which lists the canonical
@@ -177,6 +220,8 @@ Google Search Console after verifying ownership. Cloudflare may serve managed
 robots directives instead of the origin file, so check the live response rather
 than assuming the sitemap directive is visible. Search indexing and placement
 are controlled by search engines and are not guaranteed.
+
+### Alternative frontend hosting
 
 Vercel is an optional frontend alternative, not required. Its current Functions support WebSockets, but duration limits and external-state coordination make it a poor drop-in replacement for this continuous single-instance simulation.
 
