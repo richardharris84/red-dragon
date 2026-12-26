@@ -28,7 +28,6 @@ jobs:
         env:
           PAGES_BASE: /
           VITE_SERVER_URL: ${{ vars.GAME_SERVER_URL }}
-          VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN: ${{ vars.CLOUDFLARE_WEB_ANALYTICS_TOKEN }}
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
