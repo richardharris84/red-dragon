@@ -67,14 +67,18 @@ test('damaged buildings show bounded, noninteractive fire and release it', async
       scene.setView(data);
       const building = data.entities.find(entity => entity.kind === 'keep' && entity.owner === data.you);
       scene.target.set(building.x, 3, building.z); scene.zoom = 28; scene.render();
-      window.fireTest = { scene, view: data, building, container };
+      const pixels = () => {
+        const gl = scene.renderer.getContext();
+        const values = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+        gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, values);
+        return values;
+      };
+      window.fireTest = { scene, view: data, building, container, pixels, before: pixels() };
       return { noFire: !scene.models.get(building.id).userData.fire, errors };
     }, view);
     expect(initial).toEqual({ noFire: true, errors: [] });
-    const canvas = page.locator('div[style*="z-index: 20"] canvas');
-    const before = await canvas.screenshot();
     const result = await page.evaluate(() => {
-      const { scene, view, building } = window.fireTest;
+      const { scene, view, building, pixels, before } = window.fireTest;
       const model = scene.models.get(building.id);
       const set = values => {
         const next = { ...building, ...values };
@@ -83,7 +87,10 @@ test('damaged buildings show bounded, noninteractive fire and release it', async
       };
       const fire = set({ hp: building.maxHp * 0.9 });
       scene.render();
-      const slight = { level: fire.level, visible: fire.group.visible, scale: fire.group.scale.y };
+      const slight = {
+        level: fire.level, visible: fire.group.visible, scale: fire.group.scale.y,
+        pixelsChanged: pixels().some((value, i) => value !== before[i]),
+      };
       scene.ray.set(scene.camera.position, scene.camera.getWorldDirection(scene.camera.position.clone()));
       const intersections = scene.ray.intersectObjects(fire.group.children, true).length;
       scene.render();
@@ -91,18 +98,16 @@ test('damaged buildings show bounded, noninteractive fire and release it', async
       window.fireTest.fire = fire;
       return { slight, stable, intersections };
     });
-    const slightlyDamaged = await canvas.screenshot({ path: test.info().outputPath('slightly-damaged-building.png') });
     const severe = await page.evaluate(() => {
-      const { scene, view, building } = window.fireTest;
+      const { scene, view, building, pixels, before } = window.fireTest;
       scene.setView({ ...view, entities: view.entities.map(entity =>
         entity.id === building.id ? { ...building, hp: building.maxHp * 0.2 } : entity) });
       scene.render();
       const fire = scene.models.get(building.id).userData.fire;
-      return { level: fire.level, scale: fire.group.scale.y };
+      return { level: fire.level, scale: fire.group.scale.y, pixelsChanged: pixels().some((value, i) => value !== before[i]) };
     });
-    const damaged = await canvas.screenshot({ path: test.info().outputPath('damaged-building.png') });
-    expect(slightlyDamaged.equals(before)).toBe(false);
-    expect(damaged.equals(before)).toBe(false);
+    expect(result.slight.pixelsChanged).toBe(true);
+    expect(severe.pixelsChanged).toBe(true);
     expect(result.slight.visible).toBe(true);
     expect(result.slight.level).toBeCloseTo(0.1);
     expect(severe.level).toBeGreaterThan(result.slight.level);
