@@ -18,6 +18,6 @@ export default defineConfig({
   },
   webServer: [
     { command: 'node server/index.js', url: 'http://127.0.0.1:3101/healthz', timeout: 30000, env: { PORT: '3101', HOST: '127.0.0.1', DATABASE_PATH: ':memory:', ALLOWED_ORIGINS: 'http://127.0.0.1:5178', MATCH_ANALYTICS_URL: '', MATCH_ANALYTICS_TOKEN: '' } },
-    { command: 'npm run dev -- --port 5178', url: 'http://127.0.0.1:5178', timeout: 30000, env: { VITE_SERVER_URL: 'ws://127.0.0.1:3101/ws', VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN: 'browser-test-token' } },
+    { command: 'npm run dev -- --port 5178', url: 'http://127.0.0.1:5178', timeout: 30000, env: { VITE_SERVER_URL: 'ws://127.0.0.1:3101/ws' } },
   ],
 });

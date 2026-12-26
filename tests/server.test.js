@@ -415,27 +415,21 @@ describe('durable authoritative sessions', () => {
     try {
       const app = await server({ matchMetrics });
       const { runtime } = await startSolo(app);
-      await matchMetrics.flush();
-      expect(matchMetrics.pending).toMatchObject({ joins: 1, starts: 1 });
+      await expect(matchMetrics.flush()).rejects.toThrow('network error');
+      const row = app.store.db.prepare('SELECT payload FROM match_metrics_outbox').get();
+      expect(JSON.parse(row.payload)).toMatchObject({ joins: 1, starts: 1 });
       app.service.tick();
       expect(runtime.data.game.tick).toBe(1);
       expect(runtime.fault).toBeNull();
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('delivery failed'));
-      fetcher.mockResolvedValue({ ok: true });
+      fetcher.mockResolvedValue({ status: 204 });
     } finally { log.mockRestore(); }
   });
-  it('logs invalid analytics configuration without preventing the server from starting', async () => {
+  it('refuses to start with invalid analytics configuration', async () => {
     vi.stubEnv('MATCH_ANALYTICS_URL', 'not-an-https-url');
     vi.stubEnv('MATCH_ANALYTICS_TOKEN', 'test-token-012345678901234567890123456789');
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const app = await startServer({ port: 0, database: ':memory:', autoTick: false });
-      apps.push(app);
-      expect(app.service.matchMetrics.enabled).toBe(false);
-      expect((await fetch(`http://127.0.0.1:${app.port}/healthz`)).status).toBe(200);
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('Match analytics disabled'));
-      expect(JSON.stringify(log.mock.calls)).not.toContain('test-token');
-    } finally { vi.unstubAllEnvs(); log.mockRestore(); }
+      await expect(startServer({ port: 0, database: ':memory:', autoTick: false })).rejects.toThrow(/HTTPS URL/);
+    } finally { vi.unstubAllEnvs(); }
   });
   it('lists persisted lobbies and verifies room passwords without exposing secrets', async () => {
     const app = await server();
@@ -579,7 +573,11 @@ describe('durable authoritative sessions', () => {
     expect(matchMetrics.record.mock.calls.every(([, value]) => value === undefined || typeof value === 'number')).toBe(true);
   });
   it('eliminates an exiting guest and cleans up when the last player disconnects', async () => {
-    const app = await server(), { host, session, runtime } = await room(app);
+    const matchMetrics = new MatchMetrics({
+      url: 'https://metrics.example.test/ingest', token: 'test-token-012345678901234567890123456789',
+      fetcher: async () => ({ status: 204 }),
+    });
+    const app = await server({ matchMetrics }), { host, session, runtime } = await room(app);
     const guest = await client(app);
     guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
     const credentials = await guest.wait(m => m.type === 'session');
@@ -599,6 +597,8 @@ describe('durable authoritative sessions', () => {
     host.socket.close(); await closed;
     expect(app.store.load(session.code)).toBeNull();
     expect(app.service.activeMatches()).toBe(0);
+    const payload = JSON.parse(app.store.db.prepare('SELECT payload FROM match_metrics_outbox').get().payload);
+    expect(payload).toMatchObject({ joins: 2, starts: 1, exits: 1 });
     expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM josh_messages').get().count).toBeGreaterThan(0);
   });
   it('queues at the one-match default, cancels on readiness changes, and releases capacity on completion', async () => {
@@ -693,6 +693,19 @@ describe('durable authoritative sessions', () => {
     await host.wait(m => m.type === 'state' && m.room.fault);
     app.store.save = save;
   });
+  it('rolls back room saves and deletions when recording an event fails', () => {
+    const store = new MatchStore(':memory:');
+    const service = new GameService(store, { autoTick: false, matchMetrics: { record: () => { throw new Error('outbox full'); } } });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const runtime = { data: { version: VERSION, code: 'AAAAAA' }, fault: null };
+      expect(service.save(runtime, [['joins']])).toBe(false);
+      expect(store.load('AAAAAA')).toBeNull();
+      store.save(runtime.data);
+      expect(() => service.endRoom(runtime, 'closed', [['exits']])).toThrow('outbox full');
+      expect(store.load('AAAAAA').code).toBe('AAAAAA');
+    } finally { service.close(); store.close(); log.mockRestore(); }
+  });
   it('bounds storage without deleting paused matches', () => {
     const store = new MatchStore(':memory:', 1);
     store.save({ version: VERSION, code: 'AAAAAA' });
@@ -713,7 +726,7 @@ describe('durable authoritative sessions', () => {
     db.prepare('INSERT INTO josh_messages VALUES (?, ?, ?, ?)').run('An old reply', 'old', 'dragon', 'old');
     db.close();
     const app = await server({ database: path, maxRooms: 2 });
-    expect(app.store.db.pragma('user_version', { simple: true })).toBe(2);
+    expect(app.store.db.pragma('user_version', { simple: true })).toBe(4);
     expect(app.store.db.prepare('SELECT COUNT(*) AS count FROM rooms').get().count).toBe(1);
     expect(app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get('BBBBBB').data).toBe(current);
     expect(app.store.loadJosh('An old reply')).toMatchObject({ word: 'old', art: 'dragon' });
