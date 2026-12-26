@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { VERSION, CELL } from '../shared/content.js';
 import { MAX_WORLD_SIZE } from '../shared/islands.js';
 const joshSeeds = JSON.parse(readFileSync(new URL('./josh-seeds.json', import.meta.url), 'utf8'));
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 4;
 
 export class RetiredMatchError extends Error {
   constructor() {
@@ -55,7 +55,7 @@ export class MatchStore {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = FULL');
     const version = this.db.pragma('user_version', { simple: true });
-    if (![0, 1, DATABASE_VERSION].includes(version)) {
+    if (![0, 1, 2, 3, DATABASE_VERSION].includes(version)) {
       this.db.close();
       throw new Error(`Unsupported database version ${version}; restore a compatible server or migrate the database.`);
     }
@@ -78,6 +78,14 @@ export class MatchStore {
         if (!this.db.pragma('table_info(rooms)').some(column => column.name === 'match_version'))
           throw new Error('Unrecognized rooms schema; the database was not changed.');
         this.db.exec('CREATE TABLE IF NOT EXISTS josh_messages (message TEXT PRIMARY KEY, word TEXT NOT NULL, art TEXT NOT NULL, created_at TEXT NOT NULL)');
+        if (version === 3) {
+          this.db.exec('ALTER TABLE match_metrics_outbox ADD COLUMN event_day TEXT; UPDATE match_metrics_outbox SET sealed = 1;');
+        }
+        this.db.exec(`CREATE TABLE IF NOT EXISTS match_metrics_outbox (
+          id TEXT PRIMARY KEY, payload TEXT NOT NULL, sealed INTEGER NOT NULL CHECK (sealed IN (0, 1)),
+          event_day TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS match_metrics_one_open ON match_metrics_outbox(sealed) WHERE sealed = 0;`);
         for (const reply of joshSeeds) this.saveJosh(reply);
         this.db.pragma(`user_version = ${DATABASE_VERSION}`);
       })();
@@ -88,6 +96,7 @@ export class MatchStore {
     this.maxRooms = maxRooms;
   }
   hasCapacity() { return this.db.prepare('SELECT COUNT(*) AS count FROM rooms WHERE match_version = ?').get(VERSION).count < this.maxRooms; }
+  transaction(fn) { return this.db.transaction(fn)(); }
   listLobbies() {
     return this.db.prepare(`SELECT code,
       COALESCE(json_extract(data, '$.roomName'), json_extract(data, '$.slots[0].name') || '''s room') AS name,
