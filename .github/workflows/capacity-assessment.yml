@@ -1,0 +1,40 @@
+name: Temporary isolated capacity assessment
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  capacity:
+    if: github.head_ref == 'analysis/active-match-capacity'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        computers: [1, 2]
+        scenario: [opening, economy, battle]
+    env:
+      COMPUTERS: ${{ matrix.computers }}
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare isolated dependencies
+        run: |
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" node:22-bookworm-slim npm ci --no-audit --no-fund
+      - name: Measure isolated workloads
+        run: |
+          set -u
+          set +e
+          for humans in 1 2 4 6 8; do
+            for repetition in 1 2; do
+              echo "CAPACITY_BEGIN humans=$humans computers=$COMPUTERS scenario=$SCENARIO repetition=$repetition"
+              timeout 150s docker run --rm --cpus 0.5 --memory 512m --memory-swap 512m --network none \
+                -v "$PWD:$PWD" -w "$PWD" node:22-bookworm-slim \
+                node scripts/capacity-check.js --seconds 12 --matches 1 --humans "$humans" \
+                  --computers "$COMPUTERS" --scenario "$SCENARIO"
+              status=$?
+              echo "CAPACITY_END humans=$humans computers=$COMPUTERS scenario=$SCENARIO repetition=$repetition exit=$status"
+            done
+          done
