@@ -117,11 +117,13 @@ describe('Josh and original cowsay', () => {
   });
 });
 describe('Josh client deadline', () => {
-  it('removes the keyword wrapper without changing the archived message', () => {
+  it('displays the question word when the advice does not already contain it', () => {
     const reply = { word: 'gold', message: 'About "gold": Protect your workers.' };
-    expect(displayJoshReply(reply)).toBe('Protect your workers.');
+    expect(displayJoshReply(reply)).toBe(reply.message);
     expect(reply.message).toBe('About "gold": Protect your workers.');
     expect(displayJoshReply({ word: 'gold', message: 'About "gold": Guard your gold.' })).toBe('Guard your gold.');
+    expect(displayJoshReply({ word: 'gold', message: 'About "gold": Golden armor shines.' })).toBe('About "gold": Golden armor shines.');
+    expect(displayJoshReply({ word: 'café', message: 'About "café": A CAFÉ is pleasant.' })).toBe('A CAFÉ is pleasant.');
   });
   it('uses the game server over HTTPS and surfaces rejected or incomplete replies', async () => {
     const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ word: 'gold', message: 'gold advice', art: 'gold dragon', adviceId: 1 })));
