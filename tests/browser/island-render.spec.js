@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createGame, snapshot } from '../../server/simulation.js';
 import { unpackFog } from '../../shared/fog.js';
+import { BUILDINGS } from '../../shared/content.js';
 
 test('renders an eight-human island snapshot and restores the intro terrain', async ({ page }) => {
   const slots = Array.from({ length: 24 }, (_, i) => ({
@@ -45,4 +46,125 @@ test('renders an eight-human island snapshot and restores the intro terrain', as
   expect(result.before.models).toBeGreaterThan(0);
   expect(result.reset).toEqual({ map: null, fogWidth: 48 });
   expect(errors).toEqual([]);
+});
+
+test('damaged buildings show bounded, noninteractive fire and release it', async ({ page }) => {
+    test.setTimeout(90000);
+    const slots = Array.from({ length: 3 }, (_, i) => ({
+      name: `Player ${i}`, controller: i ? 'ai' : 'human', hero: 'warden', team: i,
+    }));
+    const state = createGame(slots, 42);
+    const view = snapshot(state, 0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    const initial = await page.evaluate(async data => {
+      const { Battlefield } = await import('/scene.js');
+      const container = document.createElement('div');
+      Object.assign(container.style, { position: 'fixed', inset: '0', zIndex: '20' });
+      document.body.append(container);
+      const errors = [], scene = new Battlefield(container, error => errors.push(error), { quality: 'low' });
+      scene.renderer.setAnimationLoop(null);
+      scene.setView(data);
+      const building = data.entities.find(entity => entity.kind === 'keep' && entity.owner === data.you);
+      scene.target.set(building.x, 3, building.z); scene.zoom = 28; scene.render();
+      const pixels = () => {
+        const gl = scene.renderer.getContext();
+        const values = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+        gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, values);
+        return values;
+      };
+      window.fireTest = { scene, view: data, building, container, pixels, before: pixels() };
+      return { noFire: !scene.models.get(building.id).userData.fire, errors };
+    }, view);
+    expect(initial).toEqual({ noFire: true, errors: [] });
+    const result = await page.evaluate(() => {
+      const { scene, view, building, pixels, before } = window.fireTest;
+      const model = scene.models.get(building.id);
+      const set = values => {
+        const next = { ...building, ...values };
+        scene.setView({ ...view, entities: view.entities.map(entity => entity.id === building.id ? next : entity) });
+        return model.userData.fire;
+      };
+      const fire = set({ hp: building.maxHp * 0.9 });
+      scene.render();
+      const slight = {
+        level: fire.level, visible: fire.group.visible, scale: fire.group.scale.y,
+        pixelsChanged: pixels().some((value, i) => value !== before[i]),
+      };
+      scene.ray.set(scene.camera.position, scene.camera.getWorldDirection(scene.camera.position.clone()));
+      const intersections = scene.ray.intersectObjects(fire.group.children, true).length;
+      scene.render();
+      const stable = fire.group.scale.y === slight.scale;
+      window.fireTest.fire = fire;
+      return { slight, stable, intersections };
+    });
+    const severe = await page.evaluate(() => {
+      const { scene, view, building, pixels, before } = window.fireTest;
+      scene.setView({ ...view, entities: view.entities.map(entity =>
+        entity.id === building.id ? { ...building, hp: building.maxHp * 0.2 } : entity) });
+      scene.render();
+      const fire = scene.models.get(building.id).userData.fire;
+      return { level: fire.level, scale: fire.group.scale.y, pixelsChanged: pixels().some((value, i) => value !== before[i]) };
+    });
+    expect(result.slight.pixelsChanged).toBe(true);
+    expect(severe.pixelsChanged).toBe(true);
+    expect(result.slight.visible).toBe(true);
+    expect(result.slight.level).toBeCloseTo(0.1);
+    expect(severe.level).toBeGreaterThan(result.slight.level);
+    expect(severe.scale).toBeGreaterThan(result.slight.scale);
+    expect(result.stable).toBe(true);
+    expect(result.intersections).toBe(0);
+
+    const performance = await page.evaluate(() => {
+      const { scene, view, building } = window.fireTest;
+      const sites = Array.from({ length: 20 }, (_, i) => ({
+        ...building, id: 100000 + i, x: building.x + (i % 5 - 2) * 2, z: building.z + (Math.floor(i / 5) - 2) * 2,
+      }));
+      const measure = hp => {
+        scene.setView({ ...view, entities: [...view.entities, ...sites.map(site => ({ ...site, hp }))] });
+        scene.render();
+        const calls = scene.renderer.info.render.calls, start = performance.now();
+        for (let i = 0; i < 10; i++) scene.render();
+        return { calls, averageMs: (performance.now() - start) / 10 };
+      };
+      return { intact: measure(building.maxHp), burning: measure(building.maxHp * 0.2) };
+    });
+    console.log('Low-graphics 20-building fire sample:', performance);
+    expect(performance.burning.calls - performance.intact.calls).toBeGreaterThan(0);
+    expect(performance.burning.calls - performance.intact.calls).toBeLessThanOrEqual(40);
+
+    const lifecycle = await page.evaluate(duration => {
+      const { scene, view, building, fire, container } = window.fireTest;
+      const set = values => scene.setView({ ...view, entities: view.entities.map(entity =>
+        entity.id === building.id ? { ...building, ...values } : entity) });
+      set({ hp: building.maxHp });
+      const healed = !fire.group.visible;
+      set({ hp: building.maxHp * 0.2, remembered: true });
+      const fogged = !fire.group.visible;
+      const construction = duration / 2, expected = building.maxHp * (1 - 0.9 * construction / duration);
+      set({ hp: expected, construction });
+      const undamagedSite = !fire.group.visible;
+      set({ hp: expected - 1, construction });
+      const damagedSite = fire.group.visible;
+      let disposed = 0;
+      fire.group.children.forEach(flame => flame.addEventListener('dispose', () => disposed++));
+      scene.setView({ ...view, entities: view.entities.filter(entity => entity.id !== building.id) });
+      const removed = !scene.models.has(building.id) && fire.group.parent === null;
+      set({ hp: building.maxHp * 0.2 });
+      const oldFire = scene.models.get(building.id).userData.fire;
+      let replacedDisposed = 0;
+      oldFire.group.children.forEach(flame => flame.addEventListener('dispose', () => replacedDisposed++));
+      set({ kind: 'tower', hp: building.maxHp * 0.2 });
+      const newFire = scene.models.get(building.id).userData.fire;
+      let resetDisposed = 0;
+      newFire.group.children.forEach(flame => flame.addEventListener('dispose', () => resetDisposed++));
+      scene.reset();
+      scene.renderer.dispose(); container.remove();
+      delete window.fireTest;
+      return { healed, fogged, undamagedSite, damagedSite, removed, disposed, replacedDisposed, resetDisposed };
+    }, BUILDINGS.keep.time);
+    expect(lifecycle).toEqual({
+      healed: true, fogged: true, undamagedSite: true, damagedSite: true,
+      removed: true, disposed: 2, replacedDisposed: 2, resetDisposed: 2,
+    });
 });

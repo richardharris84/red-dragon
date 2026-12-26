@@ -460,6 +460,60 @@ test('requires a new commander name, remembers it, and offers GitHub issue repor
   await expect(page.locator('#menu-report-issue')).toHaveAttribute('href', 'https://github.com/richardharris84/red-dragon/issues/new');
   expect(errors).toEqual([]);
 });
+test('tablet shortcuts stay at the top and keep Army and Workers accessible', async ({ browser }) => {
+  test.setTimeout(90000);
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage(), errors = watchErrors(page);
+  const controls = page.locator('#touch-controls');
+  await createSolo(page, 'ffa', false, async () => { await expect(controls).toBeHidden(); });
+  const assertControls = async () => {
+    const layout = await controls.evaluate(bar => {
+      const world = document.querySelector('#world').getBoundingClientRect();
+      const box = bar.getBoundingClientRect();
+      const buttons = ['army', 'workers'].map(name => {
+        const button = bar.querySelector(`[data-quick="${name}"]`), rect = button.getBoundingClientRect();
+        return { width: rect.width, height: rect.height, visible: rect.left >= box.left && rect.right <= box.right &&
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === button };
+      });
+      return { top: box.top, worldTop: world.top, buttons };
+    });
+    expect(layout.top).toBeGreaterThanOrEqual(layout.worldTop);
+    expect(layout.top - layout.worldTop).toBeLessThanOrEqual(10);
+    expect(layout.buttons.every(button => button.visible && button.width >= 44 && button.height >= 44)).toBe(true);
+  };
+  await assertControls();
+  await controls.locator('[data-quick="workers"]').tap();
+  await expect(page.locator('#selection-summary h3')).toContainText('Peasant');
+  const expectedWorkers = await page.evaluate(() => window.redDragon.state.entities
+    .filter(entity => entity.owner === window.redDragon.state.you && entity.type === 'unit' && entity.kind === 'worker')
+    .map(entity => String(entity.id)));
+  await expect.poll(() => page.locator('#selection-list [data-select]').evaluateAll(buttons => buttons.map(button => button.dataset.select))).toEqual(expectedWorkers);
+  await panToNearestGold(page);
+  await assertControls();
+  await controls.locator('#touch-controls-scroll').evaluate(element => { element.scrollLeft = element.scrollWidth; });
+  await assertControls();
+  await controls.locator('[data-quick="cancel"]').tap();
+  await page.locator('#menu-button').tap();
+  await expect(page.locator('#menu')).toBeVisible();
+  await page.locator('#close-menu').tap();
+  await page.evaluate(() => document.body.classList.add('show-outcome'));
+  await expect(controls).toBeHidden();
+  await page.evaluate(() => document.body.classList.remove('show-outcome'));
+  await page.locator('#hud-collapse').tap();
+  await assertControls();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await assertControls();
+  await controls.locator('[data-quick="army"]').tap();
+  const expectedArmy = await page.evaluate(() => window.redDragon.state.entities
+    .filter(entity => entity.owner === window.redDragon.state.you && entity.type === 'unit' && entity.kind !== 'worker')
+    .map(entity => String(entity.id)));
+  expect(expectedArmy.length).toBeGreaterThan(0);
+  await expect.poll(() => page.locator('#selection-list [data-select]').evaluateAll(buttons => buttons.map(button => button.dataset.select))).toEqual(expectedArmy);
+  await page.screenshot({ path: test.info().outputPath('tablet-landscape.png') });
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test('portrait touch selection, commands, minimap and landscape parity', async ({ browser }) => {
   test.setTimeout(90000);
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });

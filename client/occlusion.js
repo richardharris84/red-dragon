@@ -16,7 +16,7 @@ function setFaded(model, faded) {
   }
   const saved = [];
   model.traverse(mesh => {
-    if (!mesh.isMesh || mesh === model.userData.ring || mesh.parent === model.userData.health?.parent) return;
+    if (!mesh.isMesh || mesh.userData.decorative || mesh === model.userData.ring || mesh.parent === model.userData.health?.parent) return;
     const original = mesh.material;
     const copies = (Array.isArray(original) ? original : [original]).map(material => {
       const copy = material.clone();
