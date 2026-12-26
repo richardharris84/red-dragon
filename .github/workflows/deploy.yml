@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: red-dragon-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   validate:
@@ -29,10 +29,12 @@ jobs:
           PAGES_BASE: /
           VITE_SERVER_URL: ${{ vars.GAME_SERVER_URL }}
           VITE_CLOUDFLARE_WEB_ANALYTICS_TOKEN: ${{ vars.CLOUDFLARE_WEB_ANALYTICS_TOKEN }}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
+          name: site-build
           path: dist
+          retention-days: 1
   browser:
     runs-on: ubuntu-latest
     strategy:
@@ -59,13 +61,35 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: [validate, browser]
     runs-on: ubuntu-latest
+    concurrency:
+      group: red-dragon-pages-deployment
+      cancel-in-progress: false
     permissions:
+      actions: read
+      deployments: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-build
+          path: dist
+      - name: Retain previously deployed assets
+        run: node scripts/retain-page-assets.js
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
       - name: Deploy GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify published retention manifest
+        run: node scripts/retain-page-assets.js --verify
