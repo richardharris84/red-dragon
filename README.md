@@ -6,6 +6,30 @@ An original, browser-based island RTS built with JavaScript and Three.js. Comman
 
 **Development build:** the game is being playtested, not presented as a finished AAA production. Mobile browser emulation does not certify performance on a physical phone.
 
+## Contents
+
+- [Play locally](#play-locally)
+- [Modes and controls](#modes-and-controls)
+  - [Desktop](#desktop)
+  - [Mobile / touch](#mobile--touch)
+- [Heroes and objectives](#heroes-and-objectives)
+- [Ask Josh the Dragon](#ask-josh-the-dragon)
+- [Match capacity and reconnect](#match-capacity-and-reconnect)
+- [Configuration](#configuration)
+  - [Cloudflare Web Analytics](#cloudflare-web-analytics)
+  - [Optional aggregate match analytics](#optional-aggregate-match-analytics)
+- [Production infrastructure](#production-infrastructure)
+  - [Cloudflare: DNS, proxy and analytics](#cloudflare-dns-proxy-and-analytics)
+  - [GitHub Pages: static frontend](#github-pages-static-frontend)
+  - [Render: Linux game service](#render-linux-game-service)
+  - [Deployment and verification](#deployment-and-verification)
+  - [Cloudflare: asset caching](#cloudflare-asset-caching)
+  - [Search discovery](#search-discovery)
+  - [Alternative frontend hosting](#alternative-frontend-hosting)
+  - [Backups and operations](#backups-and-operations)
+- [Validation](#validation)
+- [Original work and references](#original-work-and-references)
+
 ## Play locally
 
 Use Node.js 22 LTS (Node 20.19+ also runs the current development build).
@@ -101,6 +125,8 @@ The unmodified cowsay 3.03 script, dragon cowfile and GPLv3 license are included
 The Node server owns the simulation. Clients never calculate authoritative damage, economy, item ownership or movement, and do not receive hidden live enemy state.
 
 At most one match runs at once; additional ready rooms wait in a FIFO queue of up to 32 rooms. The host can cancel the wait, and roster or readiness changes cancel it automatically. Wait times are not guaranteed. This precaution is not a capacity or cost guarantee.
+
+The configured maximum is **eight human players in one active match**, with one or two computers per human; it is not a verified safe production capacity. At assessment time the Render service was limited to 0.5 CPU and 512 MiB of memory. In an isolated Linux test with the same limits, repeated one-human workloads did not consistently maintain at least 95% of the 20 Hz simulation target in every complete five-second window: one 1:1 economy run reached 92%, and both 1:2 battle runs reached 94% in a window. Some higher-load battle runs lacked observed combat or disconnected. The simulated clients shared the server's CPU, and the test hardware, virtualization and synthetic fixtures differed from production. These short tests do not establish a safe player count or predict real-match performance. See the [benchmark results and methods](https://github.com/richardharris84/red-dragon/pull/27) and [isolated test instructions](#backups-and-operations).
 
 Clients and servers negotiate compact fog-of-war snapshots when both support them; older clients retain the original encoding. WebSocket compression is also negotiated when supported, trading CPU work for less network traffic. Neither measure guarantees bandwidth costs or a safe capacity limit.
 
