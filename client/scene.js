@@ -8,6 +8,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surfaceHeight } from './terrain.js';
 import { updateBuildingOcclusion, releaseBuildingOcclusion } from './occlusion.js';
+import { updateBuildingFire, animateBuildingFire, releaseBuildingFire } from './building-fire.js';
 import { mapLand } from '../shared/islands.js';
 
 export const OPENING_DURATION_MS = 10000;
@@ -603,7 +604,7 @@ export class Battlefield {
     }
     const ids = new Set(view.entities.map(e => e.id));
     for (const [id, model] of this.models) if (!ids.has(id)) {
-      releaseBuildingOcclusion(model); releaseCharacter(model); model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
+      releaseBuildingOcclusion(model); releaseBuildingFire(model); releaseCharacter(model); model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
     }
     for (const e of view.entities) {
       let model = this.models.get(e.id);
@@ -614,7 +615,7 @@ export class Battlefield {
         model = makeEntity(e, this.onError, species);
         model.position.copy(previous.position); model.rotation.copy(previous.rotation);
         model.userData.entity = previous.userData.entity;
-        releaseBuildingOcclusion(previous); releaseCharacter(previous); previous.userData.ring?.material.dispose();
+        releaseBuildingOcclusion(previous); releaseBuildingFire(previous); releaseCharacter(previous); previous.userData.ring?.material.dispose();
         this.entityRoot.remove(previous); this.models.set(e.id, model); this.entityRoot.add(model);
       }
       if (!model) {
@@ -630,7 +631,10 @@ export class Battlefield {
       model.userData.destination = { x: e.x, z: e.z };
       if (model.userData.ring) model.userData.ring.visible = this.selected.has(e.id);
       if (model.userData.health) model.userData.health.scale.x = Math.max(0, e.hp / e.maxHp);
-      if (e.type === 'building') model.scale.y = e.construction ? Math.max(0.2, 1 - e.construction / BUILDINGS[e.kind].time) : 1;
+      if (e.type === 'building') {
+        model.scale.y = e.construction ? Math.max(0.2, 1 - e.construction / BUILDINGS[e.kind].time) : 1;
+        updateBuildingFire(model, e);
+      }
       model.visible = !e.remembered || e.type === 'building';
     }
     const lootIds = new Set(view.items.map(item => item.id));
@@ -720,7 +724,7 @@ export class Battlefield {
     if (before && after) { this.target.x += before.x - after.x; this.target.z += before.z - after.z; }
   }
   reset() {
-    for (const model of this.models.values()) { releaseBuildingOcclusion(model); releaseCharacter(model); model.userData.ring?.material.dispose(); }
+    for (const model of this.models.values()) { releaseBuildingOcclusion(model); releaseBuildingFire(model); releaseCharacter(model); model.userData.ring?.material.dispose(); }
     this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
     if (this.map) this.replaceTerrain(null, null);
     this.celebrating = false;
@@ -810,6 +814,7 @@ export class Battlefield {
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     for (const [id, model] of this.models) {
       const e = model.userData.entity, dest = model.userData.destination;
+      if (e?.type === 'building') animateBuildingFire(model, time, this.reducedMotion.matches);
       if (!model.userData.rig && !model.userData.creature) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
       if (dest) {
         const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
