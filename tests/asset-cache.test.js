@@ -11,10 +11,14 @@ import config, { protectCachedAssets } from '../vite.config.js';
 const errorContext = { error(message) { throw new Error(message); } };
 
 describe('long-lived asset cache safety', () => {
-  it('keeps the hashed favicon source identical to the legacy favicon', async () => {
-    const source = await readFile(new URL('../client/favicon-source.ico', import.meta.url));
+  it('uses the 32-pixel image from the legacy favicon as the hashed favicon', async () => {
+    const source = await readFile(new URL('../client/favicon-source.png', import.meta.url));
     const legacy = await readFile(new URL('../client/public/favicon.ico', import.meta.url));
-    expect(source).toEqual(legacy);
+    const entries = Array.from({ length: legacy.readUInt16LE(4) }, (_, index) => 6 + index * 16);
+    const entry = entries.find(offset => legacy[offset] === 32 && legacy[offset + 1] === 32);
+    expect(entry).toBeDefined();
+    const offset = legacy.readUInt32LE(entry + 12);
+    expect(source).toEqual(legacy.subarray(offset, offset + legacy.readUInt32LE(entry + 8)));
   });
 
   it('rejects public files or unhashed output in the cached namespace', () => {
