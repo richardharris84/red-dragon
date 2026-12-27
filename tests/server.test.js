@@ -72,7 +72,7 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
-  it('expires only lobbies empty for a continuous 24 hours', async () => {
+  it('expires only lobbies empty for a continuous 15 minutes', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 0, 1));
     const store = new MatchStore(':memory:');
@@ -84,7 +84,7 @@ describe('durable authoritative sessions', () => {
       return peer;
     };
     const send = (peer, message) => service.receive(peer, JSON.stringify(message));
-    const day = 24 * 60 * 60 * 1000;
+    const windowMs = 15 * 60 * 1000;
     try {
       const host = socket();
       await send(host, { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' });
@@ -92,26 +92,29 @@ describe('durable authoritative sessions', () => {
       const guest = socket();
       await send(guest, { type: 'join', code: credentials.code, name: 'Guest', hero: 'mage' });
       service.disconnect(host);
-      vi.setSystemTime(Date.now() + day * 2);
+      vi.setSystemTime(Date.now() + windowMs * 2);
       service.expireLobbies();
       expect(store.exists(credentials.code)).toBe(true);
 
       service.disconnect(guest);
       const disconnected = Date.now();
-      vi.setSystemTime(disconnected + day - 1);
-      service.expireLobbies();
+      vi.setSystemTime(disconnected + windowMs - 1);
+      const browser = socket();
+      await send(browser, { type: 'list' });
       expect(store.exists(credentials.code)).toBe(true);
       const returning = socket();
       await send(returning, { type: 'resume', code: credentials.code, token: credentials.token });
-      vi.setSystemTime(disconnected + day * 2);
+      vi.setSystemTime(disconnected + windowMs * 2);
       service.expireLobbies();
       expect(store.exists(credentials.code)).toBe(true);
 
       service.disconnect(returning);
       const lastDisconnect = Date.now();
-      vi.setSystemTime(lastDisconnect + day);
-      service.expireLobbies();
+      vi.setSystemTime(lastDisconnect + windowMs);
+      await send(browser, { type: 'list' });
       expect(store.exists(credentials.code)).toBe(false);
+      const listing = browser.send.mock.calls.map(([value]) => JSON.parse(value)).filter(value => value.type === 'rooms').at(-1);
+      expect(listing.rooms.some(room => room.code === credentials.code)).toBe(false);
     } finally { service.close(); store.close(); vi.useRealTimers(); }
   });
 
@@ -119,7 +122,7 @@ describe('durable authoritative sessions', () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 0, 1));
     const store = new MatchStore(':memory:');
-    const day = 24 * 60 * 60 * 1000;
+    const windowMs = 15 * 60 * 1000;
     let service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
     const socket = () => {
       const peer = new EventEmitter();
@@ -135,15 +138,15 @@ describe('durable authoritative sessions', () => {
       service.disconnect(empty);
       const disconnected = Date.now();
       service.close();
-      vi.setSystemTime(disconnected + day - 1);
+      vi.setSystemTime(disconnected + windowMs - 1);
       service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
       expect(store.load(emptyCode).emptySince).toBe(disconnected);
       expect(store.load(connectedCode).emptySince).toBe(Date.now());
-      vi.setSystemTime(disconnected + day);
+      vi.setSystemTime(disconnected + windowMs);
       service.expireLobbies();
       expect(store.exists(emptyCode)).toBe(false);
       expect(store.exists(connectedCode)).toBe(true);
-      vi.setSystemTime(disconnected + day * 2 - 1);
+      vi.setSystemTime(disconnected + windowMs * 2 - 1);
       service.expireLobbies();
       expect(store.exists(connectedCode)).toBe(false);
     } finally { service.close(); store.close(); vi.useRealTimers(); }
@@ -154,7 +157,7 @@ describe('durable authoritative sessions', () => {
     vi.setSystemTime(Date.UTC(2026, 0, 2));
     const store = new MatchStore(':memory:');
     const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
-    const old = Date.now() - 24 * 60 * 60 * 1000;
+    const old = Date.now() - 15 * 60 * 1000;
     try {
       const lobby = code => ({ version: VERSION, code, status: 'lobby', game: null, emptySince: old });
       store.save(lobby('EMPTY'));

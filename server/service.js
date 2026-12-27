@@ -16,7 +16,7 @@ const refuse = (socket, message, code) => send(socket, { type: 'error', message,
 const nameMatcher = new RegExpMatcher({ ...englishDataset.build(), ...englishRecommendedTransformers });
 const hasProfanity = name => nameMatcher.hasMatch(name) || nameMatcher.hasMatch(name.replace(/[\s._-]+/g, ''));
 const COUNTDOWN_MS = 60_000;
-const EMPTY_LOBBY_TTL_MS = 24 * 60 * 60 * 1000;
+const EMPTY_LOBBY_TTL_MS = 15 * 60 * 1000;
 
 export class GameService {
   constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics } = {}) {
@@ -340,6 +340,7 @@ export class GameService {
       refuse(socket, 'Commander and war room names must not contain profanity.', 'INVALID_NAME'); return;
     }
     try {
+      if (['list', 'create', 'join', 'resume'].includes(message.type)) this.expireLobbies();
       if (message.type === 'list') { send(socket, { type: 'rooms', rooms: this.store.listLobbies() }); return; }
       if (['create', 'join', 'resume'].includes(message.type)) {
         if (session.code) { refuse(socket, 'Already in a room. Leave before changing rooms.'); return; }
