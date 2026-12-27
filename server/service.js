@@ -52,20 +52,42 @@ export class GameService {
     if (!this.capacityMetrics) return;
     this.stepSamples.push(durationMs);
   }
+  finishTickRate() {
+    const window = this.tickRateWindow;
+    if (!window) return;
+    const elapsedMs = window.last - window.first;
+    console.info('Capacity tick summary:', JSON.stringify({
+      ticks: window.totalTicks, elapsedMs,
+      overallTickRatio: elapsedMs > 0 ? (window.totalTicks - 1) / (elapsedMs / (STEP * 1000)) : null,
+      completeWindows: window.completeWindows,
+      minimumWindowRatio: window.minTicks === null ? null : window.minTicks / (5 / STEP),
+      belowTargetWindows: window.belowTargetWindows,
+    }));
+    this.tickRateWindow = null;
+  }
   recordTickRate(game, now) {
     if (!this.capacityMetrics) return;
-    if (!game) { this.tickRateWindow = null; return; }
-    if (!this.tickRateWindow || this.tickRateWindow.game !== game)
-      this.tickRateWindow = { game, start: now, ticks: 0 };
+    if (!game || this.tickRateWindow?.game !== game) this.finishTickRate();
+    if (!game) return;
+    if (!this.tickRateWindow) this.tickRateWindow = {
+      game, start: now, first: now, last: now, ticks: 0, totalTicks: 0,
+      completeWindows: 0, belowTargetWindows: 0, minTicks: null,
+    };
     const window = this.tickRateWindow;
     while (now >= window.start + 5000) {
+      const ratio = window.ticks / (5 / STEP);
       console.info('Capacity tick window:', JSON.stringify({
-        durationMs: 5000, ticks: window.ticks, tickRatio: window.ticks / (5 / STEP),
+        durationMs: 5000, ticks: window.ticks, tickRatio: ratio,
       }));
+      window.completeWindows++;
+      if (ratio < 0.95) window.belowTargetWindows++;
+      window.minTicks = window.minTicks === null ? window.ticks : Math.min(window.minTicks, window.ticks);
       window.start += 5000;
       window.ticks = 0;
     }
     window.ticks++;
+    window.totalTicks++;
+    window.last = now;
   }
   recordTickMetric(durationMs) {
     if (!this.capacityMetrics) return;

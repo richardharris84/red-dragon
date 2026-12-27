@@ -589,12 +589,15 @@ describe('durable authoritative sessions', () => {
       app.service.recordTickRate(game, 15_000);
       expect(log.mock.calls.slice(1).map(call => JSON.parse(call[1]).ticks)).toEqual([1, 0]);
       app.service.recordTickRate(null, 15_050);
+      expect(JSON.parse(log.mock.calls[3][1])).toMatchObject({
+        ticks: 102, elapsedMs: 15_000, completeWindows: 3, minimumWindowRatio: 0, belowTargetWindows: 2,
+      });
       app.service.recordTickRate(game, 20_000);
       app.service.recordTickRate({}, 25_000);
-      expect(log).toHaveBeenCalledTimes(3);
+      expect(log).toHaveBeenCalledTimes(5);
       app.service.capacityMetrics = false;
       app.service.recordTickRate(game, 30_000);
-      expect(log).toHaveBeenCalledTimes(3);
+      expect(log).toHaveBeenCalledTimes(5);
     } finally { log.mockRestore(); }
   });
   it('continues a match if aggregate analytics delivery fails', async () => {
