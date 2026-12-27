@@ -2,7 +2,7 @@ export function displayJoshReply(reply) {
   const prefix = `About "${reply.word}": `;
   const advice = reply.message.startsWith(prefix) ? reply.message.slice(prefix.length) : reply.message;
   const words = advice.match(/[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*/gu) || [];
-  return words.some(word => word.toLowerCase() === reply.word.toLowerCase()) ? advice : reply.message;
+  return words.some(word => word.toLowerCase() === reply.word.toLowerCase()) ? advice : `Here's a thought on ${reply.word}: ${advice}`;
 }
 
 export async function askJosh(server, question, signal, seen = []) {
