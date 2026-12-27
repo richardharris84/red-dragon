@@ -172,13 +172,13 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 
 ### Cloudflare Web Analytics
 
-Cloudflare Web Analytics automatic setup is disabled for the production hostname. The app does not load its browser beacon; earlier app-level analytics preferences remain in browser storage but do not enable Cloudflare Web Analytics. The **Privacy & analytics** dialog describes the disabled state. If automatic setup is re-enabled in Cloudflare, update the disclosure and recheck the deployed response before release.
+Cloudflare Web Analytics automatic setup can inject a browser beacon on the production hostname. The **Privacy & analytics** dialog discloses this collection; earlier app-level analytics preferences do not control Cloudflare's automatic setup. Before enabling automatic setup, deploy the disclosure, review applicable privacy and consent requirements, and verify the live response. Check the Cloudflare dashboard for the current setting.
 
-Two entries named `dragonisles.app` exist in the [Web Analytics site list](https://dash.cloudflare.com/?to=/:account/web-analytics). Select **Automatic setup** for the current production site; the separate **JS Snippet installation** entry contains older, independently collected measurements. Do not combine their counts as if they were deduplicated, or delete either entry without considering its historical data. The old repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` is no longer used.
+Two entries named `dragonisles.app` exist in the [Web Analytics site list](https://dash.cloudflare.com/?to=/:account/web-analytics). Use **Automatic setup** for the current production site; the separate **JS Snippet installation** entry contains older, independently collected measurements. Do not combine their counts as if they were deduplicated, or delete either entry without considering its historical data. The old repository Actions variable `CLOUDFLARE_WEB_ANALYTICS_TOKEN` is no longer used.
 
-Historical Web Analytics browser-beacon measurements may remain available in Cloudflare; they are not current measurements after automatic setup is disabled. Cloudflare's zone/edge analytics counts traffic observed at the proxy, potentially including bots, and is not equivalent to unique human visitors. A page view is not a unique player, and unrecorded past traffic cannot be recovered.
+Web Analytics browser-beacon measurements are collected only while the beacon is enabled and loads successfully. Cloudflare's zone/edge analytics counts traffic observed at the proxy, potentially including bots, and is not equivalent to unique human visitors. A page view is not a unique player, and unrecorded past traffic cannot be recovered.
 
-If considering re-enabling the beacon, review Cloudflare's documented data flow, the applicable privacy notice and consent requirements first. See [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) and its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/). The separate aggregate match analytics service does not use the website beacon.
+See [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) and its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/) for the data flow. The separate aggregate match analytics service does not use the website beacon.
 
 ### Optional aggregate match analytics
 
