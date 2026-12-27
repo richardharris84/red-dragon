@@ -228,6 +228,8 @@ curl.exe -sSI https://dragonisles.app/assets/nonexistent-cache-check.js
 
 The public asset should show the 30-day policy and can show `cf-cache-status: HIT`; a credentialed request should bypass shared caching, and a missing asset should be `404` with `no-store`. Do not purge the entire zone to test a rule; use targeted URLs if a purge is necessary.
 
+`asset-expiry-worker` is an experimental, unrouted prototype for correcting `Expires` on eligible hashed assets. A staging test and a temporary favicon-only production route verified rewriting on a cache hit; cache misses and broader routing have not been validated. Conditional `304` responses are passed through unchanged. Do not deploy a production route until those cases, existing cache safeguards, fail-open behavior and the account-wide Worker quota shared with gameplay analytics have been reviewed and verified.
+
 ### Search discovery
 
 The homepage has canonical, social sharing and structured-data metadata. The
