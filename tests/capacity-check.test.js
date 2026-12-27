@@ -9,7 +9,7 @@ it('runs isolated socket clients and checkpoints, then removes its scratch datab
   const scratchDir = await mkdtemp(join(tmpdir(), 'red-dragon-capacity-test-'));
   try {
     const result = await runCapacityCheck({ durationMs: 1000, matchCount: 1, humansPerMatch: 2, scratchDir });
-    expect(result).toMatchObject({ matchCount: 1, humansPerMatch: 2, participantsPerMatch: 6, clients: 2 });
+    expect(result).toMatchObject({ matchCount: 1, humansPerMatch: 2, humansByMatch: [2], participantsPerMatch: 6, participantsByMatch: [6], clients: 2 });
     expect(result.tickSamples).toBeGreaterThan(0);
     expect(result.simulationSamples).toBeGreaterThan(0);
     expect(result.checkpoints).toBeGreaterThan(0);
@@ -30,13 +30,21 @@ it('rejects invalid capacity-check limits before starting a server', async () =>
   await expect(runCapacityCheck({ matchCount: 3 })).rejects.toThrow('Match count');
   await expect(runCapacityCheck({ humansPerMatch: 0 })).rejects.toThrow('Human count');
   await expect(runCapacityCheck({ humansPerMatch: 9 })).rejects.toThrow('Human count');
+  await expect(runCapacityCheck({ matchCount: 1, secondMatchHumans: 1 })).rejects.toThrow('Second match human count');
+  await expect(runCapacityCheck({ secondMatchHumans: 0 })).rejects.toThrow('Second match human count');
   await expect(runCapacityCheck({ computersPerHuman: 3 })).rejects.toThrow('Computer ratio');
   await expect(runCapacityCheck({ scenario: 'unknown' })).rejects.toThrow('scenario');
   expect(parseCapacityOptions(['--matches', '1', '--humans', '2'])).toMatchObject({ matchCount: 1, humansPerMatch: 2 });
+  expect(parseCapacityOptions(['--matches', '2', '--humans', '8', '--second-humans', '1'])).toMatchObject({ humansPerMatch: 8, secondMatchHumans: 1 });
   expect(parseCapacityOptions(['--computers', '1', '--scenario', 'battle'])).toMatchObject({ computersPerHuman: 1, scenario: 'battle' });
   expect(() => parseCapacityOptions(['--matches', '1', '--matches', '2'])).toThrow('Usage');
   expect(() => parseCapacityOptions(['--matches'])).toThrow('Usage');
 });
+
+it('runs concurrent matches with different human counts', async () => {
+  const result = await runCapacityCheck({ durationMs: 1000, matchCount: 2, humansPerMatch: 2, secondMatchHumans: 1, computersPerHuman: 2 });
+  expect(result).toMatchObject({ matchCount: 2, humansPerMatch: null, humansByMatch: [2, 1], participantsPerMatch: null, participantsByMatch: [6, 3], clients: 3 });
+}, 60_000);
 
 it.each([
   { computersPerHuman: 1, scenario: 'economy', participants: 4, minimumCommands: 2 },
