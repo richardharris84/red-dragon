@@ -6,6 +6,30 @@ An original, browser-based island RTS built with JavaScript and Three.js. Comman
 
 **Development build:** the game is being playtested, not presented as a finished AAA production. Mobile browser emulation does not certify performance on a physical phone.
 
+## Contents
+
+- [Play locally](#play-locally)
+- [Modes and controls](#modes-and-controls)
+  - [Desktop](#desktop)
+  - [Mobile / touch](#mobile--touch)
+- [Heroes and objectives](#heroes-and-objectives)
+- [Ask Josh the Dragon](#ask-josh-the-dragon)
+- [Match capacity and reconnect](#match-capacity-and-reconnect)
+- [Configuration](#configuration)
+  - [Cloudflare Web Analytics](#cloudflare-web-analytics)
+  - [Optional aggregate match analytics](#optional-aggregate-match-analytics)
+- [Production infrastructure](#production-infrastructure)
+  - [Cloudflare: DNS, proxy and analytics](#cloudflare-dns-proxy-and-analytics)
+  - [GitHub Pages: static frontend](#github-pages-static-frontend)
+  - [Render: Linux game service](#render-linux-game-service)
+  - [Deployment and verification](#deployment-and-verification)
+  - [Cloudflare: asset caching](#cloudflare-asset-caching)
+  - [Search discovery](#search-discovery)
+  - [Alternative frontend hosting](#alternative-frontend-hosting)
+  - [Backups and operations](#backups-and-operations)
+- [Validation](#validation)
+- [Original work and references](#original-work-and-references)
+
 ## Play locally
 
 Use Node.js 22 LTS (Node 20.19+ also runs the current development build).
@@ -101,6 +125,8 @@ The unmodified cowsay 3.03 script, dragon cowfile and GPLv3 license are included
 The Node server owns the simulation. Clients never calculate authoritative damage, economy, item ownership or movement, and do not receive hidden live enemy state.
 
 At most one match runs at once; additional ready rooms wait in a FIFO queue of up to 32 rooms. The host can cancel the wait, and roster or readiness changes cancel it automatically. Wait times are not guaranteed. This precaution is not a capacity or cost guarantee.
+
+The configured maximum is **eight human players in one active match**, with one or two computers per human; it is not a verified safe production capacity. At assessment time the Render service was limited to 0.5 CPU and 512 MiB of memory. In an isolated Linux test with the same limits, repeated one-human workloads did not consistently maintain at least 95% of the 20 Hz simulation target in every complete five-second window: one 1:1 economy run reached 92%, and both 1:2 battle runs reached 94% in a window. Some higher-load battle runs lacked observed combat or disconnected. The simulated clients shared the server's CPU, and the test hardware, virtualization and synthetic fixtures differed from production. These short tests do not establish a safe player count or predict real-match performance. See the [benchmark results and methods](https://github.com/richardharris84/red-dragon/pull/27) and [isolated test instructions](#backups-and-operations).
 
 Clients and servers negotiate compact fog-of-war snapshots when both support them; older clients retain the original encoding. WebSocket compression is also negotiated when supported, trading CPU work for less network traffic. Neither measure guarantees bandwidth costs or a safe capacity limit.
 
@@ -222,7 +248,7 @@ Run one server instance per SQLite disk. Save/protocol versions are checked; inc
 
 For isolated preview capacity checks, set `CAPACITY_METRICS=true` to log 30-second p50/p95/maximum timings for individual simulation steps and the complete synchronous tick across active matches, including checkpoint and snapshot work, plus active match and participant counts, process RSS, and Node's detected memory limit. The tick budget is 50 ms; these timings exclude asynchronous network delivery and event-loop delays, so they do not alone certify capacity. Keep metrics disabled in production unless operationally needed.
 
-On an isolated machine matching the intended server tier, run `node scripts/capacity-check.js --seconds 60 --scratch-dir <existing-test-disk-directory>`. This starts its own loopback-only server, temporary SQLite database, two 24-participant games and 16 WebSocket clients; it overrides the one-match limit only in that isolated server and deletes only its own scratch database after the run. Use a disposable test disk with performance comparable to the production disk, never a shared production environment. To compare smaller loads, use `--matches 1` or `--humans 2` through `--humans 8`; every human has two computer opponents. The report includes synchronous tick and simulation timings, achieved tick rate (1 means real time), event-loop delay, snapshot traffic, received WebSocket wire bytes and checkpoint counts. Wire bytes include framing and other messages but exclude TLS and network overhead. Simulated humans issue initial gather orders and then remain idle; their clients share server CPU. The check does not represent remote network delivery, sustained human commands or longer matches: passing it alone does not certify capacity or cost limits.
+On an isolated machine matching the intended server tier, run `node scripts/capacity-check.js --seconds 60 --scratch-dir <existing-test-disk-directory>`. This starts its own loopback-only server, temporary SQLite database, two 24-participant games and 16 WebSocket clients; it overrides the one-match limit only in that isolated server and deletes only its own scratch database after the run. Use a disposable test disk with performance comparable to the production disk, never a shared production environment. Use `--matches 1`, `--humans 1` through `--humans 8`, and `--computers 1` or `--computers 2` to vary the load. The `--scenario opening`, `economy`, or `battle` options select an opening or a synthetic seeded developed-economy or battle fixture. Humans send repeated gather orders and, in battle, attack-move orders. The report includes tick and simulation timings, overall and complete five-second-window tick rates (1 means real time), command acknowledgements and latency, event-loop delay, combatants damaged or lost, snapshot traffic, received WebSocket wire bytes and checkpoint counts. Wire bytes include framing and other messages but exclude TLS and network overhead. The simulated clients share server CPU, and seeded fixtures are not full matches or a guarantee of representative play. This check alone does not certify production capacity or cost limits.
 
 The island redesign deletes version 1 match records in its transactional schema migration; the complete `josh_messages` archive is retained. Before upgrading, stop the service and make an independently stored, verified backup of the persistent database, then test restoring it in isolation. Deploy matching client and server versions together. The old server cannot open the migrated schema. For rollback, stop the service and preserve a separate copy of the migrated database before restoring the pre-upgrade backup; reconcile any newer Josh replies from that copy before returning to service. Never reset or discard either database as a rollback shortcut.
 

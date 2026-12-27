@@ -2,7 +2,8 @@ import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { parseCapacityOptions, runCapacityCheck } from '../scripts/capacity-check.js';
+import { parseCapacityOptions, prepareWorkload, runCapacityCheck, tickWindows } from '../scripts/capacity-check.js';
+import { createGame, supply } from '../server/simulation.js';
 
 it('runs isolated socket clients and checkpoints, then removes its scratch database', async () => {
   const scratchDir = await mkdtemp(join(tmpdir(), 'red-dragon-capacity-test-'));
@@ -27,8 +28,49 @@ it('runs isolated socket clients and checkpoints, then removes its scratch datab
 it('rejects invalid capacity-check limits before starting a server', async () => {
   await expect(runCapacityCheck({ durationMs: 0 })).rejects.toThrow('Duration');
   await expect(runCapacityCheck({ matchCount: 3 })).rejects.toThrow('Match count');
+  await expect(runCapacityCheck({ humansPerMatch: 0 })).rejects.toThrow('Human count');
   await expect(runCapacityCheck({ humansPerMatch: 9 })).rejects.toThrow('Human count');
+  await expect(runCapacityCheck({ computersPerHuman: 3 })).rejects.toThrow('Computer ratio');
+  await expect(runCapacityCheck({ scenario: 'unknown' })).rejects.toThrow('scenario');
   expect(parseCapacityOptions(['--matches', '1', '--humans', '2'])).toMatchObject({ matchCount: 1, humansPerMatch: 2 });
+  expect(parseCapacityOptions(['--computers', '1', '--scenario', 'battle'])).toMatchObject({ computersPerHuman: 1, scenario: 'battle' });
   expect(() => parseCapacityOptions(['--matches', '1', '--matches', '2'])).toThrow('Usage');
   expect(() => parseCapacityOptions(['--matches'])).toThrow('Usage');
+});
+
+it.each([
+  { computersPerHuman: 1, scenario: 'economy', participants: 4, minimumCommands: 2 },
+  { computersPerHuman: 2, scenario: 'battle', participants: 6, minimumCommands: 4 },
+])('runs the $scenario workload with a 1:$computersPerHuman ratio', async options => {
+  const result = await runCapacityCheck({ durationMs: 5000, matchCount: 1, humansPerMatch: 2, ...options });
+  expect(result).toMatchObject({
+    scenario: options.scenario, computersPerHuman: options.computersPerHuman, participantsPerMatch: options.participants,
+  });
+  expect(result.acknowledgedCommands).toBeGreaterThanOrEqual(options.minimumCommands);
+  expect(result.commandLatencyMs).not.toBeNull();
+}, 60_000);
+
+it('supports a single human as the lowest capacity candidate', async () => {
+  const result = await runCapacityCheck({ durationMs: 1000, matchCount: 1, humansPerMatch: 1, computersPerHuman: 1 });
+  expect(result).toMatchObject({ humansPerMatch: 1, participantsPerMatch: 2, acknowledgedCommands: 1 });
+}, 60_000);
+
+it('builds a supply-valid battle fixture for each participant', async () => {
+  const game = createGame([
+    { name: 'Human', controller: 'human', hero: 'warden', team: 0, island: 0 },
+    { name: 'Computer', controller: 'ai', hero: 'warden', team: 1, island: 0 },
+  ], 42, { multiIsland: true });
+  await prepareWorkload(game, 'battle');
+  for (const player of game.players) {
+    const own = game.entities.filter(entity => entity.owner === player.id);
+    expect(own.filter(entity => entity.kind === 'worker')).toHaveLength(8);
+    expect(own.filter(entity => entity.kind === 'guard' || entity.kind === 'ranger')).toHaveLength(8);
+    expect(own.filter(entity => entity.kind === 'barracks')).toHaveLength(1);
+    expect(supply(game, player.id).used).toBeLessThanOrEqual(supply(game, player.id).cap);
+  }
+});
+
+it('reports complete tick windows without treating a partial tail as a failure', () => {
+  const timestamps = Array.from({ length: 195 }, (_, i) => i * 50);
+  expect(tickWindows(timestamps, 0, 10_400)).toEqual([1, 0.95]);
 });

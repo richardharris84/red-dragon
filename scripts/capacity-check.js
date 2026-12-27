@@ -7,6 +7,8 @@ import { WebSocket } from 'ws';
 import { startServer } from '../server/index.js';
 import { MatchMetrics } from '../server/match-metrics.js';
 import { STEP } from '../shared/content.js';
+import { mapLand } from '../shared/islands.js';
+import { createGame, placement, spawnBuilding, spawnUnit, supply, updateVision } from '../server/simulation.js';
 
 const origin = 'http://capacity.local';
 
@@ -18,6 +20,8 @@ class Peer {
     this.states = 0;
     this.bytes = 0;
     this.acks = 0;
+    this.pending = new Map();
+    this.commandLatencies = [];
     this.synced = false;
     this.features = [];
     this.failure = null;
@@ -36,6 +40,10 @@ class Peer {
         }
         if (message.type === 'ack') {
           if (!message.ok) throw new Error('Server rejected a game command.');
+          const sentAt = this.pending.get(message.seq);
+          if (sentAt === undefined) throw new Error(`Unexpected command acknowledgement: ${message.seq}`);
+          this.commandLatencies.push(performance.now() - sentAt);
+          this.pending.delete(message.seq);
           this.acks++;
         }
         this.latest.set(message.type, message);
@@ -43,7 +51,7 @@ class Peer {
       } catch (error) { this.fail(error); }
     });
     socket.on('error', error => this.fail(error));
-    socket.on('close', () => this.fail(new Error('A test client disconnected unexpectedly.')));
+    socket.on('close', (code, reason) => this.fail(new Error(`A test client disconnected unexpectedly (${code}: ${reason.toString()}).`)));
   }
   fail(error) {
     this.failure ??= error;
@@ -53,6 +61,12 @@ class Peer {
     if (this.failure) throw this.failure;
     if (this.socket.readyState !== WebSocket.OPEN) throw new Error('Test client is not connected.');
     this.socket.send(JSON.stringify(message));
+  }
+  command(command) {
+    const seq = (this.lastSeq || 0) + 1;
+    this.lastSeq = seq;
+    this.pending.set(seq, performance.now());
+    this.send({ type: 'command', seq, command });
   }
   wait(type, predicate = () => true) {
     return new Promise((resolveWait, reject) => {
@@ -90,23 +104,70 @@ function summary(values) {
   return { p50: sorted[Math.ceil(sorted.length * 0.5) - 1], p95: sorted[Math.ceil(sorted.length * 0.95) - 1], max: sorted.at(-1) };
 }
 
-export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, humansPerMatch = 8, scratchDir = tmpdir() } = {}) {
+function nearbyPoints(center) {
+  const points = [];
+  for (let radius = 8; radius <= 50; radius += 2)
+    for (let i = 0; i < 24; i++) {
+      const angle = i * Math.PI / 12;
+      points.push({ x: center.x + Math.cos(angle) * radius, z: center.z + Math.sin(angle) * radius });
+    }
+  return points;
+}
+
+export async function prepareWorkload(game, scenario) {
+  if (scenario === 'opening') return;
+  for (const player of game.players) {
+    const candidates = nearbyPoints(game.starts[player.id]);
+    for (const kind of ['lodge', 'barracks']) {
+      const point = candidates.find(candidate => placement(game, kind, candidate));
+      if (!point) throw new Error(`Cannot place ${kind} for participant ${player.id}.`);
+      spawnBuilding(game, player.id, kind, point);
+    }
+    const units = ['worker', 'worker', 'worker', 'worker', 'guard', 'ranger',
+      ...(scenario === 'battle' ? ['guard', 'guard', 'guard', 'ranger', 'ranger', 'ranger'] : [])];
+    for (const kind of units) {
+      const point = candidates.find(candidate => mapLand(game.map, candidate.x, candidate.z) &&
+        game.entities.every(entity => Math.hypot(entity.x - candidate.x, entity.z - candidate.z) >= entity.radius + 1));
+      if (!point) throw new Error(`Cannot place ${kind} for participant ${player.id}.`);
+      spawnUnit(game, player.id, kind, point);
+    }
+    if (supply(game, player.id).used > supply(game, player.id).cap)
+      throw new Error(`Fixture exceeds supply for participant ${player.id}.`);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  updateVision(game);
+}
+
+export function tickWindows(timestamps, start, elapsedMs, windowMs = 5000) {
+  return Array.from({ length: Math.floor(elapsedMs / windowMs) }, (_, index) => {
+    const from = start + index * windowMs, to = from + windowMs;
+    return timestamps.filter(timestamp => timestamp >= from && timestamp < to).length / (windowMs / (STEP * 1000));
+  });
+}
+
+export async function runCapacityCheck({
+  durationMs = 60_000, matchCount = 2, humansPerMatch = 8, computersPerHuman = 2,
+  scenario = 'opening', scratchDir = tmpdir(),
+} = {}) {
   if (!Number.isInteger(durationMs) || durationMs < 1000 || durationMs > 300_000) throw new RangeError('Duration must be between 1 and 300 seconds.');
   if (!Number.isInteger(matchCount) || matchCount < 1 || matchCount > 2) throw new RangeError('Match count must be 1 or 2.');
-  if (!Number.isInteger(humansPerMatch) || humansPerMatch < 2 || humansPerMatch > 8) throw new RangeError('Human count must be between 2 and 8.');
+  if (!Number.isInteger(humansPerMatch) || humansPerMatch < 1 || humansPerMatch > 8) throw new RangeError('Human count must be between 1 and 8.');
+  if (![1, 2].includes(computersPerHuman)) throw new RangeError('Computer ratio must be 1 or 2.');
+  if (!['opening', 'economy', 'battle'].includes(scenario)) throw new RangeError('Unknown workload scenario.');
   const directory = await mkdtemp(join(resolve(scratchDir), 'red-dragon-capacity-'));
   const database = join(directory, 'capacity.sqlite');
   let app, interval, durationTimer;
-  const peers = [], rooms = [], ticks = [], steps = [];
-  let measuring = false, checkpoints = 0;
+  const peers = [], rooms = [], ticks = [], tickTimes = [], steps = [];
+  let measuring = false, checkpoints = 0, commandTimer, stage = 'starting isolated server';
   const delay = monitorEventLoopDelay({ resolution: 20 });
   try {
     app = await startServer({ port: 0, host: '127.0.0.1', origins: [origin], database, autoTick: false, capacityMetrics: true, activeMatchLimit: matchCount, matchMetrics: new MatchMetrics({}) });
-    app.service.recordTickMetric = ms => { if (measuring) ticks.push(ms); };
+    app.service.recordTickMetric = ms => { if (measuring) { ticks.push(ms); tickTimes.push(performance.now()); } };
     app.service.recordStepMetric = ms => { if (measuring) steps.push(ms); };
     const save = app.service.save.bind(app.service);
     app.service.save = runtime => { if (measuring) checkpoints++; return save(runtime); };
     for (let roomIndex = 0; roomIndex < matchCount; roomIndex++) {
+      stage = `connecting participants for match ${roomIndex + 1}`;
       const host = await connect(app.port), members = [host];
       peers.push(host);
       host.send({ type: 'create', name: `Host ${roomIndex}`, hero: 'warden', mode: 'ffa', multi: true });
@@ -117,31 +178,60 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
         peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
         await peer.wait('session');
       }
-      host.send({ type: 'computerRatio', computersPerHuman: 2 });
-      await host.wait('lobby', message => message.room.computersPerHuman === 2);
+      host.send({ type: 'computerRatio', computersPerHuman });
+      await host.wait('lobby', message => message.room.computersPerHuman === computersPerHuman);
       for (const peer of members) peer.send({ type: 'ready', ready: true });
       await host.wait('lobby', message => message.room.slots.slice(0, humansPerMatch).every(slot => slot.ready));
       host.send({ type: 'start' });
-      await Promise.all(members.map(peer => peer.wait('state', message => message.state.players.length === humansPerMatch * 3)));
-      rooms.push(members);
+      await Promise.all(members.map(peer => peer.wait('state', message => message.state.players.length === humansPerMatch * (1 + computersPerHuman))));
+      const runtime = app.service.rooms.get(session.code);
+      stage = `preparing ${scenario} fixture for match ${roomIndex + 1}`;
+      runtime.data.game = createGame(runtime.data.slots, 42, { multiIsland: true });
+      await prepareWorkload(runtime.data.game, scenario);
+      for (const peer of members) peer.latest.delete('state');
+      app.service.announce(runtime);
+      await Promise.all(members.map(peer => peer.wait('state')));
+      rooms.push({ members, runtime });
     }
+    stage = 'waiting for participants to synchronize';
     await Promise.all(peers.map(peer => peer.wait('state', message => !message.needsSync)));
     const before = peers.map(peer => ({ states: peer.states, bytes: peer.bytes, wireBytes: peer.transport.bytesRead }));
+    const combatants = rooms.flatMap(({ runtime }) => runtime.data.game.entities
+      .filter(entity => entity.owner >= 0 && ['guard', 'ranger'].includes(entity.kind))
+      .map(entity => ({ game: runtime.data.game, id: entity.id, hp: entity.hp })));
     const start = performance.now(), cpuStart = process.cpuUsage();
+    stage = 'measuring workload';
     delay.enable(); measuring = true;
     interval = setInterval(() => app.service.tick(), STEP * 1000);
     const duration = new Promise(resolveWait => { durationTimer = setTimeout(resolveWait, durationMs); });
-    for (const peer of peers) {
+    const issueCommands = () => { for (const peer of peers) {
       const { state } = peer.latest.get('state');
       const workers = state.entities.filter(entity => entity.owner === state.you && entity.kind === 'worker');
-      if (!workers.length) throw new Error('A test player has no workers.');
+      if (!workers.length) continue;
       const mine = state.entities.filter(entity => entity.type === 'resource' && entity.kind === 'gold')
         .sort((a, b) => Math.hypot(a.x - workers[0].x, a.z - workers[0].z) - Math.hypot(b.x - workers[0].x, b.z - workers[0].z))[0];
       if (!mine) throw new Error('A test player cannot see a gold mine.');
-      peer.send({ type: 'command', seq: 1, command: { action: 'gather', ids: workers.map(worker => worker.id), target: mine.id } });
-    }
-    await Promise.all([duration, ...peers.map(peer => peer.wait('ack', message => message.seq === 1))]);
+      peer.command({ action: 'gather', ids: workers.map(worker => worker.id), target: mine.id });
+      if (scenario === 'battle') {
+        const army = state.entities.filter(entity => entity.owner === state.you && ['guard', 'ranger'].includes(entity.kind));
+        const room = rooms.find(candidate => candidate.members.includes(peer));
+        const game = room.runtime.data.game, team = game.players[state.you].team;
+        const enemy = game.entities.filter(entity => entity.kind === 'keep' && entity.team !== team && entity.hp > 0)
+          .sort((a, b) => Math.hypot(a.x - game.starts[state.you].x, a.z - game.starts[state.you].z) -
+            Math.hypot(b.x - game.starts[state.you].x, b.z - game.starts[state.you].z))[0];
+        if (army.length && enemy) peer.command({ action: 'attackMove', ids: army.map(unit => unit.id), point: { x: enemy.x, z: enemy.z } });
+      }
+    } };
+    issueCommands();
+    commandTimer = setInterval(() => {
+      try { issueCommands(); } catch (error) { for (const peer of peers) peer.fail(error); }
+    }, 5000);
+    await duration;
+    clearInterval(commandTimer); commandTimer = null;
+    stage = 'waiting for command acknowledgements';
+    await Promise.all(peers.map(peer => peer.wait('ack', message => message.seq === peer.lastSeq)));
     measuring = false; clearInterval(interval); interval = null; delay.disable();
+    stage = 'validating measured workload';
     const elapsedMs = performance.now() - start, cpu = process.cpuUsage(cpuStart);
     for (const peer of peers) if (peer.failure) throw peer.failure;
     if (app.service.activeMatches() !== matchCount) throw new Error('Not all test matches remained active.');
@@ -152,20 +242,30 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
     if (clients.some(client => client.states === 0)) throw new Error('A test client received no measured state updates.');
     if (!ticks.length || !steps.length || !checkpoints) throw new Error('The run did not capture ticks, simulation steps and checkpoints.');
     return {
-      elapsedMs, matchCount: rooms.length, humansPerMatch, participantsPerMatch: humansPerMatch * 3,
+      elapsedMs, matchCount: rooms.length, humansPerMatch, computersPerHuman, scenario,
+      participantsPerMatch: humansPerMatch * (1 + computersPerHuman),
       clients: clients.length, snapshots: clients.reduce((sum, client) => sum + client.states, 0),
       snapshotBytes: clients.reduce((sum, client) => sum + client.bytes, 0), checkpoints,
       wireBytes: clients.reduce((sum, client) => sum + client.wireBytes, 0),
       acknowledgedCommands: peers.reduce((sum, peer) => sum + peer.acks, 0),
       tickSamples: ticks.length, tickMs: summary(ticks), simulationSamples: steps.length, stepMs: summary(steps),
       achievedTickRate: ticks.length / (elapsedMs / (STEP * 1000)),
+      tickWindowRates: tickWindows(tickTimes, start, elapsedMs),
+      commandLatencyMs: summary(peers.flatMap(peer => peer.commandLatencies)),
+      combatantsDamagedOrLost: combatants.filter(({ game, id, hp }) => {
+        const entity = game.entities.find(candidate => candidate.id === id);
+        return !entity || entity.hp < hp;
+      }).length,
       eventLoopDelayMs: { p95: delay.percentile(95) / 1e6, max: delay.max / 1e6 },
       cpuMs: (cpu.user + cpu.system) / 1000, rssBytes: process.memoryUsage().rss,
-      note: 'Humans issue opening gather orders then remain idle; this is not production certification. Client parsing shares server CPU. Received wire bytes include WebSocket framing and other messages but exclude TLS and network overhead; remote delivery is not represented.',
+      note: 'Synthetic seeded workloads, not complete matches or production certification. Clients share server CPU. Wire bytes exclude TLS and network overhead.',
     };
+  } catch (error) {
+    throw new Error(`${stage}: ${error.message}`, { cause: error });
   } finally {
     measuring = false;
     if (interval) clearInterval(interval);
+    if (commandTimer) clearInterval(commandTimer);
     if (durationTimer) clearTimeout(durationTimer);
     delay.disable();
     try { if (app) await app.close(); }
@@ -177,17 +277,19 @@ export async function runCapacityCheck({ durationMs = 60_000, matchCount = 2, hu
 }
 
 export function parseCapacityOptions(args) {
-  const allowed = new Set(['--seconds', '--matches', '--humans', '--scratch-dir']), values = new Map();
+  const allowed = new Set(['--seconds', '--matches', '--humans', '--computers', '--scenario', '--scratch-dir']), values = new Map();
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
     if (!allowed.has(key) || !value || value.startsWith('--') || values.has(key))
-      throw new Error('Usage: node scripts/capacity-check.js [--seconds 1..300] [--matches 1..2] [--humans 2..8] [--scratch-dir EXISTING_DIRECTORY]');
+      throw new Error('Usage: node scripts/capacity-check.js [--seconds 1..300] [--matches 1..2] [--humans 1..8] [--computers 1..2] [--scenario opening|economy|battle] [--scratch-dir EXISTING_DIRECTORY]');
     values.set(key, value);
   }
   return {
     durationMs: Number(values.get('--seconds') ?? 60) * 1000,
     matchCount: Number(values.get('--matches') ?? 2),
     humansPerMatch: Number(values.get('--humans') ?? 8),
+    computersPerHuman: Number(values.get('--computers') ?? 2),
+    scenario: values.get('--scenario') ?? 'opening',
     scratchDir: values.get('--scratch-dir') ?? tmpdir(),
   };
 }
