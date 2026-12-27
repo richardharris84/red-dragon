@@ -578,6 +578,25 @@ describe('durable authoritative sessions', () => {
     expect(log).toHaveBeenCalledOnce();
     log.mockRestore();
   });
+  it('reports complete server tick windows and resets between matches or pauses', async () => {
+    const app = await server({ capacityMetrics: true });
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const game = {};
+      for (let time = 0; time < 5000; time += 50) app.service.recordTickRate(game, time);
+      app.service.recordTickRate(game, 5000);
+      expect(JSON.parse(log.mock.calls[0][1])).toEqual({ durationMs: 5000, ticks: 100, tickRatio: 1 });
+      app.service.recordTickRate(game, 15_000);
+      expect(log.mock.calls.slice(1).map(call => JSON.parse(call[1]).ticks)).toEqual([1, 0]);
+      app.service.recordTickRate(null, 15_050);
+      app.service.recordTickRate(game, 20_000);
+      app.service.recordTickRate({}, 25_000);
+      expect(log).toHaveBeenCalledTimes(3);
+      app.service.capacityMetrics = false;
+      app.service.recordTickRate(game, 30_000);
+      expect(log).toHaveBeenCalledTimes(3);
+    } finally { log.mockRestore(); }
+  });
   it('continues a match if aggregate analytics delivery fails', async () => {
     const fetcher = vi.fn().mockRejectedValue(new Error('offline'));
     const matchMetrics = new MatchMetrics({ url: 'https://metrics.example.test/ingest', token: 'test-token-012345678901234567890123456789', fetcher });

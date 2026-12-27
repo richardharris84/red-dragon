@@ -31,6 +31,7 @@ export class GameService {
     this.capacityMetrics = capacityMetrics;
     this.stepSamples = [];
     this.tickSamples = [];
+    this.tickRateWindow = null;
     this.lastCapacityMetricAt = Date.now();
     this.store.initializeEmptyLobbies(Date.now());
     if (autoTick) this.timer = setInterval(() => this.tick(), STEP * 1000);
@@ -50,6 +51,21 @@ export class GameService {
   recordStepMetric(durationMs) {
     if (!this.capacityMetrics) return;
     this.stepSamples.push(durationMs);
+  }
+  recordTickRate(game, now) {
+    if (!this.capacityMetrics) return;
+    if (!game) { this.tickRateWindow = null; return; }
+    if (!this.tickRateWindow || this.tickRateWindow.game !== game)
+      this.tickRateWindow = { game, start: now, ticks: 0 };
+    const window = this.tickRateWindow;
+    while (now >= window.start + 5000) {
+      console.info('Capacity tick window:', JSON.stringify({
+        durationMs: 5000, ticks: window.ticks, tickRatio: window.ticks / (5 / STEP),
+      }));
+      window.start += 5000;
+      window.ticks = 0;
+    }
+    window.ticks++;
   }
   recordTickMetric(durationMs) {
     if (!this.capacityMetrics) return;
@@ -575,7 +591,7 @@ export class GameService {
     if (!this.sockets(session.code).length && !runtime.fault && !runtime.chatHistories.size) this.rooms.delete(session.code);
   }
   tick() {
-    let finished = false, advanced = false;
+    let finished = false, advanced = false, measuredGame = null, multipleGames = false;
     const tickStarted = this.capacityMetrics ? performance.now() : null;
     for (const runtime of this.rooms.values()) {
       const room = runtime.data;
@@ -584,6 +600,8 @@ export class GameService {
       try {
         const stepStarted = this.capacityMetrics ? performance.now() : null;
         stepGame(room.game);
+        if (measuredGame) multipleGames = true;
+        else measuredGame = room.game;
         if (stepStarted !== null) this.recordStepMetric(performance.now() - stepStarted);
         if (room.game.winner !== null) { room.status = 'finished'; finished = true; }
         const checkpoint = room.multi ? room.game.tick % 20 === 1 : room.game.tick % 20 === 0;
@@ -605,7 +623,11 @@ export class GameService {
       }
     }
     if (finished) this.drainQueue();
-    if (advanced && tickStarted !== null) this.recordTickMetric(performance.now() - tickStarted);
+    if (tickStarted !== null) {
+      const completedAt = performance.now();
+      if (advanced) this.recordTickMetric(completedAt - tickStarted);
+      this.recordTickRate(multipleGames ? null : measuredGame, completedAt);
+    }
   }
   close() {
     this.shuttingDown = true;
