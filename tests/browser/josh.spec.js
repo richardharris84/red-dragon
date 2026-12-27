@@ -79,8 +79,9 @@ test('Josh uses the JPEG portrait when WebP is unsupported', async ({ page }) =>
 test('serves the dragon favicon', async ({ page, request }) => {
   await page.goto('/');
   const icon = page.locator('link[rel="icon"]');
-  await expect(icon).toHaveAttribute('href', './favicon.ico');
-  const response = await request.get('/favicon.ico');
+  await expect(icon).toHaveAttribute('href', './favicon-source.ico');
+  const response = await request.get(await icon.getAttribute('href'));
   expect(response.status()).toBe(200);
   expect(response.headers()['content-type']).toMatch(/image\/(x-icon|vnd\.microsoft\.icon)/);
+  expect((await request.get('/favicon.ico')).status()).toBe(200);
 });
