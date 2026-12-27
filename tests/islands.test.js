@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { CELL } from '../shared/content.js';
 import { createIslandLayout, islandLand, mapLand, MAX_WORLD_SIZE } from '../shared/islands.js';
 import { blockedCells, findPath } from '../server/navigation.js';
 
@@ -57,6 +58,24 @@ describe('island layouts', () => {
       expect(Math.abs(point.z - previous.z)).toBeLessThanOrEqual(index ? 2 : 3);
       previous = point;
     }
+  });
+  it('finds the closest fallback for a blocked building without exploring the whole map', () => {
+    const map = createIslandLayout(8, 42), island = map.islands.find(item => !item.empty);
+    const [start, end] = island.sites;
+    const blocked = blockedCells({ map, entities: [{ id: 1, type: 'building', hp: 100, radius: 6, ...end }] });
+    const lookup = vi.spyOn(blocked, 'has');
+    const path = findPath(start, end, blocked, 1.5, map);
+    expect(path.at(-1)).toEqual({ x: 49, z: 85 });
+    expect(lookup.mock.calls.length).toBeLessThan(5000);
+  });
+  it('still finds the closest reachable fallback when the nearest open cell is inaccessible', () => {
+    const map = createIslandLayout(1, 1), island = map.islands[0], width = map.width / CELL;
+    const start = { x: island.x - 25, z: island.z }, end = { x: island.x + 25, z: island.z };
+    const blocked = new Set(Array.from({ length: map.height / CELL }, (_, z) => z * width + Math.floor(island.x / CELL)));
+    blocked.add(Math.floor(end.z / CELL) * width + Math.floor(end.x / CELL));
+    const path = findPath(start, end, blocked, 1.5, map);
+    expect(path.at(-1)).toEqual({ x: 71, z: 73 });
+    expect(path.every(point => point.x < island.x)).toBe(true);
   });
   it('scales the original island dimensions by 1.5 and uses deterministic seeded sites', () => {
     const map = createIslandLayout(1, 123);

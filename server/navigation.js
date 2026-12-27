@@ -76,6 +76,19 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
   const origin = sz * width + sx;
   const target = ez * width + ex;
   if (!walkable(end.x, end.z)) return [];
+  let closestPossible = null;
+  if (blocked.has(target)) {
+    let nearest = (sx - ex) ** 2 + (sz - ez) ** 2;
+    for (let radius = 0; radius <= 8; radius++) {
+      for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+        const x = ex + dx, z = ez + dz;
+        if (x < 0 || z < 0 || x >= width || z >= height || blocked.has(z * width + x) || !walkableCell(x, z)) continue;
+        nearest = Math.min(nearest, dx * dx + dz * dz);
+      }
+      if ((radius + 1) ** 2 > nearest) { closestPossible = nearest; break; }
+    }
+  }
   const open = [], previous = new Map(), cost = new Map([[origin, 0]]);
   const enqueue = (index, score) => {
     let at = open.length;
@@ -112,6 +125,8 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
     const h = Math.hypot(x - ex, z - ez);
     if (h < bestDistance) { bestDistance = h; best = current; }
     if (current === target || Math.hypot(x * CELL + 1 - end.x, z * CELL + 1 - end.z) <= stop || (stop === 0 && blocked.has(target) && h < 1.5)) break;
+    // No traversable cell can be closer, so an exhaustive search cannot improve the fallback.
+    if (closestPossible !== null && (x - ex) ** 2 + (z - ez) ** 2 === closestPossible) break;
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const nx = x + dx, nz = z + dz, next = nz * width + nx;
       if (nx < 0 || nz < 0 || nx >= width || nz >= height || closed.has(next) || blocked.has(next) ||
