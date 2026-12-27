@@ -54,6 +54,12 @@ test('places chat at the top right of the mobile war room', async ({ page }) => 
   await page.locator('#chat-message').fill('Ready on mobile');
   await page.locator('#chat-message').press('Enter');
   await expect(page.locator('#chat-log')).toContainText('Ready on mobile');
+  await page.locator('#chat-message').press('Escape');
+  await expect(page.locator('#countdown-status')).toBeVisible();
+  await expect(page.locator('#top-abandon-lobby')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#top-abandon-lobby').click();
+  await expect(page.locator('#lobby')).toBeHidden();
 });
 
 test('discovers and joins a password-protected island room without entering a code', async ({ browser }) => {
@@ -110,12 +116,17 @@ test('discovers and joins a password-protected island room without entering a co
   await guest.locator('#chat-message').press('Escape');
   await host.locator('#chat-message').press('Escape');
   await host.evaluate(() => { window.originalRatioControl = document.querySelector('#computer-ratio'); });
-  await guest.locator('#ready-button').click();
+  await expect(guest.locator('#countdown-status')).toHaveText('Countdown not active.');
+  await guest.locator('#top-ready-button').click();
   await expect(host.locator('[data-slot="1"][data-field="controller"]').locator('..').locator('..').locator('.slot-status')).toContainText('Ready');
   expect(await host.evaluate(() => window.originalRatioControl === document.querySelector('#computer-ratio'))).toBe(true);
   await expect(host.locator('#ready-button')).toBeHidden();
+  await expect(host.locator('#top-ready-button')).toBeHidden();
   await expect(host.locator('#countdown-status')).toContainText('Setting sail in');
   await expect(guest.locator('#ready-button')).toHaveText('Unready');
+  await expect(guest.locator('#top-ready-button')).toHaveText('Unready');
+  await guest.locator('#ready-button').click();
+  await expect(guest.locator('#top-ready-button')).toHaveText('Ready');
   await host.locator('#start-button').click();
   await Promise.all([expect(host.locator('#hud')).toBeVisible({ timeout: 30000 }), expect(guest.locator('#hud')).toBeVisible({ timeout: 30000 })]);
   await expect(host.locator('#chat-toggle')).toBeVisible();

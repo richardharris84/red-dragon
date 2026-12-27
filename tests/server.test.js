@@ -135,6 +135,77 @@ describe('durable authoritative sessions', () => {
       service.close(); store.close(); vi.useRealTimers();
     }
   });
+  it('starts a full island room 60 seconds after the last join without waiting for readiness', async () => {
+    vi.useFakeTimers();
+    const store = new MatchStore(':memory:');
+    const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+    const socket = () => {
+      const peer = new EventEmitter();
+      Object.assign(peer, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(peer);
+      return peer;
+    };
+    const send = (peer, message) => service.receive(peer, JSON.stringify(message));
+    try {
+      const host = socket();
+      await send(host, { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+      const code = service.sessions.get(host).code, runtime = service.rooms.get(code);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const guests = [];
+      for (let i = 1; i < 8; i++) {
+        const guest = socket(); guests.push(guest);
+        await send(guest, { type: 'join', code, name: `Guest ${i}`, hero: 'mage' });
+        if (i < 7) expect(runtime.countdownDeadline).toBeUndefined();
+        if (i === 1) {
+          await send(guest, { type: 'ready', ready: true });
+          expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+          await vi.advanceTimersByTimeAsync(30_000);
+        }
+      }
+      expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const deadline = runtime.countdownDeadline;
+      await send(guests[0], { type: 'ready', ready: true });
+      await send(guests[0], { type: 'ready', ready: false });
+      expect(runtime.countdownDeadline).toBe(deadline);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(runtime.data.game).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runtime.data.status).toBe('running');
+      expect(runtime.data.game.players).toHaveLength(16);
+    } finally {
+      service.close(); store.close(); vi.useRealTimers();
+    }
+  });
+  it('lets the host start or queue an island match with unready connected guests', async () => {
+    const store = new MatchStore(':memory:');
+    const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+    const socket = () => {
+      const peer = new EventEmitter();
+      Object.assign(peer, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(peer);
+      return peer;
+    };
+    const send = (peer, message) => service.receive(peer, JSON.stringify(message));
+    try {
+      const firstHost = socket(), firstGuest = socket();
+      await send(firstHost, { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+      const first = service.rooms.get(service.sessions.get(firstHost).code);
+      await send(firstGuest, { type: 'join', code: first.data.code, name: 'Guest', hero: 'mage' });
+      await send(firstHost, { type: 'start' });
+      expect(first.data.status).toBe('running');
+      const nextHost = socket(), nextGuest = socket();
+      await send(nextHost, { type: 'create', name: 'Other', hero: 'warden', mode: 'ffa', multi: true });
+      const next = service.rooms.get(service.sessions.get(nextHost).code);
+      await send(nextGuest, { type: 'join', code: next.data.code, name: 'Guest', hero: 'mage' });
+      await send(nextHost, { type: 'start' });
+      expect(service.queue).toEqual([next.data.code]);
+      service.endRoom(first, 'Test match ended.');
+      expect(next.data.status).toBe('running');
+    } finally {
+      service.close(); store.close();
+    }
+  });
   it('negotiates compact fog per client while preserving legacy snapshots', async () => {
     const app = await server(), host = await client(app, { perMessageDeflate: false }), guest = await client(app);
     expect(host.socket.extensions).toBe('');
