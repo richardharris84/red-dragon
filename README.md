@@ -130,6 +130,8 @@ The configured maximum is **eight human players in one active match**, with one 
 
 Earlier isolated Linux tests under the same nominal limits also had five-second windows below 0.95 even for some one-human workloads. The clients shared server CPU, and the hardware and fixtures differed from production. Capacity varies with battle complexity and hardware; the estimate above reflects the production version tested, not a guarantee or a result from an undeployed optimization. See [benchmark results and methods](https://github.com/richardharris84/red-dragon/pull/27) and [isolated test instructions](#backups-and-operations).
 
+In a separate 15-second seeded Linux battle with the same nominal CPU and memory limits, two humans and four computers improved from 0.857 overall before the blocked-target pathfinding change to 0.990 after it. With the change, eight humans and sixteen computers achieved 0.873 overall and five-second windows of 0.78, 0.89 and 0.95; the baseline eight-human run disconnected. These are single synthetic runs, with clients sharing server resources, not full-match or production acceptance. See the [baseline](https://github.com/richardharris84/red-dragon/actions/runs/52150891020) and [optimized](https://github.com/richardharris84/red-dragon/actions/runs/52151204649) results.
+
 Clients and servers negotiate compact fog-of-war snapshots when both support them; older clients retain the original encoding. WebSocket compression is also negotiated when supported, trading CPU work for less network traffic. Neither measure guarantees bandwidth costs or a safe capacity limit.
 
 Play continues when someone disconnects. Reopen the same browser/site and choose **Reconnect to saved match** while another player remains connected. Your private reconnect key is stored locally, not in the invite link. Clearing browser data or forgetting the key makes that slot unrecoverable. Do not share browser storage or private keys.
@@ -172,7 +174,9 @@ The separately deployed Worker in `analytics-worker` accepts authenticated aggre
 
 When enabled, events are recorded in the server's SQLite outbox with the corresponding saved room state. Batches retain their UTC event day through retries, and D1 rejects conflicting reuse of a batch identifier. D1 deletes details older than 180 UTC calendar days; expired retries remain in the outbox for operator reconciliation. Delivery failures leave batches on disk; a full outbox or disk can prevent affected operations, so monitor both. Disabled analytics retains any backlog but does not collect new events. Socket delivery and in-memory queues are not transactional with SQLite, so do not claim perfect counts.
 
-Before provisioning, verify Cloudflare D1 and Worker quotas, costs, privacy obligations and spending controls. See [match analytics operations](analytics-worker/OPERATIONS.md) for deployment order, backups, retention, recovery, counter definitions and daily SQL reports. The Worker does not expose a public query endpoint. Store the server-to-Worker token only in private Render and Worker secret settings.
+Production uses this separate Worker and D1 database, with a daily UTC cleanup trigger. The first scheduled retention cleanup was observed advancing the cutoff from `2026-06-30` to `2026-07-01` on December 27, 2026; no expired rows were present. Continue monitoring the cutoff and Worker errors as described in the operations guide.
+
+Before provisioning, verify Cloudflare D1 and Worker quotas, costs, privacy obligations and spending controls. See [match analytics operations](analytics-worker/OPERATIONS.md) for deployment order, backups, retention, recovery, counter definitions and daily SQL reports. The Worker does not expose a public query endpoint. Store the server-to-Worker token only in protected server and Worker secret storage.
 
 ## Production infrastructure
 
