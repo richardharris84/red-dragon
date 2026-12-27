@@ -114,7 +114,7 @@ export class GameService {
     const connected = new Set(this.sockets(room.code).map(([, peer]) => peer.slot));
     if (room.multi) {
       const humans = room.slots.slice(0, 8).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
-      if (!humans.length || humans.some(({ slot, index }) => !connected.has(index) || (index !== room.creator && !slot.ready))) return 'All humans must be connected and guests must be ready.';
+      if (!humans.length || humans.some(({ index }) => !connected.has(index))) return 'All humans must be connected.';
       if (![1, 2].includes(room.computersPerHuman)) return 'The host must choose a human-to-computer ratio.';
     } else {
       if (room.slots.some(slot => slot.controller === 'open' || (slot.controller === 'human' && !slot.ready)))
@@ -127,6 +127,15 @@ export class GameService {
     }
     return null;
   }
+  countdownError(runtime) {
+    const error = this.startError(runtime);
+    if (error) return error;
+    const room = runtime.data;
+    const humans = room.slots.slice(0, 8).filter(slot => slot.controller === 'human');
+    if (humans.length < 8 && room.slots.slice(0, 8).some((slot, index) =>
+      slot.controller === 'human' && index !== room.creator && !slot.ready)) return 'Guests must be ready for an early countdown.';
+    return null;
+  }
   resetCountdown(runtime) {
     clearTimeout(runtime.countdownTimer);
     delete runtime.countdownTimer;
@@ -134,7 +143,7 @@ export class GameService {
     delete runtime.countdownSuspended;
   }
   reconcileCountdown(runtime) {
-    if (!runtime.data.multi || runtime.countdownSuspended || this.shuttingDown || this.queue.includes(runtime.data.code) || this.startError(runtime)) {
+    if (!runtime.data.multi || runtime.countdownSuspended || this.shuttingDown || this.queue.includes(runtime.data.code) || this.countdownError(runtime)) {
       clearTimeout(runtime.countdownTimer);
       delete runtime.countdownTimer;
       delete runtime.countdownDeadline;
@@ -145,7 +154,7 @@ export class GameService {
     runtime.countdownTimer = setTimeout(() => {
       delete runtime.countdownTimer;
       delete runtime.countdownDeadline;
-      if (this.rooms.get(runtime.data.code) !== runtime || this.startError(runtime)) { this.announce(runtime); return; }
+      if (this.rooms.get(runtime.data.code) !== runtime || this.countdownError(runtime)) { this.announce(runtime); return; }
       try {
         const error = this.requestStart(runtime);
         if (error) {
@@ -405,7 +414,11 @@ export class GameService {
       }
       if (room.game) { refuse(socket, 'Lobby settings are locked after the match starts.'); return; }
       if (message.type === 'profile') { this.resetCountdown(runtime); this.removeFromQueue(room.code); slot.name = message.name; slot.hero = message.hero; slot.ready = false; }
-      else if (message.type === 'ready') { this.resetCountdown(runtime); this.removeFromQueue(room.code); slot.ready = message.ready; }
+      else if (message.type === 'ready') {
+        const full = room.multi && room.slots.slice(0, 8).every(member => member.controller === 'human');
+        if (!full) { this.resetCountdown(runtime); this.removeFromQueue(room.code); }
+        slot.ready = message.ready;
+      }
       else if (message.type === 'computerRatio') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can choose the computer ratio.'); return; }
         if (!room.multi) { refuse(socket, 'Computer ratio is only available in island rooms.'); return; }

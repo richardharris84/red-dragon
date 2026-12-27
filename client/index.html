@@ -138,12 +138,13 @@
       <div class="eyebrow">THE COMPANY ASSEMBLES</div>
       <div class="lobby-heading"><h2>War room <span id="lobby-code"></span></h2><button id="invite-button">Copy site link</button></div>
       <p id="lobby-description" class="muted"></p>
+      <div class="lobby-footer"><button id="top-abandon-lobby" class="quiet">Exit room</button><button id="top-ready-button">Ready</button></div>
+      <p id="countdown-status" role="timer" hidden></p>
       <label id="computer-ratio-label" hidden>Human : Computer
         <select id="computer-ratio"><option value="" disabled>Choose a ratio</option><option value="1">1 Human : 1 Computer</option><option value="2">1 Human : 2 Computers</option></select>
       </label>
       <div id="slots"></div>
-      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. <span id="countdown-help" hidden>A 60-second countdown starts when the host is alone or all guests are ready. </span>Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
-      <p id="countdown-status" hidden></p>
+      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. <span id="countdown-help" hidden>A 60-second countdown starts when the host is alone, all guests are ready, or eight humans have joined. The host can set sail without waiting for readiness. </span>Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
       <p id="queue-status" role="status" hidden></p>
       <div class="lobby-footer"><button id="abandon-lobby" class="quiet">Exit room</button><button id="ready-button">Ready</button><button id="cancel-queue" hidden>Cancel wait</button><button id="start-button" class="primary">Set sail →</button></div>
     </div>

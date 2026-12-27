@@ -170,8 +170,9 @@ let selectedRoom = null, rooms = [], opening = null;
 let countdownUntil = null;
 function renderCountdown() {
   const seconds = countdownUntil === null ? 0 : Math.max(0, Math.ceil((countdownUntil - performance.now()) / 1000));
-  $('countdown-status').hidden = countdownUntil === null;
-  $('countdown-status').textContent = countdownUntil === null ? '' : `Setting sail in ${seconds} seconds.`;
+  $('countdown-status').hidden = !room?.multi || !connection.features.includes('auto-start-v1');
+  $('countdown-status').textContent = countdownUntil === null ?
+    'Countdown not active.' : `Setting sail in ${seconds} seconds.`;
 }
 setInterval(renderCountdown, 1000);
 async function ensureRoomConnection() {
@@ -344,7 +345,7 @@ function renderLobby() {
     $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
     const creator = room.you === room.creator;
     const automatic = connection.features.includes('auto-start-v1');
-    $('ready-button').hidden = creator && automatic;
+    for (const id of ['ready-button', 'top-ready-button']) $(id).hidden = creator && automatic;
     const slotCard = (index, label) => {
       const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
       const options = humanSlot ? ['human', 'open', 'closed'] : ['ai', 'closed'];
@@ -387,12 +388,12 @@ function renderLobby() {
           if (oldCards[i].outerHTML !== newCards[i].outerHTML) oldCards[i].replaceWith(newCards[i]);
       }
     }
-    $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
+    for (const id of ['ready-button', 'top-ready-button']) $(id).textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
     $('start-button').hidden = !creator || Boolean(room.queuePosition);
     return;
   }
   $('lobby-description').textContent = `${room.mode === 'ffa' ? '1v1v1 · Three-way free-for-all' : '2v1 · Unequal alliances'} · You are ${room.slots[room.you].name}`;
-  $('ready-button').hidden = false;
+  for (const id of ['ready-button', 'top-ready-button']) $(id).hidden = false;
   const creator = room.you === room.creator;
   $('slots').innerHTML = room.slots.map((slot, i) => `
     <article class="slot" style="--team:${COLORS[i]}">
@@ -412,7 +413,7 @@ function renderLobby() {
         <option value="easy" ${slot.difficulty === 'easy' ? 'selected' : ''}>Easy</option><option value="normal" ${slot.difficulty !== 'easy' ? 'selected' : ''}>Normal</option>
       </select></label>` : ''}
     </article>`).join('');
-  $('ready-button').textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
+  for (const id of ['ready-button', 'top-ready-button']) $(id).textContent = room.slots[room.you].ready ? 'Unready' : 'Ready';
   $('start-button').hidden = !creator || Boolean(room.queuePosition);
 }
 $('computer-ratio').addEventListener('change', event => connection.send({ type: 'computerRatio', computersPerHuman: Number(event.target.value) }));
@@ -422,7 +423,8 @@ $('slots').addEventListener('change', event => {
   if (field === 'hero' && index === room.you) connection.send({ type: 'profile', name: slot.name, hero: element.value });
   else connection.send({ type: 'configure', slot: index, controller: field === 'controller' ? element.value : slot.controller, hero: field === 'hero' ? element.value : slot.hero, team: field === 'team' ? Number(element.value) : slot.team, ...(connection.features.includes('ai-difficulty') ? { difficulty: field === 'difficulty' ? element.value : slot.difficulty || 'easy' } : {}) });
 });
-$('ready-button').addEventListener('click', () => connection.send({ type: 'ready', ready: !room.slots[room.you].ready }));
+for (const id of ['ready-button', 'top-ready-button'])
+  $(id).addEventListener('click', () => connection.send({ type: 'ready', ready: !room.slots[room.you].ready }));
 $('start-button').addEventListener('click', () => connection.send({ type: 'start' }));
 $('cancel-queue').addEventListener('click', () => connection.send({ type: 'cancelQueue' }));
 $('invite-button').addEventListener('click', async () => {
@@ -437,6 +439,7 @@ function abandon() {
   if (confirm(prompt)) connection.send({ type: 'exit' });
 }
 $('abandon-lobby').addEventListener('click', abandon);
+$('top-abandon-lobby').addEventListener('click', abandon);
 $('abandon-button').addEventListener('click', () => { abandon(); $('menu').close(); });
 $('resign-button').addEventListener('click', () => {
   if (confirm('Resign and eliminate your forces from this match?')) connection.send({ type: 'resign' });
