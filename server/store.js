@@ -5,6 +5,10 @@ import { VERSION, CELL } from '../shared/content.js';
 import { MAX_WORLD_SIZE } from '../shared/islands.js';
 const joshSeeds = JSON.parse(readFileSync(new URL('./josh-seeds.json', import.meta.url), 'utf8'));
 const DATABASE_VERSION = 4;
+const LOBBY_FILTER = `match_version = ? AND json_extract(data, '$.status') = 'lobby'
+  AND COALESCE(json_type(data, '$.game'), 'null') = 'null'`;
+const EXPIRED_LOBBY_FILTER = `${LOBBY_FILTER} AND json_type(data, '$.emptySince') = 'integer'
+  AND json_extract(data, '$.emptySince') BETWEEN 0 AND ?`;
 
 export class RetiredMatchError extends Error {
   constructor() {
@@ -97,6 +101,16 @@ export class MatchStore {
   }
   hasCapacity() { return this.db.prepare('SELECT COUNT(*) AS count FROM rooms WHERE match_version = ?').get(VERSION).count < this.maxRooms; }
   transaction(fn) { return this.db.transaction(fn)(); }
+  initializeEmptyLobbies(now) {
+    this.db.prepare(`UPDATE rooms SET data = json_set(data, '$.emptySince', CAST(? AS INTEGER))
+      WHERE ${LOBBY_FILTER} AND COALESCE(json_type(data, '$.emptySince'), 'null') = 'null'`).run(now, VERSION);
+  }
+  expiredLobbies(cutoff) {
+    return this.db.prepare(`SELECT code FROM rooms WHERE ${EXPIRED_LOBBY_FILTER}`).all(VERSION, cutoff).map(row => row.code);
+  }
+  deleteExpiredLobby(code, cutoff) {
+    return this.db.prepare(`DELETE FROM rooms WHERE code = ? AND ${EXPIRED_LOBBY_FILTER}`).run(code, VERSION, cutoff).changes === 1;
+  }
   listLobbies() {
     return this.db.prepare(`SELECT code,
       COALESCE(json_extract(data, '$.roomName'), json_extract(data, '$.slots[0].name') || '''s room') AS name,

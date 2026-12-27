@@ -16,6 +16,7 @@ const refuse = (socket, message, code) => send(socket, { type: 'error', message,
 const nameMatcher = new RegExpMatcher({ ...englishDataset.build(), ...englishRecommendedTransformers });
 const hasProfanity = name => nameMatcher.hasMatch(name) || nameMatcher.hasMatch(name.replace(/[\s._-]+/g, ''));
 const COUNTDOWN_MS = 60_000;
+const EMPTY_LOBBY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export class GameService {
   constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics } = {}) {
@@ -31,7 +32,12 @@ export class GameService {
     this.stepSamples = [];
     this.tickSamples = [];
     this.lastCapacityMetricAt = Date.now();
+    this.store.initializeEmptyLobbies(Date.now());
     if (autoTick) this.timer = setInterval(() => this.tick(), STEP * 1000);
+    this.expiryTimer = setInterval(() => {
+      try { this.expireLobbies(); }
+      catch (error) { console.error('Lobby expiry failed:', error.message); }
+    }, 60_000);
     this.heartbeat = setInterval(() => {
       for (const [socket, session] of this.sessions) {
         if (!session.alive) {
@@ -90,6 +96,18 @@ export class GameService {
       this.rooms.set(code, { data: saved, fault: null, recovered: Boolean(saved.game), chatHistories: new Map(), chatRates: new Map() });
     }
     return this.rooms.get(code);
+  }
+  expireLobbies(now = Date.now()) {
+    const cutoff = now - EMPTY_LOBBY_TTL_MS;
+    for (const code of this.store.expiredLobbies(cutoff)) {
+      const runtime = this.rooms.get(code);
+      if (runtime?.fault || this.sockets(code).length) continue;
+      if (!this.store.deleteExpiredLobby(code, cutoff)) continue;
+      if (runtime) this.resetCountdown(runtime);
+      this.removeFromQueue(code);
+      this.rooms.delete(code);
+      this.passwordAttempts.delete(code);
+    }
   }
   sockets(code) { return [...this.sessions].filter(([, s]) => s.code === code); }
   activeMatches() { return [...this.rooms.values()].filter(runtime => runtime.data.status === 'running' || (runtime.fault && runtime.data.game)).length; }
@@ -514,6 +532,7 @@ export class GameService {
       }
     }
     const room = runtime.data;
+    if (!room.game) delete room.emptySince;
     let token;
     if (message.type !== 'resume') {
       token = randomBytes(32).toString('hex');
@@ -549,6 +568,7 @@ export class GameService {
       }
       return;
     }
+    if (!runtime.data.game && !this.sockets(session.code).length) runtime.data.emptySince = Date.now();
     if (!runtime.fault) this.save(runtime);
     this.announce(runtime);
     if (!this.sockets(session.code).length && !runtime.fault && !runtime.chatHistories.size) this.rooms.delete(session.code);
@@ -588,7 +608,7 @@ export class GameService {
   }
   close() {
     this.shuttingDown = true;
-    clearInterval(this.timer); clearInterval(this.heartbeat);
+    clearInterval(this.timer); clearInterval(this.heartbeat); clearInterval(this.expiryTimer);
     for (const runtime of this.rooms.values()) {
       this.resetCountdown(runtime);
       if (runtime.data.game && !runtime.fault) this.endRoom(runtime, 'Server stopped; the match has ended.');

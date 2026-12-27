@@ -72,6 +72,102 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('expires only lobbies empty for a continuous 24 hours', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 0, 1));
+    const store = new MatchStore(':memory:');
+    const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+    const socket = () => {
+      const peer = new EventEmitter();
+      Object.assign(peer, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(peer);
+      return peer;
+    };
+    const send = (peer, message) => service.receive(peer, JSON.stringify(message));
+    const day = 24 * 60 * 60 * 1000;
+    try {
+      const host = socket();
+      await send(host, { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' });
+      const credentials = host.send.mock.calls.map(([value]) => JSON.parse(value)).find(value => value.type === 'session');
+      const guest = socket();
+      await send(guest, { type: 'join', code: credentials.code, name: 'Guest', hero: 'mage' });
+      service.disconnect(host);
+      vi.setSystemTime(Date.now() + day * 2);
+      service.expireLobbies();
+      expect(store.exists(credentials.code)).toBe(true);
+
+      service.disconnect(guest);
+      const disconnected = Date.now();
+      vi.setSystemTime(disconnected + day - 1);
+      service.expireLobbies();
+      expect(store.exists(credentials.code)).toBe(true);
+      const returning = socket();
+      await send(returning, { type: 'resume', code: credentials.code, token: credentials.token });
+      vi.setSystemTime(disconnected + day * 2);
+      service.expireLobbies();
+      expect(store.exists(credentials.code)).toBe(true);
+
+      service.disconnect(returning);
+      const lastDisconnect = Date.now();
+      vi.setSystemTime(lastDisconnect + day);
+      service.expireLobbies();
+      expect(store.exists(credentials.code)).toBe(false);
+    } finally { service.close(); store.close(); vi.useRealTimers(); }
+  });
+
+  it('preserves disconnected deadlines across restarts and gives unknown lobbies a fresh window', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 0, 1));
+    const store = new MatchStore(':memory:');
+    const day = 24 * 60 * 60 * 1000;
+    let service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+    const socket = () => {
+      const peer = new EventEmitter();
+      Object.assign(peer, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(peer);
+      return peer;
+    };
+    try {
+      const empty = socket(), connected = socket();
+      await service.receive(empty, JSON.stringify({ type: 'create', name: 'Empty', hero: 'warden', mode: 'ffa' }));
+      await service.receive(connected, JSON.stringify({ type: 'create', name: 'Connected', hero: 'warden', mode: 'ffa' }));
+      const emptyCode = service.sessions.get(empty).code, connectedCode = service.sessions.get(connected).code;
+      service.disconnect(empty);
+      const disconnected = Date.now();
+      service.close();
+      vi.setSystemTime(disconnected + day - 1);
+      service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+      expect(store.load(emptyCode).emptySince).toBe(disconnected);
+      expect(store.load(connectedCode).emptySince).toBe(Date.now());
+      vi.setSystemTime(disconnected + day);
+      service.expireLobbies();
+      expect(store.exists(emptyCode)).toBe(false);
+      expect(store.exists(connectedCode)).toBe(true);
+      vi.setSystemTime(disconnected + day * 2 - 1);
+      service.expireLobbies();
+      expect(store.exists(connectedCode)).toBe(false);
+    } finally { service.close(); store.close(); vi.useRealTimers(); }
+  });
+
+  it('runs expiry automatically without deleting matches or faulted rooms', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 0, 2));
+    const store = new MatchStore(':memory:');
+    const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
+    const old = Date.now() - 24 * 60 * 60 * 1000;
+    try {
+      const lobby = code => ({ version: VERSION, code, status: 'lobby', game: null, emptySince: old });
+      store.save(lobby('EMPTY'));
+      store.save({ ...lobby('MATCH'), status: 'running' });
+      store.save(lobby('FAULT'));
+      service.rooms.set('FAULT', { data: lobby('FAULT'), fault: 'Checkpoint failed' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(store.exists('EMPTY')).toBe(false);
+      expect(store.exists('MATCH')).toBe(true);
+      expect(store.exists('FAULT')).toBe(true);
+    } finally { service.close(); store.close(); vi.useRealTimers(); }
+  });
+
   it('rejects profane commander and war room names at every server entry point', async () => {
     const app = await server(), host = await client(app), guest = await client(app);
     host.send({ type: 'create', name: 'fuck', hero: 'warden', mode: 'ffa', multi: true });

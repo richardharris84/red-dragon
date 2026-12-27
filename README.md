@@ -134,6 +134,8 @@ Play continues when someone disconnects. Reopen the same browser/site and choose
 
 The host can exit to end the room for everyone; another player can exit to eliminate their forces. When everyone disconnects, the match ends and its room is deleted. Server restarts end active matches; after an unexpected interruption, saved checkpoints are preserved but cannot be resumed. Disk-write failures halt the match visibly rather than pretending it is safely saved.
 
+Waiting rooms with no connected players expire after 24 hours. Reconnecting before expiry resets the window. Existing waiting rooms whose disconnect time is unknown receive a fresh 24-hour window when the server starts; connected rooms and saved match checkpoints are not expired by this cleanup.
+
 Room cleanup does not delete Josh's archive. If storage reaches capacity, new rooms are rejected until the operator increases capacity or removes unneeded rooms.
 
 ## Configuration
