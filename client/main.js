@@ -9,7 +9,7 @@ import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
 import joshPortraitUrl from './assets/josh-portrait.jpg?url';
 import joshPortraitWebpUrl from './assets/josh-portrait.webp?url';
 import { Guidance, availableTips, tipText, TOPICS } from './guidance.js';
-import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS } from '../shared/content.js';
+import { SIZE, GRID, CELL, COLORS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS, MAX_HUMANS, HUMAN_LOBBY_SLOTS } from '../shared/content.js';
 import { placementPreview } from '../shared/placement.js';
 
 const $ = id => document.getElementById(id);
@@ -342,12 +342,15 @@ function renderLobby() {
   $('computer-ratio').disabled = room.you !== room.creator;
   $('computer-ratio').value = String(room.computersPerHuman ?? '');
   if (room.multi) {
-    $('lobby-description').textContent = `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
+    const humanCount = room.slots.slice(0, HUMAN_LOBBY_SLOTS).filter(slot => slot.controller === 'human').length;
+    $('lobby-description').textContent = humanCount > MAX_HUMANS ?
+      `You are ${room.slots[room.you].name} · At most ${MAX_HUMANS} humans can start. Extra players must leave.` :
+      `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
     const creator = room.you === room.creator;
     const automatic = connection.features.includes('auto-start-v1');
     for (const id of ['ready-button', 'top-ready-button']) $(id).hidden = creator && automatic;
     const slotCard = (index, label) => {
-      const slot = room.slots[index], humanSlot = index < 8, human = slot.controller === 'human';
+      const slot = room.slots[index], humanSlot = index < HUMAN_LOBBY_SLOTS, human = slot.controller === 'human';
       const options = humanSlot ? ['human', 'open', 'closed'] : ['ai', 'closed'];
       return `<article class="slot" style="--team:${COLORS[index]}">
         <div class="eyebrow">${label}${index === room.you ? ' · YOU' : ''}</div>
@@ -368,13 +371,16 @@ function renderLobby() {
       </article>`;
     };
     const template = document.createElement('template');
-    template.innerHTML = Array.from({ length: 8 }, (_, island) => `
-      <section class="island-slot"><h3>Island ${island + 1}</h3>
+    const islands = Array.from({ length: HUMAN_LOBBY_SLOTS }, (_, island) => island)
+      .filter(island => island < MAX_HUMANS || room.slots[island].controller === 'human');
+    template.innerHTML = islands.map(island => `
+      <section class="island-slot" data-island="${island}"><h3>Island ${island + 1}</h3>
         ${slotCard(island, 'HUMAN')}
-        ${!ratioSupported && room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(8 + island * 2, 'COMPUTER 1')}${slotCard(9 + island * 2, 'COMPUTER 2')}</details>` : ''}
+        ${!ratioSupported && room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(HUMAN_LOBBY_SLOTS + island * 2, 'COMPUTER 1')}${slotCard(HUMAN_LOBBY_SLOTS + island * 2 + 1, 'COMPUTER 2')}</details>` : ''}
       </section>`).join('');
     const container = $('slots');
-    if (!container.firstElementChild?.classList.contains('island-slot')) container.replaceChildren(template.content);
+    if (container.children.length !== islands.length || islands.some((island, index) => container.children[index]?.dataset.island !== String(island)))
+      container.replaceChildren(template.content);
     else for (const [index, desired] of [...template.content.children].entries()) {
       const current = container.children[index];
       const oldHuman = current.querySelector(':scope > article'), newHuman = desired.querySelector(':scope > article');
@@ -862,3 +868,4 @@ Object.defineProperty(window, 'redDragon', { value: Object.freeze({
   presentation: () => scene.presentation(),
   screenPoint: id => { const e = view?.entities.find(e => e.id === id); return e ? scene.screenPoint(e) : null; },
 }) });
+$('loading').hidden = true;

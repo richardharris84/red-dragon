@@ -5,14 +5,15 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 import { WebSocket } from 'ws';
 import { startServer } from '../server/index.js';
+import { scheduleTicks } from '../server/service.js';
 import { MatchMetrics } from '../server/match-metrics.js';
-import { STEP } from '../shared/content.js';
+import { STEP, MAX_HUMANS } from '../shared/content.js';
 import { mapLand } from '../shared/islands.js';
 import { createGame, placement, spawnBuilding, spawnUnit, supply, updateVision } from '../server/simulation.js';
 
 const origin = 'http://capacity.local';
 
-class Peer {
+export class Peer {
   constructor(socket) {
     this.socket = socket;
     this.latest = new Map();
@@ -22,6 +23,8 @@ class Peer {
     this.acks = 0;
     this.pending = new Map();
     this.commandLatencies = [];
+    this.rejections = [];
+    this.commandError = null;
     this.synced = false;
     this.features = [];
     this.failure = null;
@@ -29,7 +32,12 @@ class Peer {
       try {
         const message = JSON.parse(raw.toString());
         if (message.type === 'hello') this.features = message.features || [];
-        if (message.type === 'error') throw new Error(`Server rejected a request: ${message.message}`);
+        if (message.type === 'error') {
+          if (!this.pending.size || this.commandError || ![
+            'Select your own living units.', 'Target is not visible.', 'This player cannot issue commands.',
+          ].includes(message.message)) throw new Error(`Server rejected a request: ${message.message}`);
+          this.commandError = message.message;
+        }
         if (message.type === 'state') {
           this.states++; this.bytes += raw.length;
           if (message.room.fault) throw new Error(`Match fault: ${message.room.fault}`);
@@ -39,12 +47,18 @@ class Peer {
           }
         }
         if (message.type === 'ack') {
-          if (!message.ok) throw new Error('Server rejected a game command.');
           const sentAt = this.pending.get(message.seq);
           if (sentAt === undefined) throw new Error(`Unexpected command acknowledgement: ${message.seq}`);
-          this.commandLatencies.push(performance.now() - sentAt);
+          if (!message.ok) {
+            if (!this.commandError) throw new Error('Server rejected a game command without an expected error.');
+            this.rejections.push(this.commandError);
+            this.commandError = null;
+          } else {
+            if (this.commandError) throw new Error('Server accepted a command after reporting an error.');
+            this.commandLatencies.push(performance.now() - sentAt);
+            this.acks++;
+          }
           this.pending.delete(message.seq);
-          this.acks++;
         }
         this.latest.set(message.type, message);
         for (const listener of this.listeners) listener();
@@ -146,19 +160,19 @@ export function tickWindows(timestamps, start, elapsedMs, windowMs = 5000) {
 }
 
 export async function runCapacityCheck({
-  durationMs = 60_000, matchCount = 2, humansPerMatch = 8, secondMatchHumans = null, computersPerHuman = 2,
+  durationMs = 60_000, matchCount = 2, humansPerMatch = MAX_HUMANS, secondMatchHumans = null, computersPerHuman = 2,
   scenario = 'opening', scratchDir = tmpdir(),
 } = {}) {
   if (!Number.isInteger(durationMs) || durationMs < 1000 || durationMs > 300_000) throw new RangeError('Duration must be between 1 and 300 seconds.');
   if (!Number.isInteger(matchCount) || matchCount < 1 || matchCount > 2) throw new RangeError('Match count must be 1 or 2.');
-  if (!Number.isInteger(humansPerMatch) || humansPerMatch < 1 || humansPerMatch > 8) throw new RangeError('Human count must be between 1 and 8.');
-  if (secondMatchHumans !== null && (matchCount !== 2 || !Number.isInteger(secondMatchHumans) || secondMatchHumans < 1 || secondMatchHumans > 8))
-    throw new RangeError('Second match human count requires two matches and must be between 1 and 8.');
+  if (!Number.isInteger(humansPerMatch) || humansPerMatch < 1 || humansPerMatch > MAX_HUMANS) throw new RangeError(`Human count must be between 1 and ${MAX_HUMANS}.`);
+  if (secondMatchHumans !== null && (matchCount !== 2 || !Number.isInteger(secondMatchHumans) || secondMatchHumans < 1 || secondMatchHumans > MAX_HUMANS))
+    throw new RangeError(`Second match human count requires two matches and must be between 1 and ${MAX_HUMANS}.`);
   if (![1, 2].includes(computersPerHuman)) throw new RangeError('Computer ratio must be 1 or 2.');
   if (!['opening', 'economy', 'battle'].includes(scenario)) throw new RangeError('Unknown workload scenario.');
   const directory = await mkdtemp(join(resolve(scratchDir), 'red-dragon-capacity-'));
   const database = join(directory, 'capacity.sqlite');
-  let app, interval, durationTimer;
+  let app, stopTickTimer, durationTimer;
   const peers = [], rooms = [], ticks = [], tickTimes = [], steps = [];
   let measuring = false, checkpoints = 0, commandTimer, stage = 'starting isolated server';
   const delay = monitorEventLoopDelay({ resolution: 20 });
@@ -205,10 +219,11 @@ export async function runCapacityCheck({
     const start = performance.now(), cpuStart = process.cpuUsage();
     stage = 'measuring workload';
     delay.enable(); measuring = true;
-    interval = setInterval(() => app.service.tick(), STEP * 1000);
+    stopTickTimer = scheduleTicks(() => app.service.tick());
     const duration = new Promise(resolveWait => { durationTimer = setTimeout(resolveWait, durationMs); });
     const issueCommands = () => { for (const peer of peers) {
       const { state } = peer.latest.get('state');
+      if (state.players[state.you].eliminated) continue;
       const workers = state.entities.filter(entity => entity.owner === state.you && entity.kind === 'worker');
       if (!workers.length) continue;
       const mine = state.entities.filter(entity => entity.type === 'resource' && entity.kind === 'gold')
@@ -233,7 +248,7 @@ export async function runCapacityCheck({
     clearInterval(commandTimer); commandTimer = null;
     stage = 'waiting for command acknowledgements';
     await Promise.all(peers.map(peer => peer.wait('ack', message => message.seq === peer.lastSeq)));
-    measuring = false; clearInterval(interval); interval = null; delay.disable();
+    measuring = false; stopTickTimer(); stopTickTimer = null; delay.disable();
     stage = 'validating measured workload';
     const elapsedMs = performance.now() - start, cpu = process.cpuUsage(cpuStart);
     for (const peer of peers) if (peer.failure) throw peer.failure;
@@ -244,16 +259,24 @@ export async function runCapacityCheck({
     }));
     if (clients.some(client => client.states === 0)) throw new Error('A test client received no measured state updates.');
     if (!ticks.length || !steps.length || !checkpoints) throw new Error('The run did not capture ticks, simulation steps and checkpoints.');
+    const rejections = peers.flatMap(peer => peer.rejections);
     return {
       elapsedMs, matchCount: rooms.length,
       humansPerMatch: secondMatchHumans === null || secondMatchHumans === humansPerMatch ? humansPerMatch : null,
       humansByMatch: rooms.map(({ members }) => members.length), computersPerHuman, scenario,
+      survivingHumansByMatch: rooms.map(({ runtime }) => runtime.data.game.players
+        .filter(player => player.controller === 'human' && !player.eliminated).length),
       participantsPerMatch: secondMatchHumans === null || secondMatchHumans === humansPerMatch ? humansPerMatch * (1 + computersPerHuman) : null,
       participantsByMatch: rooms.map(({ runtime }) => runtime.data.game.players.length),
       clients: clients.length, snapshots: clients.reduce((sum, client) => sum + client.states, 0),
       snapshotBytes: clients.reduce((sum, client) => sum + client.bytes, 0), checkpoints,
       wireBytes: clients.reduce((sum, client) => sum + client.wireBytes, 0),
       acknowledgedCommands: peers.reduce((sum, peer) => sum + peer.acks, 0),
+      rejectedCommands: rejections.length,
+      commandRejectionReasons: rejections.reduce((counts, reason) => {
+        counts[reason] = (counts[reason] || 0) + 1;
+        return counts;
+      }, {}),
       tickSamples: ticks.length, tickMs: summary(ticks), simulationSamples: steps.length, stepMs: summary(steps),
       achievedTickRate: ticks.length / (elapsedMs / (STEP * 1000)),
       tickWindowRates: tickWindows(tickTimes, start, elapsedMs),
@@ -270,7 +293,7 @@ export async function runCapacityCheck({
     throw new Error(`${stage}: ${error.message}`, { cause: error });
   } finally {
     measuring = false;
-    if (interval) clearInterval(interval);
+    if (stopTickTimer) stopTickTimer();
     if (commandTimer) clearInterval(commandTimer);
     if (durationTimer) clearTimeout(durationTimer);
     delay.disable();
@@ -287,13 +310,13 @@ export function parseCapacityOptions(args) {
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
     if (!allowed.has(key) || !value || value.startsWith('--') || values.has(key))
-      throw new Error('Usage: node scripts/capacity-check.js [--seconds 1..300] [--matches 1..2] [--humans 1..8] [--second-humans 1..8] [--computers 1..2] [--scenario opening|economy|battle] [--scratch-dir EXISTING_DIRECTORY]');
+      throw new Error(`Usage: node scripts/capacity-check.js [--seconds 1..300] [--matches 1..2] [--humans 1..${MAX_HUMANS}] [--second-humans 1..${MAX_HUMANS}] [--computers 1..2] [--scenario opening|economy|battle] [--scratch-dir EXISTING_DIRECTORY]`);
     values.set(key, value);
   }
   return {
     durationMs: Number(values.get('--seconds') ?? 60) * 1000,
     matchCount: Number(values.get('--matches') ?? 2),
-    humansPerMatch: Number(values.get('--humans') ?? 8),
+    humansPerMatch: Number(values.get('--humans') ?? MAX_HUMANS),
     secondMatchHumans: values.has('--second-humans') ? Number(values.get('--second-humans')) : null,
     computersPerHuman: Number(values.get('--computers') ?? 2),
     scenario: values.get('--scenario') ?? 'opening',

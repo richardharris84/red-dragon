@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { VERSION, CELL } from '../shared/content.js';
+import { VERSION, CELL, MAX_HUMANS, HUMAN_LOBBY_SLOTS } from '../shared/content.js';
 import { MAX_WORLD_SIZE } from '../shared/islands.js';
 const joshSeeds = JSON.parse(readFileSync(new URL('./josh-seeds.json', import.meta.url), 'utf8'));
 const DATABASE_VERSION = 4;
@@ -119,7 +119,9 @@ export class MatchStore {
       COALESCE(json_extract(data, '$.multi'), 0) AS multi,
       (SELECT count(*) FROM json_each(rooms.data, '$.slots') WHERE json_extract(value, '$.controller') = 'human') AS humans,
       CASE WHEN json_extract(data, '$.multi') THEN
-        (SELECT count(*) FROM json_each(rooms.data, '$.slots') WHERE CAST(key AS INTEGER) < 8 AND json_extract(value, '$.controller') IN ('human', 'open'))
+        MIN(${MAX_HUMANS}, (SELECT count(*) FROM json_each(rooms.data, '$.slots')
+          WHERE (CAST(key AS INTEGER) < ${HUMAN_LOBBY_SLOTS} AND json_extract(value, '$.controller') = 'human')
+            OR (CAST(key AS INTEGER) < ${MAX_HUMANS} AND json_extract(value, '$.controller') = 'open')))
       ELSE json_array_length(data, '$.slots') END AS capacity
       FROM rooms WHERE match_version = ? AND json_extract(data, '$.status') = 'lobby'
       ORDER BY updated_at DESC LIMIT 100`).all(VERSION).map(row => ({ ...row, protected: Boolean(row.protected), multi: Boolean(row.multi) }));

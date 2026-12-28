@@ -23,6 +23,13 @@ export function createIslandLayout(humanCount, seed) {
   if (humanCount >= 5) {
     for (let z = -1; z <= 1; z++)
       for (let x = -1; x <= 1; x++) positions.push({ x: x * SPACING, z: z * SPACING, empty: x === 0 && z === 0 });
+  } else if (humanCount === 2) {
+    positions.push({ x: -SPACING / 2, z: 0, empty: false }, { x: SPACING / 2, z: 0, empty: false });
+  } else if (humanCount === 4) {
+    positions.push(
+      { x: 0, z: 0, empty: false }, { x: SPACING, z: 0, empty: false },
+      { x: SPACING, z: SPACING, empty: false }, { x: 0, z: SPACING, empty: false },
+    );
   } else {
     const radius = humanCount === 1 ? 0 : SPACING / (2 * Math.sin(Math.PI / humanCount));
     for (let i = 0; i < humanCount; i++) {

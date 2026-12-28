@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#111d22">
-  <meta name="description" content="Play Red Dragon Isles, a free browser strategy game. Build your island, command heroes, and battle computer opponents with up to eight players.">
+  <meta name="description" content="Play Red Dragon Isles, a free browser strategy game. Build your island, command heroes, and battle computer opponents with up to four players.">
   <link rel="canonical" href="https://dragonisles.app/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Red Dragon Isles">
   <meta property="og:title" content="Red Dragon Isles - Free Multiplayer Browser Strategy Game">
-  <meta property="og:description" content="Build your island, command heroes, and battle computer opponents with up to eight players. Play free in your browser.">
+  <meta property="og:description" content="Build your island, command heroes, and battle computer opponents with up to four players. Play free in your browser.">
   <meta property="og:url" content="https://dragonisles.app/">
   <meta property="og:image" content="https://dragonisles.app/social-card.jpg">
   <meta property="og:image:width" content="1200">
@@ -17,11 +17,16 @@
   <meta property="og:image:alt" content="Illustrated Red Dragon Isles key art with a knight, dragon, and skyline">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Red Dragon Isles - Free Multiplayer Browser Strategy Game">
-  <meta name="twitter:description" content="Build your island, command heroes, and battle computer opponents with up to eight players. Play free in your browser.">
+  <meta name="twitter:description" content="Build your island, command heroes, and battle computer opponents with up to four players. Play free in your browser.">
   <meta name="twitter:image" content="https://dragonisles.app/social-card.jpg">
   <meta name="twitter:image:alt" content="Illustrated Red Dragon Isles key art with a knight, dragon, and skyline">
   <link rel="icon" href="./favicon-source.png?no-inline" type="image/png" sizes="32x32">
   <title>Red Dragon Isles - Free Multiplayer Browser Strategy Game</title>
+  <style>
+    #loading { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; gap: 16px; padding: 24px; background: #10292e; color: #f4e4c4; font: 16px Georgia, serif; text-align: center; }
+    #loading[hidden] { display: none; }
+    #loading progress { width: min(260px, 70vw); accent-color: #d4a875; }
+  </style>
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -35,10 +40,10 @@
           "@type": "VideoGame",
           "name": "Red Dragon Isles",
           "url": "https://dragonisles.app/",
-          "description": "A free browser strategy game where up to eight players build islands, command heroes, and battle computer opponents.",
+          "description": "A free browser strategy game where up to four players build islands, command heroes, and battle computer opponents.",
           "genre": "Real-time strategy",
           "gamePlatform": "Web browser",
-          "numberOfPlayers": { "@type": "QuantitativeValue", "minValue": 1, "maxValue": 8 },
+          "numberOfPlayers": { "@type": "QuantitativeValue", "minValue": 1, "maxValue": 4 },
           "author": { "@type": "Person", "name": "Richard Harris" }
         }
       ]
@@ -46,6 +51,22 @@
   </script>
 </head>
 <body>
+  <div id="loading" role="status" aria-live="polite">
+    <strong>RED DRAGON ISLES</strong>
+    <span id="loading-message">Preparing the game...</span>
+    <progress aria-label="Preparing the game"></progress>
+    <noscript>JavaScript is required to play.</noscript>
+  </div>
+  <script>
+    setTimeout(() => {
+      if (!document.getElementById('loading').hidden)
+        document.getElementById('loading-message').textContent = 'Still preparing. If this takes too long, reload the page.';
+    }, 15000);
+    window.addEventListener('error', () => {
+      if (!document.getElementById('loading').hidden)
+        document.getElementById('loading-message').textContent = 'The game could not start. Please reload the page.';
+    });
+  </script>
   <div id="world" aria-label="Island battlefield"></div>
   <header id="topbar">
     <div class="branding">
@@ -72,7 +93,7 @@
       <div class="gold-rule"></div>
       <p>Raise your stronghold. Lead your oathbound.<br>Claim an island beneath crimson wings.</p>
       <div class="feature-list"><span>01 &nbsp; BUILD AN EMPIRE</span><span>02 &nbsp; COMMAND YOUR HERO</span><span>03 &nbsp; CHALLENGE THE DRAGONS</span></div>
-      <div class="edition">UP TO EIGHT COMMANDERS &nbsp; / &nbsp; CUSTOM ALLIANCES &nbsp; / &nbsp; COMPUTER OPPONENTS</div>
+      <div class="edition">UP TO FOUR COMMANDERS &nbsp; / &nbsp; CUSTOM ALLIANCES &nbsp; / &nbsp; COMPUTER OPPONENTS</div>
     </section>
     <section class="panel setup">
       <div class="eyebrow">YOUR NEXT CAMPAIGN</div>
@@ -144,7 +165,7 @@
         <select id="computer-ratio"><option value="" disabled>Choose a ratio</option><option value="1">1 Human : 1 Computer</option><option value="2">1 Human : 2 Computers</option></select>
       </label>
       <div id="slots"></div>
-      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. <span id="countdown-help" hidden>A 60-second countdown starts when the host is alone, all guests are ready, or eight humans have joined. The host can set sail without waiting for readiness. </span>Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
+      <p class="muted">Each human receives an island with the chosen number of computer opponents. The host can choose human alliances. <span id="countdown-help" hidden>A 60-second countdown starts when the host is alone, all guests are ready, or four humans have joined. The host can set sail without waiting for readiness. </span>Easy computers deal half damage, plan more slowly and delay base raids; all computers defend.</p>
       <p id="queue-status" role="status" hidden></p>
       <div class="lobby-footer"><button id="abandon-lobby" class="quiet">Exit room</button><button id="ready-button">Ready</button><button id="cancel-queue" hidden>Cancel wait</button><button id="start-button" class="primary">Set sail →</button></div>
     </div>

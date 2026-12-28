@@ -10,7 +10,9 @@ import { VERSION } from '../shared/content.js';
 import { unpackFog } from '../shared/fog.js';
 import Database from 'better-sqlite3';
 import { EventEmitter } from 'node:events';
-import { GameService } from '../server/service.js';
+import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { GameService, scheduleTicks } from '../server/service.js';
 
 const apps = [], clients = [], dirs = [];
 afterEach(async () => {
@@ -72,6 +74,48 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('corrects timer drift without replaying missed ticks and stops cleanly', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const tick = vi.fn(), stop = scheduleTicks(tick);
+    try {
+      now = 49;
+      vi.advanceTimersByTime(50);
+      expect(tick).not.toHaveBeenCalled();
+      now = 65;
+      vi.advanceTimersByTime(1);
+      expect(tick).toHaveBeenCalledTimes(1);
+      now = 100;
+      vi.advanceTimersByTime(34);
+      expect(tick).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(tick).toHaveBeenCalledTimes(2);
+      now = 225;
+      vi.advanceTimersByTime(50);
+      expect(tick).toHaveBeenCalledTimes(3);
+      vi.advanceTimersByTime(49);
+      expect(tick).toHaveBeenCalledTimes(3);
+      now = 275;
+      vi.advanceTimersByTime(1);
+      expect(tick).toHaveBeenCalledTimes(4);
+      stop();
+      now = 1000;
+      vi.advanceTimersByTime(1000);
+      expect(tick).toHaveBeenCalledTimes(4);
+    } finally { stop(); clock.mockRestore(); vi.useRealTimers(); }
+  });
+  it('does not reschedule a tick timer stopped by its callback', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(50);
+    const tick = vi.fn(() => stop()), stop = scheduleTicks(tick);
+    try {
+      clock.mockReturnValue(100);
+      vi.advanceTimersByTime(50);
+      expect(tick).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { stop(); clock.mockRestore(); vi.useRealTimers(); }
+  });
   it('expires only lobbies empty for a continuous 15 minutes', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 0, 1));
@@ -251,10 +295,10 @@ describe('durable authoritative sessions', () => {
       const code = service.sessions.get(host).code, runtime = service.rooms.get(code);
       await vi.advanceTimersByTimeAsync(30_000);
       const guests = [];
-      for (let i = 1; i < 8; i++) {
+      for (let i = 1; i < 4; i++) {
         const guest = socket(); guests.push(guest);
         await send(guest, { type: 'join', code, name: `Guest ${i}`, hero: 'mage' });
-        if (i < 7) expect(runtime.countdownDeadline).toBeUndefined();
+        if (i < 3) expect(runtime.countdownDeadline).toBeUndefined();
         if (i === 1) {
           await send(guest, { type: 'ready', ready: true });
           expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
@@ -271,10 +315,48 @@ describe('durable authoritative sessions', () => {
       expect(runtime.data.game).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
       expect(runtime.data.status).toBe('running');
-      expect(runtime.data.game.players).toHaveLength(16);
+      expect(runtime.data.game.players).toHaveLength(8);
     } finally {
       service.close(); store.close(); vi.useRealTimers();
     }
+  });
+  it('enforces four humans, reports lobby capacity, and preserves legacy reconnects', async () => {
+    const app = await server(), host = await client(app), humans = [host];
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(m => m.type === 'session');
+    for (let i = 1; i < 4; i++) {
+      const peer = await client(app); humans.push(peer);
+      peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
+      expect((await peer.wait(m => m.type === 'session')).slot).toBe(i);
+    }
+    const extra = await client(app);
+    extra.send({ type: 'list' });
+    const listing = await extra.wait(m => m.type === 'rooms');
+    expect(listing.rooms.find(room => room.code === session.code)).toMatchObject({ humans: 4, capacity: 4 });
+    extra.send({ type: 'join', code: session.code, name: 'Extra', hero: 'mage' });
+    await extra.wait(m => m.type === 'error' && m.message === 'Room is full.');
+    host.send({ type: 'configure', slot: 4, controller: 'open', hero: 'warden', team: 4 });
+    await host.wait(m => m.type === 'error' && m.message.includes('no longer available'));
+
+    const runtime = app.service.rooms.get(session.code), token = 'a'.repeat(64);
+    Object.assign(runtime.data.slots[4], {
+      controller: 'human', name: 'Legacy', hero: 'mage',
+      tokenHash: createHash('sha256').update(token).digest('hex'),
+    });
+    app.store.save(runtime.data);
+    extra.send({ type: 'resume', code: session.code, token });
+    expect((await extra.wait(m => m.type === 'session')).slot).toBe(4);
+    host.send({ type: 'start' });
+    await host.wait(m => m.type === 'error' && m.message.includes('At most 4 humans'));
+    expect(runtime.data.game).toBeNull();
+    extra.send({ type: 'leave' });
+    await extra.wait(m => m.type === 'left');
+    host.send({ type: 'computerRatio', computersPerHuman: 2 });
+    await host.wait(m => m.type === 'lobby' && m.room.computersPerHuman === 2);
+    host.send({ type: 'start' });
+    const state = await host.wait(m => m.type === 'state');
+    expect(state.state.players).toHaveLength(12);
+    expect(state.state.players.filter(player => player.controller === 'human')).toHaveLength(4);
   });
   it('lets the host start or queue an island match with unready connected guests', async () => {
     const store = new MatchStore(':memory:');
@@ -432,9 +514,9 @@ describe('durable authoritative sessions', () => {
     expect(restored.room.you).toBe(1);
     expect(restored.state.you).toBe(1);
   });
-  it.each([[5, 1], [6, 1], [7, 1], [8, 1], [8, 2]])('starts %i humans with %i computers each on the 3x3 map', async (humanCount, computersPerHuman) => {
+  it.each([[4, 1], [4, 2]])('starts %i humans with %i computers each', async (humanCount, computersPerHuman) => {
     const app = await server(), host = await client(app), humans = [host];
-    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Eight banners' });
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true, roomName: 'Four banners' });
     const session = await host.wait(m => m.type === 'session');
     for (let i = 1; i < humanCount; i++) {
       const peer = await client(app); humans.push(peer);
@@ -450,8 +532,7 @@ describe('durable authoritative sessions', () => {
     host.send({ type: 'start' });
     const started = await host.wait(m => m.type === 'state');
     expect(started.state.players).toHaveLength(humanCount * (1 + computersPerHuman));
-    expect(started.state.map.islands).toHaveLength(9);
-    expect(started.state.map.islands[4].empty).toBe(true);
+    expect(started.state.map.islands).toHaveLength(4);
     const last = await humans[humanCount - 1].wait(m => m.type === 'state');
     expect(last.state.you).toBe(humanCount - 1);
     for (const peer of humans) {

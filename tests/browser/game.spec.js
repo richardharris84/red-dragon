@@ -51,6 +51,7 @@ async function createSolo(page, mode = 'ffa', twoComputers = false, beforeCreate
   await page.locator('#room-name').fill('Playtester room');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
+  await expect(page.locator('#slots > .island-slot')).toHaveCount(4);
   if (mode === 'teams' || twoComputers) {
     await page.locator('#computer-ratio').selectOption('2');
     await page.waitForFunction(() => window.redDragon?.room?.computersPerHuman === 2);
@@ -100,6 +101,19 @@ async function panToNearestGold(page) {
   await minimap.tap({ position: { x: mineLocation.x * mapBounds.width, y: mineLocation.y * mapBounds.height } });
   await page.locator('#touch-controls [data-quick="map"]').tap();
 }
+test('shows loading feedback until the game initializes', async ({ page }) => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  await page.route('**/main.js', async route => { await blocked; await route.continue(); });
+  const navigation = page.goto('/', { waitUntil: 'load' });
+  try {
+    await expect(page.locator('#loading')).toBeVisible();
+    await expect(page.locator('#loading-message')).toHaveText('Preparing the game...');
+  } finally { release(); }
+  await navigation;
+  await expect(page.locator('#loading')).toBeHidden();
+});
+
 test('desktop shortcuts cycle idle peasants and Ctrl-click selects visible matching units', async ({ page }) => {
   test.setTimeout(90000);
   await page.setViewportSize({ width: 1200, height: 800 });

@@ -62,7 +62,7 @@ describe('authoritative RTS', () => {
     expect(snapshot(s, 0).starts).toBeUndefined();
     expect(snapshot(s, 0).map.islands[0].sites).toBeUndefined();
     const worker = own(s, 'worker', 3);
-    expect(worker.z).toBeGreaterThan(96);
+    expect(worker.x).toBeGreaterThan(96);
     expect(applyCommand(s, 3, { action: 'move', ids: [worker.id], point: s.starts[3] }).ok).toBe(true);
     expect(messageSchema.safeParse({ type: 'command', seq: 1, command: { action: 'move', ids: [worker.id], point: s.starts[3] } }).success).toBe(true);
     expect(applyCommand(s, 3, { action: 'move', ids: [worker.id], point: { x: s.map.width + 1, z: 0 } }).ok).toBe(false);
@@ -72,6 +72,20 @@ describe('authoritative RTS', () => {
     expect(placementPreview('tower', { x: 0, z: 0 }, view)).toBe('invalid');
     expect(() => stepGame(s)).not.toThrow();
   });
+  it('moves a ground unit across two bridges in the four-island grid', () => {
+    const participants = Array.from({ length: 4 }, (_, i) => ({
+      name: `Player ${i}`, controller: 'human', hero: 'warden', team: i, island: i,
+    }));
+    const s = createGame(participants, 42, { multiIsland: true });
+    const worker = own(s, 'worker'), start = s.map.islands[0], destination = s.map.islands[2];
+    s.entities = s.entities.filter(e => e.id === worker.id || e.kind === 'keep');
+    Object.assign(worker, { x: start.x, z: start.z });
+    const order = applyCommand(s, 0, { action: 'move', ids: [worker.id], point: { x: destination.x, z: destination.z } });
+    expect(order.ok).toBe(true);
+    for (let i = 0; i < 1800 && worker.order; i++) stepGame(s);
+    expect(worker.order).toBeNull();
+    expect(distance(worker, destination)).toBeLessThan(3);
+  }, 30000);
   it('leaves unassigned grid islands neutral when five humans use the 3x3 layout', () => {
     const participants = Array.from({ length: 10 }, (_, i) => ({
       name: `Player ${i}`, controller: i % 2 ? 'ai' : 'human',
@@ -208,6 +222,27 @@ describe('authoritative RTS', () => {
     spawnUnit(s, 0, 'worker', enemyHero);
     expect(snapshot(s, 0).entities.some(e => e.id === enemyHero.id)).toBe(true);
   });
+  it('preserves overlapping shared vision as sources move, die, or change team', () => {
+    const s = createGame(slots('teams')), first = own(s, 'worker', 1), second = own(s, 'worker', 2);
+    s.entities = s.entities.filter(e => e.id === first.id || e.id === second.id);
+    Object.assign(first, { x: 45, z: 45 });
+    Object.assign(second, { x: 50, z: 45 });
+    const check = () => {
+      const fog = snapshot(s, 1).fog;
+      for (let z = 0; z < 48; z++) for (let x = 0; x < 48; x++) {
+        const visible = [first, second].some(e => e.hp > 0 && e.team === 1 &&
+          Math.hypot(x * 2 + 1 - e.x, z * 2 + 1 - e.z) <= 12);
+        expect(fog[z * 48 + x] === 2).toBe(visible);
+      }
+    };
+    check();
+    first.x += 8.25; check();
+    second.hp = 0; check();
+    second.hp = 110; second.team = 0; check();
+    second.team = 1; check();
+    s.entities = s.entities.filter(e => e.id !== first.id);
+    first.hp = 0; check();
+  });
   it('reveals exactly the cells within a vision source radius', () => {
     const s = createGame(slots()), worker = own(s, 'worker');
     s.entities = s.entities.filter(e => e.owner !== 0 || e.id === worker.id);
@@ -234,6 +269,20 @@ describe('authoritative RTS', () => {
     expect(seen.attackTick).toBe(s.tick);
     hero.x = STARTS[0].x; hero.z = STARTS[0].z;
     expect(snapshot(s, 2).entities.some(e => e.id === hero.id)).toBe(false);
+  });
+  it('automatically attacks the nearest visible enemy and keeps encounter order for ties', () => {
+    const s = createGame(slots()), hero = own(s, 'hero');
+    s.entities = s.entities.filter(e => e.type !== 'unit' || e.id === hero.id);
+    const first = spawnUnit(s, 1, 'guard', { x: hero.x - 2, z: hero.z });
+    const second = spawnUnit(s, 1, 'guard', { x: hero.x + 2, z: hero.z });
+    stepGame(s);
+    expect(first.hp).toBeLessThan(340);
+    expect(second.hp).toBe(340);
+    first.x = hero.x - 4;
+    second.x = hero.x + 1;
+    hero.cooldown = 0;
+    stepGame(s);
+    expect(second.hp).toBeLessThan(340);
   });
   it('reports whether an owned worker is automatically fighting', () => {
     const s = createGame(slots()), worker = own(s, 'worker');

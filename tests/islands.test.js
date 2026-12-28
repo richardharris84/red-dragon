@@ -38,6 +38,37 @@ describe('island layouts', () => {
     expect(map.islands[4].x).toBe(map.islands[1].x);
     expect(map.islands[4].z).toBe(map.islands[3].z);
   });
+  it('places two islands side by side and joins them with a bridge', () => {
+    const map = createIslandLayout(2, 1), [left, right] = map.islands;
+    expect(left.z).toBe(right.z);
+    expect(left.x).toBeLessThan(right.x);
+    expect(map.bridges.map(({ from, to }) => [from, to])).toEqual([[1, 2]]);
+  });
+  it('places three islands in a triangle with bridges around its edges', () => {
+    const map = createIslandLayout(3, 1), [top, right, left] = map.islands;
+    expect(top.z).toBeLessThan(right.z);
+    expect(right.z).toBe(left.z);
+    expect(left.x).toBeLessThan(top.x);
+    expect(top.x).toBeLessThan(right.x);
+    expect(map.bridges.map(({ from, to }) => [from, to])).toEqual([[1, 2], [2, 3], [3, 1]]);
+  });
+  it('places four islands in a 2x2 grid with walkable edge bridges', () => {
+    const map = createIslandLayout(4, 1), [topLeft, topRight, bottomRight, bottomLeft] = map.islands;
+    expect(topLeft.z).toBe(topRight.z);
+    expect(bottomLeft.z).toBe(bottomRight.z);
+    expect(topLeft.x).toBe(bottomLeft.x);
+    expect(topRight.x).toBe(bottomRight.x);
+    expect(topLeft.x).toBeLessThan(topRight.x);
+    expect(topLeft.z).toBeLessThan(bottomLeft.z);
+    expect(map.bridges.map(({ from, to }) => [from, to])).toEqual([[1, 2], [2, 3], [3, 4], [4, 1]]);
+    for (const { from, to } of map.bridges) {
+      const start = map.islands[from - 1], end = map.islands[to - 1];
+      const path = findPath(start, end, new Set(), 2, map);
+      expect(path.length).toBeGreaterThan(0);
+      expect(Math.hypot(path.at(-1).x - end.x, path.at(-1).z - end.z)).toBeLessThanOrEqual(2);
+      expect(path.every(point => mapLand(map, point.x, point.z))).toBe(true);
+    }
+  });
   it('finds a land-only route across a bridge using map-specific dimensions', () => {
     const map = createIslandLayout(2, 1);
     const [start, end] = map.islands;

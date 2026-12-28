@@ -1,8 +1,9 @@
 import { mkdtemp, readdir, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import { expect, it } from 'vitest';
-import { parseCapacityOptions, prepareWorkload, runCapacityCheck, tickWindows } from '../scripts/capacity-check.js';
+import { parseCapacityOptions, Peer, prepareWorkload, runCapacityCheck, tickWindows } from '../scripts/capacity-check.js';
 import { createGame, supply } from '../server/simulation.js';
 
 it('runs isolated socket clients and checkpoints, then removes its scratch database', async () => {
@@ -14,6 +15,9 @@ it('runs isolated socket clients and checkpoints, then removes its scratch datab
     expect(result.simulationSamples).toBeGreaterThan(0);
     expect(result.checkpoints).toBeGreaterThan(0);
     expect(result.acknowledgedCommands).toBe(2);
+    expect(result.survivingHumansByMatch).toEqual([2]);
+    expect(result.rejectedCommands).toBe(0);
+    expect(result.commandRejectionReasons).toEqual({});
     expect(result.snapshots).toBeGreaterThanOrEqual(2);
     expect(result.snapshotBytes).toBeGreaterThan(0);
     expect(result.wireBytes).toBeGreaterThan(0);
@@ -29,13 +33,13 @@ it('rejects invalid capacity-check limits before starting a server', async () =>
   await expect(runCapacityCheck({ durationMs: 0 })).rejects.toThrow('Duration');
   await expect(runCapacityCheck({ matchCount: 3 })).rejects.toThrow('Match count');
   await expect(runCapacityCheck({ humansPerMatch: 0 })).rejects.toThrow('Human count');
-  await expect(runCapacityCheck({ humansPerMatch: 9 })).rejects.toThrow('Human count');
+  await expect(runCapacityCheck({ humansPerMatch: 5 })).rejects.toThrow('Human count');
   await expect(runCapacityCheck({ matchCount: 1, secondMatchHumans: 1 })).rejects.toThrow('Second match human count');
   await expect(runCapacityCheck({ secondMatchHumans: 0 })).rejects.toThrow('Second match human count');
   await expect(runCapacityCheck({ computersPerHuman: 3 })).rejects.toThrow('Computer ratio');
   await expect(runCapacityCheck({ scenario: 'unknown' })).rejects.toThrow('scenario');
   expect(parseCapacityOptions(['--matches', '1', '--humans', '2'])).toMatchObject({ matchCount: 1, humansPerMatch: 2 });
-  expect(parseCapacityOptions(['--matches', '2', '--humans', '8', '--second-humans', '1'])).toMatchObject({ humansPerMatch: 8, secondMatchHumans: 1 });
+  expect(parseCapacityOptions(['--matches', '2', '--humans', '4', '--second-humans', '1'])).toMatchObject({ humansPerMatch: 4, secondMatchHumans: 1 });
   expect(parseCapacityOptions(['--computers', '1', '--scenario', 'battle'])).toMatchObject({ computersPerHuman: 1, scenario: 'battle' });
   expect(() => parseCapacityOptions(['--matches', '1', '--matches', '2'])).toThrow('Usage');
   expect(() => parseCapacityOptions(['--matches'])).toThrow('Usage');
@@ -81,4 +85,24 @@ it('builds a supply-valid battle fixture for each participant', async () => {
 it('reports complete tick windows without treating a partial tail as a failure', () => {
   const timestamps = Array.from({ length: 195 }, (_, i) => i * 50);
   expect(tickWindows(timestamps, 0, 10_400)).toEqual([1, 0.95]);
+});
+
+it('reports stale command rejections while failing on unexpected errors', () => {
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.send = () => {};
+  const peer = new Peer(socket);
+  const message = value => socket.emit('message', Buffer.from(JSON.stringify(value)));
+  peer.command({ action: 'stop', ids: [1] });
+  message({ type: 'error', message: 'Select your own living units.' });
+  message({ type: 'ack', seq: 1, ok: false });
+  expect(peer.failure).toBeNull();
+  expect(peer.pending.size).toBe(0);
+  expect(peer.rejections).toEqual(['Select your own living units.']);
+  peer.command({ action: 'stop', ids: [2] });
+  message({ type: 'ack', seq: 2, ok: true });
+  expect(peer.acks).toBe(1);
+  peer.command({ action: 'stop', ids: [3] });
+  message({ type: 'error', message: 'Unexpected failure.' });
+  expect(peer.failure.message).toContain('Unexpected failure.');
 });

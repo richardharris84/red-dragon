@@ -3,13 +3,13 @@ import { createGame, snapshot } from '../../server/simulation.js';
 import { unpackFog } from '../../shared/fog.js';
 import { BUILDINGS } from '../../shared/content.js';
 
-test('renders an eight-human island snapshot and restores the intro terrain', async ({ page }) => {
-  const slots = Array.from({ length: 24 }, (_, i) => ({
+test('renders a four-human island snapshot and restores the intro terrain', async ({ page }) => {
+  const slots = Array.from({ length: 12 }, (_, i) => ({
     name: `Player ${i}`, controller: i % 3 ? 'ai' : 'human', hero: 'warden',
     team: i, island: Math.floor(i / 3),
   }));
   const state = createGame(slots, 42, { multiIsland: true });
-  const view = snapshot(state, 12);
+  const view = snapshot(state, 9);
   view.fog = [...unpackFog(view.fogPacked, state.map.width * state.map.height / 4)];
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -41,8 +41,8 @@ test('renders an eight-human island snapshot and restores the intro terrain', as
     width: state.map.width, height: state.map.height,
     fogWidth: state.map.width / 2, fogHeight: state.map.height / 2, errors: [],
   });
-  expect(result.before.cameraX).toBeCloseTo(state.starts[12].x);
-  expect(result.before.cameraZ).toBeCloseTo(state.starts[12].z + 4);
+  expect(result.before.cameraX).toBeCloseTo(state.starts[9].x);
+  expect(result.before.cameraZ).toBeCloseTo(state.starts[9].z + 4);
   expect(result.before.models).toBeGreaterThan(0);
   expect(result.reset).toEqual({ map: null, fogWidth: 48 });
   expect(errors).toEqual([]);

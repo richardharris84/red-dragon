@@ -158,21 +158,34 @@ function visionGrid(s, player, marked = null) {
   const team = s.players[player].team;
   let teams = visionCache.get(s);
   if (!teams) { teams = new Map(); visionCache.set(s, teams); }
-  const cached = teams.get(team), sources = [];
-  let unchanged = Boolean(cached);
-  for (const entity of s.entities) {
-    if (entity.team !== team || entity.owner < 0 || !alive(entity)) continue;
-    const previous = cached?.sources[sources.length];
-    if (!previous || previous.id !== entity.id || previous.x !== entity.x || previous.z !== entity.z ||
-        previous.kind !== entity.kind || previous.type !== entity.type) unchanged = false;
-    sources.push({ id: entity.id, x: entity.x, z: entity.z, kind: entity.kind, type: entity.type });
+  let cached = teams.get(team);
+  if (!cached || cached.width !== width || cached.height !== height) {
+    cached = { width, height, grid: new Uint8Array(width * height), counts: new Uint32Array(width * height), marked: new Set(), sources: new Map(), epoch: 0 };
+    teams.set(team, cached);
   }
-  if (unchanged && sources.length === cached.sources.length) {
-    if (marked) for (const index of cached.marked) marked.push(index);
-    return cached.grid;
-  }
-  const result = new Uint8Array(width * height), cells = [];
-  for (const e of sources) {
+  const epoch = ++cached.epoch;
+  let changed = false;
+  const prepareChange = () => {
+    // Callers can still be using the previously returned vision grid.
+    if (!changed) { cached.grid = cached.grid.slice(); changed = true; }
+  };
+  const remove = source => {
+    prepareChange();
+    for (const index of source.cells) if (--cached.counts[index] === 0) {
+      cached.grid[index] = 0;
+      cached.marked.delete(index);
+    }
+  };
+  for (const e of s.entities) {
+    if (e.team !== team || e.owner < 0 || !alive(e)) continue;
+    const previous = cached.sources.get(e.id);
+    if (previous && previous.x === e.x && previous.z === e.z && previous.kind === e.kind && previous.type === e.type) {
+      previous.epoch = epoch;
+      continue;
+    }
+    if (previous) remove(previous);
+    else prepareChange();
+    const cells = [];
     const r = (e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind]).sight;
     for (let z = Math.max(0, Math.floor((e.z - r) / CELL)); z <= Math.min(height - 1, Math.floor((e.z + r) / CELL)); z++) {
       const dz = z * CELL + 1 - e.z, remaining = r * r - dz * dz;
@@ -181,14 +194,21 @@ function visionGrid(s, player, marked = null) {
       for (let x = Math.max(0, Math.floor((e.x - reach - 1) / CELL)); x <= Math.min(width - 1, Math.ceil((e.x + reach - 1) / CELL)); x++)
         if ((x * CELL + 1 - e.x) ** 2 <= remaining) {
           const index = z * width + x;
-          if (!result[index]) cells.push(index);
-          result[index] = 1;
+          cells.push(index);
+          if (cached.counts[index]++ === 0) {
+            cached.grid[index] = 1;
+            cached.marked.add(index);
+          }
         }
     }
+    cached.sources.set(e.id, { x: e.x, z: e.z, kind: e.kind, type: e.type, cells, epoch });
   }
-  teams.set(team, { grid: result, marked: cells, sources });
-  if (marked) for (const index of cells) marked.push(index);
-  return result;
+  for (const [id, source] of cached.sources) if (source.epoch !== epoch) {
+    remove(source);
+    cached.sources.delete(id);
+  }
+  if (marked) for (const index of cached.marked) marked.push(index);
+  return cached.grid;
 }
 export function updateVision(s) {
   const teamCache = new Map();
@@ -210,7 +230,8 @@ export function updateVision(s) {
 }
 function visible(s, player, entity) { return entity.team === s.players[player].team || Boolean(visionGrid(s, player)[worldCell(s, entity.x, entity.z)]); }
 function publicEntity(s, e, own) {
-  const definition = e.type === 'resource' ? null : stats(s, e);
+  const definition = e.type === 'resource' ? null : e.kind === 'hero' ? stats(s, e) :
+    e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind];
   const value = { id: e.id, type: e.type, kind: e.kind, x: e.x, z: e.z, owner: e.owner, team: e.team, radius: e.radius, hp: e.hp, maxHp: definition?.hp || 1 };
   if (e.attackTick !== undefined) value.attackTick = e.attackTick;
   if (e.type === 'resource') value.amount = e.amount;
@@ -402,7 +423,8 @@ function walk(s, e, goal, stop, blocked) {
   }
   const next = e.path[0];
   if (!next) return false;
-  const d = distance(e, next), amount = stats(s, e).speed * (e.slow > 0 ? 0.5 : 1) * STEP;
+  const speed = e.kind === 'hero' ? stats(s, e).speed : UNITS[e.kind].speed;
+  const d = distance(e, next), amount = speed * (e.slow > 0 ? 0.5 : 1) * STEP;
   if (d <= amount) { e.x = next.x; e.z = next.z; e.path.shift(); }
   else { e.x += (next.x - e.x) / d * amount; e.z += (next.z - e.z) / d * amount; }
   return false;
@@ -462,7 +484,8 @@ function aiTurn(s, player) {
   const base = playerStart(s, player.id);
   const keep = s.entities.find(e => e.owner === player.id && e.kind === 'keep' && alive(e));
   const reserveRadius = Math.max(8, (keep?.radius || 0) + 3.5);
-  const combatUnits = ownerEntities(s, player.id).filter(e => e.type === 'unit' && e.kind !== 'worker');
+  const own = ownerEntities(s, player.id);
+  const combatUnits = own.filter(e => e.type === 'unit' && e.kind !== 'worker');
   const reserveCount = Math.ceil(combatUnits.length * 0.2);
   const reserves = [...combatUnits].sort((a, b) => Number(Boolean(b.baseReserve)) - Number(Boolean(a.baseReserve)) ||
     distance(a, base) - distance(b, base) || a.id - b.id).slice(0, reserveCount);
@@ -480,7 +503,7 @@ function aiTurn(s, player) {
     const seen = candidates.length ? visionGrid(s, player.id) : null;
     const threat = candidates.find(e => seen[worldCell(s, e.x, e.z)]);
     if (threat) {
-      const defenders = ownerEntities(s, player.id).filter(e => e.type === 'unit' && e.kind !== 'worker' &&
+      const defenders = own.filter(e => e.type === 'unit' && e.kind !== 'worker' &&
         !(e.order?.action === 'attackMove' && distance(e.order.point, threat) < 2));
       if (defenders.length) applyCommand(s, player.id, { action: 'attackMove', ids: defenders.map(e => e.id), point: { x: threat.x, z: threat.z } });
     }
@@ -488,7 +511,7 @@ function aiTurn(s, player) {
   if (s.tick < state.next) return;
   const previousCadence = player.difficulty === 'easy' ? 80 : 40;
   state.next = s.tick + previousCadence * 2;
-  const own = ownerEntities(s, player.id), units = own.filter(e => e.type === 'unit'), buildings = own.filter(e => e.type === 'building');
+  const units = own.filter(e => e.type === 'unit'), buildings = own.filter(e => e.type === 'building');
   const seen = visionGrid(s, player.id);
   const resources = s.entities.filter(e => e.type === 'resource' && e.amount > 0 && seen[worldCell(s, e.x, e.z)]);
   units.filter(e => e.kind === 'worker').forEach((worker, i) => {
@@ -649,8 +672,17 @@ export function stepGame(s) {
     const grid = e.owner < 0 ? null : grids.get(e.owner);
     let target = e.order?.action === 'attack' ? s.entities.find(t => t.id === e.order.target && enemy(e, t) && (!grid || grid[worldCell(s, t.x, t.z)])) : null;
     if (!target) {
-      const range = e.owner < 0 ? 12 : Math.max(9, stats(s, e).range + 2);
-      target = nearby(e, range + 4).filter(t => t !== e && enemy(e, t) && distance(t, e) < range + t.radius && (!grid || grid[worldCell(s, t.x, t.z)])).sort((a, b) => distance(a, e) - distance(b, e))[0];
+      const range = e.owner < 0 ? 12 : Math.max(9,
+        (e.kind === 'hero' ? stats(s, e).range : (e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind]).range) + 2);
+      let closest = Infinity;
+      for (const candidate of nearby(e, range + 4)) {
+        if (candidate === e || !enemy(e, candidate)) continue;
+        const d = distance(candidate, e);
+        if (d < range + candidate.radius && d < closest && (!grid || grid[worldCell(s, candidate.x, candidate.z)])) {
+          target = candidate;
+          closest = d;
+        }
+      }
     }
     if (target && e.baseReserve && distance(target, playerStart(s, e.owner)) >= 22) target = null;
     if (target) { if (e.type === 'unit') e.inCombat = true; combat(s, e, target, blocked); }

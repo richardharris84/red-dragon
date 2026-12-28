@@ -1,5 +1,8 @@
 export const VERSION = 2;
 export const STEP = 0.05;
+export const MAX_HUMANS = 4;
+// Preserve the original lobby slot indices for saved rooms and reconnect keys.
+export const HUMAN_LOBBY_SLOTS = 8;
 export const SIZE = 96;
 export const CELL = 2;
 export const GRID = SIZE / CELL;
