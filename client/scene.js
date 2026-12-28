@@ -478,16 +478,19 @@ export class Battlefield {
     this.terrain();
   }
   preview() {
-    const examples = [
-      ...STARTS.map((p, i) => ({ id: -i - 1, type: 'building', kind: 'keep', owner: i, ...p, radius: 3 })),
-      { id: -10, type: 'unit', kind: 'elder', owner: -1, x: 48, z: 39, radius: 3 },
-    ];
-    for (let i = 0; i < 40; i++) {
-      const a = i * 2.3999, r = 23 + i % 3 * 5;
-      examples.push({ id: -20 - i, type: 'resource', kind: 'lumber', owner: -1, radius: 0.8, x: 48 + Math.cos(a) * r, z: 48 + Math.sin(a) * r });
+    if (this.cinematic) {
+      this.entityRoot.visible = false; this.introRoot.visible = true;
+    } else {
+      const examples = [
+        ...STARTS.map((p, i) => ({ id: -i - 1, type: 'building', kind: 'keep', owner: i, ...p, radius: 3 })),
+        { id: -10, type: 'unit', kind: 'elder', owner: -1, x: 48, z: 39, radius: 3 },
+      ];
+      for (let i = 0; i < 40; i++) {
+        const a = i * 2.3999, r = 23 + i % 3 * 5;
+        examples.push({ id: -20 - i, type: 'resource', kind: 'lumber', owner: -1, radius: 0.8, x: 48 + Math.cos(a) * r, z: 48 + Math.sin(a) * r });
+      }
+      for (const e of examples) { const model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z) + 0.05, e.z); this.entityRoot.add(model); this.models.set(e.id, model); }
     }
-    for (const e of examples) { const model = makeEntity(e, this.onError); model.position.set(e.x, surfaceHeight(e.x, e.z) + 0.05, e.z); this.entityRoot.add(model); this.models.set(e.id, model); }
-    if (this.cinematic) { this.entityRoot.visible = false; this.introRoot.visible = true; }
     this.target.set(48, 0, 42); this.zoom = 77;
   }
   cinematicSet() {
