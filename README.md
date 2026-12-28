@@ -100,7 +100,9 @@ Human players can choose Human or Elf in their lobby slot. Elves use original st
 
 The host can choose Fantasy Heartlands instead of the default Dragon Isles map. Heartlands is connected land with guarded neutral camps; the player whose unit defeats a camp's final guardian receives 200 gold once. Clearing a camp with a building or neutral unit awards no gold, and camps cannot be captured again.
 
-On the welcome screen, **Optional local camp artwork** lets a player select their own compatible `POLY_FantasyMale_Combat.glb` and `SM_Tent_A.glb` together. The files are read locally, are not uploaded or shared with other players, and must be selected again after a reload; default artwork remains unchanged for everyone else. The character must contain a skinned mesh and the idle, `Walk_N`, `Run_N`, `Attack`, `Work`, and `Cast` clips. External asset references are rejected. Only use and distribute converted assets as their licenses permit.
+On the welcome screen, **Optional local Heartlands artwork** lets a player select any of the supported converted camp props, trees, rocks, or male/female characters. These files are read locally, are not uploaded or shared with other players, and must be selected again after a reload; default artwork remains unchanged for everyone else and on Dragon Isles. Scenery appears at Heartlands resources and camps; characters appear as neutral camp guards. If multiple versions of one character are selected, Combat takes precedence over Locomotion and Studio. Older variants fall back to idle when an animation is absent. External asset references are rejected. Only use and distribute converted assets as their licenses permit.
+
+The supplied procedural Combat actions are simple unarmed gestures, not polished weapon combat. Their poses were visually reviewed outside a live match.
 
 Computer players reserve at least 20% of their combat units, including heroes, near their own base; the reserve can defend against nearby threats. The reserve is rounded up and reassigned as armies change.
 

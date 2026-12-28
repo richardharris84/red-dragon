@@ -11,8 +11,10 @@ function glb(name, json) {
 }
 
 describe('local artwork', () => {
-  it('requires both specifically named files', async () => {
-    await expect(loadLocalArt([], material => material)).rejects.toThrow('Select exactly');
+  it('rejects empty, unsupported, or duplicate selections', async () => {
+    await expect(loadLocalArt([], material => material)).rejects.toThrow('Select at least one');
+    await expect(loadLocalArt([{ name: 'other.glb' }], material => material)).rejects.toThrow('Unsupported');
+    await expect(loadLocalArt([{ name: 'SM_Tent_A.glb' }, { name: 'SM_Tent_A.glb' }], material => material)).rejects.toThrow('unique');
   });
 
   it('rejects external buffer and image references before loading', async () => {
@@ -21,9 +23,8 @@ describe('local artwork', () => {
       { buffers: [{}], images: [{ uri: 'https://example.com/image.png' }] },
       { buffers: [{ uri: '' }] },
     ]) {
-      const guard = glb('POLY_FantasyMale_Combat.glb', json);
-      const tent = glb('SM_Tent_A.glb', { buffers: [{}] });
-      await expect(loadLocalArt([guard, tent], material => material)).rejects.toThrow('must contain all assets internally');
+      const tent = glb('SM_Tent_A.glb', json);
+      await expect(loadLocalArt([tent], material => material)).rejects.toThrow('must contain all assets internally');
     }
   });
 });

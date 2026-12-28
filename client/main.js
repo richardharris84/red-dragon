@@ -50,9 +50,9 @@ $('local-art').addEventListener('change', async event => {
   input.disabled = true; $('local-art-status').textContent = 'Loading local artwork...';
   try {
     await scene.useLocalArt(input.files);
-    $('local-art-status').textContent = 'Local camp artwork is ready. Reload to select different files.';
+    $('local-art-status').textContent = 'Local Heartlands artwork is ready. Reload to select different files.';
   } catch (error) {
-    console.error('Local camp artwork could not load:', error);
+    console.error('Local Heartlands artwork could not load:', error);
     $('local-art-status').textContent = `Local artwork could not load: ${error.message}`;
     input.value = ''; input.disabled = false;
   }
