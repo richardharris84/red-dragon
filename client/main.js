@@ -45,18 +45,6 @@ try {
   $('quality').value = matchMedia('(pointer: coarse)').matches ? 'low' : saved || 'medium';
 } catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
 const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });
-$('local-art').addEventListener('change', async event => {
-  const input = event.currentTarget;
-  input.disabled = true; $('local-art-status').textContent = 'Loading local artwork...';
-  try {
-    await scene.useLocalArt(input.files);
-    $('local-art-status').textContent = 'Local Heartlands artwork is ready. Reload to select different files.';
-  } catch (error) {
-    console.error('Local Heartlands artwork could not load:', error);
-    $('local-art-status').textContent = `Local artwork could not load: ${error.message}`;
-    input.value = ''; input.disabled = false;
-  }
-});
 let openingTimer;
 function finishOpening() {
   clearTimeout(openingTimer);

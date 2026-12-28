@@ -7,6 +7,9 @@ const props = ['SM_Tent_A', 'SM_Tree_A_Full', 'SM_Tree_B_Full', 'SM_Tree_C_Full'
   'SM_Rock_Medium_A', 'SM_Rock_Medium_B', 'SM_Rock_Medium_C', 'SM_Crate', 'SM_Firewood_A', 'SM_Log_A'];
 const variants = ['Combat', 'Locomotion', 'Studio'];
 const characters = ['Male', 'Female'];
+const hostedBase = 'https://assets.dragonisles.app';
+const hostedNames = [...props.map(name => `${name}.glb`),
+  ...characters.map(character => `POLY_Fantasy${character}_Combat.glb`)];
 const supported = new Set([
   ...props.map(name => `${name}.glb`),
   ...characters.flatMap(character => variants.map(variant => `POLY_Fantasy${character}_${variant}.glb`)),
@@ -66,6 +69,15 @@ export async function loadLocalArt(files, withVision) {
     art.guards.push({ ...guard, idle, clips });
   }
   return art;
+}
+
+export async function loadHostedArt(withVision) {
+  const files = await Promise.all(hostedNames.map(async name => {
+    const response = await fetch(`${hostedBase}/${name}`);
+    if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+    return new File([await response.blob()], name);
+  }));
+  return loadLocalArt(files, withVision);
 }
 
 export function attachLocalGuard(group, template) {

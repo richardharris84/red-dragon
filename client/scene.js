@@ -10,7 +10,7 @@ import { surfaceHeight } from './terrain.js';
 import { updateBuildingOcclusion, releaseBuildingOcclusion } from './occlusion.js';
 import { updateBuildingFire, animateBuildingFire, releaseBuildingFire } from './building-fire.js';
 import { mapLand } from '../shared/islands.js';
-import { loadLocalArt, attachLocalGuard, attachLocalProp, attachLocalCamp } from './local-art.js';
+import { loadHostedArt, attachLocalGuard, attachLocalProp, attachLocalCamp } from './local-art.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
@@ -620,15 +620,20 @@ export class Battlefield {
     this.entityRoot.visible = !this.celebrating && Boolean(this.view);
     this.effectRoot.visible = !this.celebrating;
   }
-  async useLocalArt(files) {
-    if (this.localArt) throw new Error('Reload the page before selecting different local artwork.');
-    this.localArt = await loadLocalArt(files, withVision);
+  async useHostedArt() {
+    this.localArt = await loadHostedArt(withVision);
     for (const camp of this.campDecorations) attachLocalCamp(camp, this.localArt);
   }
   setView(view) {
     this.endOpening();
     const first = !this.view;
     if (first && view.map) this.replaceTerrain(view.map, view.traders);
+    if (view.map?.kind === 'fantasy' && !this.artLoading) {
+      this.artLoading = this.useHostedArt().catch(error => {
+        console.error('Heartlands artwork could not load:', error);
+        this.onError('Heartlands artwork could not load. The default artwork will be used; reload to retry.');
+      });
+    }
     this.view = view; this.fog.visible = false; vision.enabled.value = 1;
     if (this.introRoot && !this.celebrating) { this.introRoot.visible = false; this.entityRoot.visible = true; }
     if (first) {
