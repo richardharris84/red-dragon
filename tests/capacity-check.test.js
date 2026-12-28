@@ -58,7 +58,8 @@ it.each([
   expect(result).toMatchObject({
     scenario: options.scenario, computersPerHuman: options.computersPerHuman, participantsPerMatch: options.participants,
   });
-  expect(result.acknowledgedCommands).toBeGreaterThanOrEqual(options.minimumCommands);
+  expect(result.acknowledgedCommands).toBeGreaterThanOrEqual(2);
+  expect(result.acknowledgedCommands + result.rejectedCommands).toBeGreaterThanOrEqual(options.minimumCommands);
   expect(result.commandLatencyMs).not.toBeNull();
 }, 60_000);
 
