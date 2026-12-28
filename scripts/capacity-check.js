@@ -207,7 +207,9 @@ export async function runCapacityCheck({
       await prepareWorkload(runtime.data.game, scenario);
       for (const peer of members) peer.latest.delete('state');
       app.service.announce(runtime);
-      await Promise.all(members.map(peer => peer.wait('state')));
+      await Promise.all(members.map(peer => peer.wait('state', message => scenario === 'opening' ||
+        message.state.entities.filter(entity => entity.owner === message.state.you &&
+          ['guard', 'ranger'].includes(entity.kind)).length >= (scenario === 'battle' ? 8 : 2))));
       rooms.push({ members, runtime });
     }
     stage = 'waiting for participants to synchronize';
