@@ -146,12 +146,14 @@ export function tickWindows(timestamps, start, elapsedMs, windowMs = 5000) {
 }
 
 export async function runCapacityCheck({
-  durationMs = 60_000, matchCount = 2, humansPerMatch = 8, computersPerHuman = 2,
+  durationMs = 60_000, matchCount = 2, humansPerMatch = 8, secondMatchHumans = null, computersPerHuman = 2,
   scenario = 'opening', scratchDir = tmpdir(),
 } = {}) {
   if (!Number.isInteger(durationMs) || durationMs < 1000 || durationMs > 300_000) throw new RangeError('Duration must be between 1 and 300 seconds.');
   if (!Number.isInteger(matchCount) || matchCount < 1 || matchCount > 2) throw new RangeError('Match count must be 1 or 2.');
   if (!Number.isInteger(humansPerMatch) || humansPerMatch < 1 || humansPerMatch > 8) throw new RangeError('Human count must be between 1 and 8.');
+  if (secondMatchHumans !== null && (matchCount !== 2 || !Number.isInteger(secondMatchHumans) || secondMatchHumans < 1 || secondMatchHumans > 8))
+    throw new RangeError('Second match human count requires two matches and must be between 1 and 8.');
   if (![1, 2].includes(computersPerHuman)) throw new RangeError('Computer ratio must be 1 or 2.');
   if (!['opening', 'economy', 'battle'].includes(scenario)) throw new RangeError('Unknown workload scenario.');
   const directory = await mkdtemp(join(resolve(scratchDir), 'red-dragon-capacity-'));
@@ -167,12 +169,13 @@ export async function runCapacityCheck({
     const save = app.service.save.bind(app.service);
     app.service.save = runtime => { if (measuring) checkpoints++; return save(runtime); };
     for (let roomIndex = 0; roomIndex < matchCount; roomIndex++) {
+      const humanCount = roomIndex === 1 && secondMatchHumans !== null ? secondMatchHumans : humansPerMatch;
       stage = `connecting participants for match ${roomIndex + 1}`;
       const host = await connect(app.port), members = [host];
       peers.push(host);
       host.send({ type: 'create', name: `Host ${roomIndex}`, hero: 'warden', mode: 'ffa', multi: true });
       const session = await host.wait('session');
-      for (let i = 1; i < humansPerMatch; i++) {
+      for (let i = 1; i < humanCount; i++) {
         const peer = await connect(app.port);
         peers.push(peer); members.push(peer);
         peer.send({ type: 'join', code: session.code, name: `Guest ${i}`, hero: 'mage' });
@@ -181,9 +184,9 @@ export async function runCapacityCheck({
       host.send({ type: 'computerRatio', computersPerHuman });
       await host.wait('lobby', message => message.room.computersPerHuman === computersPerHuman);
       for (const peer of members) peer.send({ type: 'ready', ready: true });
-      await host.wait('lobby', message => message.room.slots.slice(0, humansPerMatch).every(slot => slot.ready));
+      await host.wait('lobby', message => message.room.slots.slice(0, humanCount).every(slot => slot.ready));
       host.send({ type: 'start' });
-      await Promise.all(members.map(peer => peer.wait('state', message => message.state.players.length === humansPerMatch * (1 + computersPerHuman))));
+      await Promise.all(members.map(peer => peer.wait('state', message => message.state.players.length === humanCount * (1 + computersPerHuman))));
       const runtime = app.service.rooms.get(session.code);
       stage = `preparing ${scenario} fixture for match ${roomIndex + 1}`;
       runtime.data.game = createGame(runtime.data.slots, 42, { multiIsland: true });
@@ -242,8 +245,11 @@ export async function runCapacityCheck({
     if (clients.some(client => client.states === 0)) throw new Error('A test client received no measured state updates.');
     if (!ticks.length || !steps.length || !checkpoints) throw new Error('The run did not capture ticks, simulation steps and checkpoints.');
     return {
-      elapsedMs, matchCount: rooms.length, humansPerMatch, computersPerHuman, scenario,
-      participantsPerMatch: humansPerMatch * (1 + computersPerHuman),
+      elapsedMs, matchCount: rooms.length,
+      humansPerMatch: secondMatchHumans === null || secondMatchHumans === humansPerMatch ? humansPerMatch : null,
+      humansByMatch: rooms.map(({ members }) => members.length), computersPerHuman, scenario,
+      participantsPerMatch: secondMatchHumans === null || secondMatchHumans === humansPerMatch ? humansPerMatch * (1 + computersPerHuman) : null,
+      participantsByMatch: rooms.map(({ runtime }) => runtime.data.game.players.length),
       clients: clients.length, snapshots: clients.reduce((sum, client) => sum + client.states, 0),
       snapshotBytes: clients.reduce((sum, client) => sum + client.bytes, 0), checkpoints,
       wireBytes: clients.reduce((sum, client) => sum + client.wireBytes, 0),
@@ -277,17 +283,18 @@ export async function runCapacityCheck({
 }
 
 export function parseCapacityOptions(args) {
-  const allowed = new Set(['--seconds', '--matches', '--humans', '--computers', '--scenario', '--scratch-dir']), values = new Map();
+  const allowed = new Set(['--seconds', '--matches', '--humans', '--second-humans', '--computers', '--scenario', '--scratch-dir']), values = new Map();
   for (let i = 0; i < args.length; i += 2) {
     const key = args[i], value = args[i + 1];
     if (!allowed.has(key) || !value || value.startsWith('--') || values.has(key))
-      throw new Error('Usage: node scripts/capacity-check.js [--seconds 1..300] [--matches 1..2] [--humans 1..8] [--computers 1..2] [--scenario opening|economy|battle] [--scratch-dir EXISTING_DIRECTORY]');
+      throw new Error('Usage: node scripts/capacity-check.js [--seconds 1..300] [--matches 1..2] [--humans 1..8] [--second-humans 1..8] [--computers 1..2] [--scenario opening|economy|battle] [--scratch-dir EXISTING_DIRECTORY]');
     values.set(key, value);
   }
   return {
     durationMs: Number(values.get('--seconds') ?? 60) * 1000,
     matchCount: Number(values.get('--matches') ?? 2),
     humansPerMatch: Number(values.get('--humans') ?? 8),
+    secondMatchHumans: values.has('--second-humans') ? Number(values.get('--second-humans')) : null,
     computersPerHuman: Number(values.get('--computers') ?? 2),
     scenario: values.get('--scenario') ?? 'opening',
     scratchDir: values.get('--scratch-dir') ?? tmpdir(),
