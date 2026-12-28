@@ -54,6 +54,7 @@ test('loads local camp artwork without uploading it and starts Heartlands', asyn
     };
   })).toEqual({ independent: true, firstState: 'walk', secondState: 'idle', tentChildren: 1 });
   await page.locator('#player-name').fill('Local artwork');
+  await page.locator('#room-name').fill('Local artwork test');
   await page.locator('#create-button').click();
   await expect(page.locator('#lobby')).toBeVisible();
   await page.locator('#map-choice').selectOption('fantasy');
