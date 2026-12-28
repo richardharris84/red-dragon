@@ -36,12 +36,10 @@ export class Connection {
     const socket = new WebSocket(this.url);
     this.socket = socket;
     await new Promise((resolve, reject) => {
-      let opened = false;
+      let greeted = false;
       const timeout = setTimeout(() => { socket.close(); reject(new Error('Server connection timed out. Check that the game server is running.')); }, 10000);
       socket.onopen = () => {
-        clearTimeout(timeout);
         if (generation !== this.generation) { socket.close(); reject(new Error('Connection superseded.')); return; }
-        opened = true; this.retry = 0; this.onStatus('Connected', true); resolve();
       };
       socket.onerror = () => { clearTimeout(timeout); reject(new Error('Cannot reach the game server. Start it locally or check the configured WSS address.')); };
       socket.onmessage = event => {
@@ -49,7 +47,10 @@ export class Connection {
         let value;
         try { value = JSON.parse(event.data); }
         catch { this.onError('The server sent an unreadable response.'); return; }
-        if (value.type === 'hello' && value.version !== VERSION) { this.onError('Client/server versions differ. Reload after the operator updates both services.'); socket.close(); return; }
+        if (value.type === 'hello' && value.version !== VERSION) {
+          const error = new Error('Client/server versions differ. Reload after the operator updates both services.');
+          clearTimeout(timeout); reject(error); this.onError(error.message); socket.close(); return;
+        }
         if (value.type === 'state' && value.state?.map) {
           try {
             value.state.fog = unpackFog(value.state.fogPacked, value.state.map.width / CELL * (value.state.map.height / CELL));
@@ -57,7 +58,11 @@ export class Connection {
             this.onError('The server sent invalid map visibility data.'); socket.close(); return;
           }
         }
-        if (value.type === 'hello') this.features = Array.isArray(value.features) ? value.features : [];
+        if (value.type === 'hello') {
+          this.features = Array.isArray(value.features) ? value.features : [];
+          if (this.features.includes('races-v1')) this.send({ type: 'clientFeatures', races: true, fantasyMap: this.features.includes('fantasy-map-v1') });
+          clearTimeout(timeout); greeted = true; this.retry = 0; this.onStatus('Connected', true); resolve();
+        }
         if (value.type === 'session') {
           this.seq = value.seq;
           this.session = { code: value.code, token: value.token, server: this.url };
@@ -76,7 +81,7 @@ export class Connection {
       socket.onclose = () => {
         clearTimeout(timeout);
         if (generation !== this.generation) return;
-        if (!opened) reject(new Error('The server closed the connection before it was ready.'));
+        if (!greeted) reject(new Error('The server closed the connection before it was ready.'));
         this.onStatus('Disconnected — match may continue', false);
         this.scheduleRetry();
       };

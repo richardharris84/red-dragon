@@ -312,17 +312,18 @@ function receive(message) {
     select(selected.filter(id => view.entities.some(e => e.id === id)), false);
     $('resources').hidden = false; $('match-title').hidden = true;
     const player = view.players[view.you];
+    const battlefield = view.map?.kind === 'fantasy' ? 'battlefield' : 'island';
     $('resources').innerHTML = `<span>◆ ${Math.floor(player.gold)} <small>GOLD</small></span><span>♣ ${Math.floor(player.lumber)} <small>LUMBER</small></span><span>${player.supply.used}/${player.supply.cap} <small>SUPPLY</small></span>`;
     $('game-clock').textContent = `${String(Math.floor(view.tick / 1200)).padStart(2, '0')}:${String(Math.floor(view.tick / 20) % 60).padStart(2, '0')}`;
     $('battle-banner').hidden = !room.paused && view.winner === null && !player.eliminated;
-    $('battle-banner').textContent = room.fault || (view.winner !== null ? view.winner === -1 ? 'The island falls silent. Draw.' : view.winner === player.team ? 'VICTORY — The island is yours.' : 'DEFEAT — Another banner claims the island.' : player.eliminated ? 'Your stronghold has fallen. Watching your team.' : 'The match is halted.');
+    $('battle-banner').textContent = room.fault || (view.winner !== null ? view.winner === -1 ? `The ${battlefield} falls silent. Draw.` : view.winner === player.team ? `VICTORY — The ${battlefield} is yours.` : `DEFEAT — Another banner claims the ${battlefield}.` : player.eliminated ? 'Your stronghold has fallen. Watching your team.' : 'The match is halted.');
     if (message.needsSync && room.recovered) toast('Restored from the last durable checkpoint. Recent actions may have rolled back.');
     if (view.winner !== null && outcomeSeen !== room.code) {
       outcomeSeen = room.code;
       const won = view.winner === player.team;
-      $('outcome-title').textContent = view.winner === -1 ? 'The island rests' : won ? 'Victory is yours' : 'Your oath endures';
-      $('outcome-description').textContent = view.winner === -1 ? 'No banner claims these shores. Another voyage awaits.' :
-        won ? 'Your alliance stands triumphant beneath the crimson wings.' : 'Another banner claims the island. Return wiser, commander.';
+      $('outcome-title').textContent = view.winner === -1 ? `The ${battlefield} rests` : won ? 'Victory is yours' : 'Your oath endures';
+      $('outcome-description').textContent = view.winner === -1 ? (view.map?.kind === 'fantasy' ? 'No banner claims the field. Another battle awaits.' : 'No banner claims these shores. Another voyage awaits.') :
+        won ? 'Your alliance stands triumphant beneath the crimson wings.' : `Another banner claims the ${battlefield}. Return wiser, commander.`;
       $('outcome').hidden = false; document.body.classList.add('show-outcome'); scene.celebrate(true);
       if (won) sound.play('level');
     }
@@ -341,11 +342,14 @@ function renderLobby() {
   $('computer-ratio-label').hidden = !ratioSupported;
   $('computer-ratio').disabled = room.you !== room.creator;
   $('computer-ratio').value = String(room.computersPerHuman ?? '');
+  $('map-choice-label').hidden = !room.multi || !connection.features.includes('fantasy-map-v1');
+  $('map-choice').disabled = room.you !== room.creator;
+  $('map-choice').value = room.mapKind || 'islands';
   if (room.multi) {
     const humanCount = room.slots.slice(0, HUMAN_LOBBY_SLOTS).filter(slot => slot.controller === 'human').length;
     $('lobby-description').textContent = humanCount > MAX_HUMANS ?
       `You are ${room.slots[room.you].name} · At most ${MAX_HUMANS} humans can start. Extra players must leave.` :
-      `You are ${room.slots[room.you].name} · Each human has an island. The host can assign human alliances.`;
+      `You are ${room.slots[room.you].name} · Each human has a starting region. The host can assign human alliances.`;
     const creator = room.you === room.creator;
     const automatic = connection.features.includes('auto-start-v1');
     for (const id of ['ready-button', 'top-ready-button']) $(id).hidden = creator && automatic;
@@ -362,6 +366,9 @@ function renderLobby() {
         <label>Hero<select data-slot="${index}" data-field="hero" ${index !== room.you && !(creator && !human) ? 'disabled' : ''}>
           ${Object.entries(HEROES).map(([key, hero]) => `<option value="${key}" ${slot.hero === key ? 'selected' : ''}>${hero.name}</option>`).join('')}
         </select></label>
+        ${human && connection.features.includes('races-v1') ? `<label>Race<select data-slot="${index}" data-field="race" ${index !== room.you ? 'disabled' : ''}>
+          <option value="human" ${slot.race !== 'elf' ? 'selected' : ''}>Human</option><option value="elf" ${slot.race === 'elf' ? 'selected' : ''}>Elf</option>
+        </select></label>` : ''}
         <label>Alliance<select data-slot="${index}" data-field="team" ${!creator ? 'disabled' : ''}>
           ${Array.from({ length: 24 }, (_, team) => `<option value="${team}" ${slot.team === team ? 'selected' : ''}>Team ${team + 1}</option>`).join('')}
         </select></label>
@@ -374,7 +381,7 @@ function renderLobby() {
     const islands = Array.from({ length: HUMAN_LOBBY_SLOTS }, (_, island) => island)
       .filter(island => island < MAX_HUMANS || room.slots[island].controller === 'human');
     template.innerHTML = islands.map(island => `
-      <section class="island-slot" data-island="${island}"><h3>Island ${island + 1}</h3>
+      <section class="island-slot" data-island="${island}"><h3>${room.mapKind === 'fantasy' ? 'Region' : 'Island'} ${island + 1}</h3>
         ${slotCard(island, 'HUMAN')}
         ${!ratioSupported && room.slots[island].controller === 'human' ? `<details data-island="${island}"><summary>Computer slots</summary>${slotCard(HUMAN_LOBBY_SLOTS + island * 2, 'COMPUTER 1')}${slotCard(HUMAN_LOBBY_SLOTS + island * 2 + 1, 'COMPUTER 2')}</details>` : ''}
       </section>`).join('');
@@ -383,6 +390,7 @@ function renderLobby() {
       container.replaceChildren(template.content);
     else for (const [index, desired] of [...template.content.children].entries()) {
       const current = container.children[index];
+      current.querySelector(':scope > h3').textContent = desired.querySelector(':scope > h3').textContent;
       const oldHuman = current.querySelector(':scope > article'), newHuman = desired.querySelector(':scope > article');
       if (oldHuman.outerHTML !== newHuman.outerHTML) oldHuman.replaceWith(newHuman);
       const oldDetails = current.querySelector(':scope > details'), newDetails = desired.querySelector(':scope > details');
@@ -412,6 +420,9 @@ function renderLobby() {
       <label>Hero<select data-slot="${i}" data-field="hero" ${i !== room.you && !(creator && slot.controller !== 'human') ? 'disabled' : ''}>
         ${Object.entries(HEROES).map(([key, hero]) => `<option value="${key}" ${slot.hero === key ? 'selected' : ''}>${hero.name}</option>`).join('')}
       </select></label>
+      ${slot.controller === 'human' && connection.features.includes('races-v1') ? `<label>Race<select data-slot="${i}" data-field="race" ${i !== room.you ? 'disabled' : ''}>
+        <option value="human" ${slot.race !== 'elf' ? 'selected' : ''}>Human</option><option value="elf" ${slot.race === 'elf' ? 'selected' : ''}>Elf</option>
+      </select></label>` : ''}
       <label>Alliance<select data-slot="${i}" data-field="team" ${!creator ? 'disabled' : ''}>
         ${[0, 1, 2].map(team => `<option value="${team}" ${slot.team === team ? 'selected' : ''}>Team ${team + 1}</option>`).join('')}
       </select></label>
@@ -423,10 +434,11 @@ function renderLobby() {
   $('start-button').hidden = !creator || Boolean(room.queuePosition);
 }
 $('computer-ratio').addEventListener('change', event => connection.send({ type: 'computerRatio', computersPerHuman: Number(event.target.value) }));
+$('map-choice').addEventListener('change', event => connection.send({ type: 'mapChoice', map: event.target.value }));
 $('slots').addEventListener('change', event => {
   const element = event.target, index = Number(element.dataset.slot), field = element.dataset.field;
   const slot = room.slots[index];
-  if (field === 'hero' && index === room.you) connection.send({ type: 'profile', name: slot.name, hero: element.value });
+  if ((field === 'hero' || field === 'race') && index === room.you) connection.send({ type: 'profile', name: slot.name, hero: field === 'hero' ? element.value : slot.hero, ...(connection.features.includes('races-v1') ? { race: field === 'race' ? element.value : slot.race || 'human' } : {}) });
   else connection.send({ type: 'configure', slot: index, controller: field === 'controller' ? element.value : slot.controller, hero: field === 'hero' ? element.value : slot.hero, team: field === 'team' ? Number(element.value) : slot.team, ...(connection.features.includes('ai-difficulty') ? { difficulty: field === 'difficulty' ? element.value : slot.difficulty || 'easy' } : {}) });
 });
 for (const id of ['ready-button', 'top-ready-button'])
@@ -582,16 +594,17 @@ function renderSelection() {
   const own = e?.owner === view.you;
   if (!e) {
     const player = view.players[view.you];
-    $('selection-summary').innerHTML = `<h3>Your island awaits</h3><p>Select workers to gather and build. Right-click to give orders.</p><p>${player.heroDead ? 'Your hero has fallen. Select the Oath Sanctuary to revive.' : 'Space centers your hero. A + click orders attack-move.'}</p>`;
+    $('selection-summary').innerHTML = `<h3>${view.map?.kind === 'fantasy' ? 'Your battlefield awaits' : 'Your island awaits'}</h3><p>Select workers to gather and build. Right-click to give orders.</p><p>${player.heroDead ? 'Your hero has fallen. Select the Oath Sanctuary to revive.' : 'Space centers your hero. A + click orders attack-move.'}</p>`;
     setMarkup('selection-list', ''); setMarkup('inventory', ''); setMarkup('commands', '');
     return;
   }
-  const name = e.kind === 'hero' ? HEROES[e.archetype].name : (BUILDINGS[e.kind] || UNITS[e.kind] || { name: resourceNames[e.kind] }).name;
+  const name = e.campGuard ? 'Camp Guardian' : e.kind === 'hero' ? HEROES[e.archetype].name : (BUILDINGS[e.kind] || UNITS[e.kind] || { name: resourceNames[e.kind] }).name;
   const combatStats = e.kind === 'ram' ? UNITS.ram : e.kind === 'tower' ? BUILDINGS.tower : null;
   $('selection-summary').innerHTML = `<h3>${safe(name)} ${e.kind === 'hero' ? `<small>· Level ${e.level}</small>` : entities.length > 1 ? `<small>+${entities.length - 1}</small>` : ''}</h3>
     <p>${e.type === 'resource' ? `${Math.floor(e.amount)} ${e.kind} remaining` : `${Math.ceil(e.hp)} / ${e.maxHp} health ${e.construction ? `· Building: ${Math.ceil(e.construction)}s` : ''}`}${e.remembered ? ' · Last seen, not live' : ''}</p>
     ${e.type !== 'resource' ? `<div class="meter"><i style="width:${Math.max(0, e.hp / e.maxHp * 100)}%"></i></div>` : ''}
     ${combatStats ? `<p>Base damage ${combatStats.damage}${e.kind === 'ram' ? ' · triple vs. buildings' : ''} · Range ${combatStats.range} · Armor ${combatStats.armor}</p>` : ''}
+    ${e.campGuard ? '<p>Defeat the last guardian with a unit to claim 200 gold for its owner.</p>' : ''}
     ${e.kind === 'hero' ? `<div class="meter mana"><i style="width:${e.mana / e.maxMana * 100}%"></i></div><p>${Math.floor(e.mana)} mana ${own ? `· ${e.level < 10 ? `${e.xp}/${e.level * 100} XP` : 'Maximum level'} · ${e.points} skill points` : ''}</p>` : ''}
     ${own && e.queue?.length ? `<p>${e.queue.map(q => `${safe(q.kind === 'upgrade' ? 'Army upgrade' : UNITS[q.kind].name)} ${Math.ceil(q.remaining)}s`).join(' / ')}</p>` : ''}`;
   setMarkup('selection-list', entities.slice(0, 30).map(unit => `<button data-select="${unit.id}" style="--team:${COLORS[unit.owner] || '#b58d60'}">${safe(unit.kind === 'hero' ? HEROES[unit.archetype].name : (UNITS[unit.kind] || BUILDINGS[unit.kind] || { name: unit.kind }).name)}</button>`).join(''));

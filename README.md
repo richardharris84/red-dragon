@@ -96,6 +96,10 @@ Computer opponents in island rooms use **Easy** and the default hero. Each compu
 
 Computer workers, rangers and menders appear as goblins; their guards and heroes appear as orcs. Their unit roles and team colors remain unchanged.
 
+Human players can choose Human or Elf in their lobby slot. Elves use original stylized artwork and the same roles, statistics, and hero abilities as Humans. All connected players must use an Elf-compatible client before anyone can select Elves.
+
+The host can choose Fantasy Heartlands instead of the default Dragon Isles map. Heartlands is connected land with guarded neutral camps; the player whose unit defeats a camp's final guardian receives 200 gold once. Clearing a camp with a building or neutral unit awards no gold, and camps cannot be captured again.
+
 Computer players reserve at least 20% of their combat units, including heroes, near their own base; the reserve can defend against nearby threats. The reserve is rounded up and reassigned as armies change.
 
 The beginner guide shows a compact tip after ten active-play seconds, then at most once every thirty active seconds. Tips fade after twelve active seconds, avoid unavailable actions, and do not pause or block battlefield orders. Timing stops while disconnected, paused, hidden, unfocused, or in a dialog. Progress covers selection/camera, both resources, movement, completed construction/training/research, resumed construction, attack/attack-move/stop, hero skills, and item pickup/buy/use/drop. Completing your first building does not end the full guide. Accepted commands and authoritative completion evidence prevent failed orders or starting buildings from counting. Progress is remembered in this browser; Menu offers hide/show and reset without changing your match or reconnect key.

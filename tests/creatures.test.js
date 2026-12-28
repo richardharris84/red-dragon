@@ -14,6 +14,9 @@ describe('computer creature artwork', () => {
     expect(creatureKind(unit('ram'), players)).toBeNull();
     expect(creatureKind({ ...unit('worker'), type: 'building' }, players)).toBeNull();
     expect(creatureKind(unit('worker'), [])).toBeNull();
+    expect(creatureKind(unit('ranger', 8), [{ ...players[0], race: 'elf' }])).toBe('elf');
+    expect(creatureKind(unit('ram', 8), [{ ...players[0], race: 'elf' }])).toBeNull();
+    expect(creatureKind(unit('campguard', -1), players)).toBe('bandit');
   });
 
   it('creates distinct articulated creatures with fog-ready, shared resources and animated limbs', () => {
@@ -26,8 +29,12 @@ describe('computer creature artwork', () => {
     };
     const goblin = create('worker', 'goblin'), another = create('worker', 'goblin');
     const orc = create('guard', 'orc');
+    const elf = create('ranger', 'elf');
+    const bandit = create('campguard', 'bandit');
     expect(goblin.userData.creature.root.name).toBe('goblin');
     expect(orc.userData.creature.root.name).toBe('orc');
+    expect(elf.userData.creature.root.name).toBe('elf');
+    expect(bandit.userData.creature.root.name).toBe('bandit');
     expect(new THREE.Box3().setFromObject(orc).getSize(new THREE.Vector3()).y)
       .toBeGreaterThan(new THREE.Box3().setFromObject(goblin).getSize(new THREE.Vector3()).y);
     const first = [], second = [];
@@ -41,5 +48,7 @@ describe('computer creature artwork', () => {
     animateCreature(goblin, 0.1, false, { ...unit('worker'), order: { action: 'gather' } });
     expect(goblin.userData.creature.legs[0].rotation.x).toBe(0);
     expect(goblin.userData.creature.arms[1].rotation.x).not.toBe(0);
+    animateCreature(elf, 0.1, true, unit('ranger'));
+    expect(elf.userData.creature.legs[0].rotation.x).not.toBe(0);
   });
 });

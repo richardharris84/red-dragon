@@ -4,6 +4,7 @@ import { MAX_WORLD_SIZE } from './islands.js';
 const point = z.object({ x: z.number().finite().min(0).max(MAX_WORLD_SIZE), z: z.number().finite().min(0).max(MAX_WORLD_SIZE) });
 const id = z.number().int().positive();
 const hero = z.enum(['warden', 'mage', 'tide']);
+const race = z.enum(['human', 'elf']);
 const code = z.string().regex(/^[A-Z0-9]{6}$/);
 const password = z.string().min(1).max(128);
 const command = z.discriminatedUnion('action', [
@@ -22,10 +23,12 @@ export const messageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('create'), name: z.string().trim().min(1).max(24), hero, mode: z.enum(['ffa', 'teams']), multi: z.boolean().optional(), roomName: z.string().trim().min(1).max(48).optional(), password: password.optional() }),
   z.object({ type: z.literal('join'), code, name: z.string().trim().min(1).max(24), hero, password: password.optional() }),
   z.object({ type: z.literal('list') }),
+  z.object({ type: z.literal('clientFeatures'), races: z.boolean(), fantasyMap: z.boolean().optional() }),
   z.object({ type: z.literal('resume'), code, token: z.string().min(32).max(128) }),
   z.object({ type: z.literal('configure'), slot: z.number().int().min(0).max(23), controller: z.enum(['open', 'closed', 'ai', 'human']), hero, team: z.number().int().min(0).max(23), difficulty: z.enum(['easy', 'normal']).optional() }),
   z.object({ type: z.literal('computerRatio'), computersPerHuman: z.number().int().min(1).max(2) }),
-  z.object({ type: z.literal('profile'), name: z.string().trim().min(1).max(24), hero }),
+  z.object({ type: z.literal('mapChoice'), map: z.enum(['islands', 'fantasy']) }),
+  z.object({ type: z.literal('profile'), name: z.string().trim().min(1).max(24), hero, race: race.optional() }),
   z.object({ type: z.literal('ready'), ready: z.boolean() }),
   z.object({ type: z.literal('synced'), tick: z.number().int().nonnegative(), fogRle: z.boolean().optional() }),
   z.object({ type: z.literal('chat'), channel: z.enum(['all', 'allies']), text: z.string().trim().min(1).max(240).refine(text => [...text].every(char => char.codePointAt(0) >= 32 && char.codePointAt(0) !== 127)) }),

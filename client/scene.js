@@ -455,12 +455,30 @@ export class Battlefield {
       trader.position.set(point.x, surfaceHeight(point.x, point.z, map) + 0.05, point.z); root.add(trader);
       this.traderStalls.push(trader);
     }
-    if (map) for (const bridge of map.bridges) {
+    if (map && map.kind !== 'fantasy') for (const bridge of map.bridges) {
       const a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
       const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz) - 128;
       if (length <= 0) continue;
       const deck = box(root, [length, 0.25, bridge.width], [(a.x + b.x) / 2, 0.23, (a.z + b.z) / 2], '#9b7955');
       deck.rotation.y = -Math.atan2(dz, dx); deck.receiveShadow = true;
+    }
+    this.campDecorations = [];
+    if (map?.kind === 'fantasy') for (const region of map.islands) {
+      const fire = new THREE.Group();
+      fire.position.set(region.x, 0.15, region.z - 13);
+      for (let i = 0; i < 7; i++) {
+        const angle = i * Math.PI * 2 / 7;
+        const stone = sphere(fire, 0.3, [Math.cos(angle) * 0.75, 0.18, Math.sin(angle) * 0.75], '#85877b');
+        stone.scale.set(1.2, 0.65, 0.8);
+      }
+      for (const angle of [-0.65, 0.65]) {
+        const log = box(fire, [1.35, 0.18, 0.2], [0, 0.16, 0], '#674533');
+        log.rotation.y = angle;
+      }
+      const flame = cone(fire, 0.5, 0.85, [0, 0.65, 0], '#ffb650', 6);
+      flame.material = material('#ffb650', { emissive: '#ef601f', emissiveIntensity: 0.5 });
+      batchStaticMeshes(fire, 'heartlands-campfire');
+      fire.visible = false; root.add(fire); this.campDecorations.push(fire);
     }
     this.fogData = new Uint8Array(gridWidth * gridHeight * 4);
     this.fogTexture = new THREE.DataTexture(this.fogData, gridWidth, gridHeight, THREE.RGBAFormat);
@@ -612,7 +630,7 @@ export class Battlefield {
     for (const e of view.entities) {
       let model = this.models.get(e.id);
       const species = creatureKind(e, view.players);
-      const appearance = JSON.stringify([e.type, e.kind, e.archetype, e.owner, species]);
+      const appearance = JSON.stringify([e.type, e.kind, e.archetype, e.owner, species, e.campGuard]);
       if (model && model.userData.appearance !== appearance) {
         const previous = model;
         model = makeEntity(e, this.onError, species);
@@ -650,6 +668,10 @@ export class Battlefield {
       this.loot.set(item.id, model); this.entityRoot.add(model);
     }
     const gridWidth = (this.map?.width || SIZE) / CELL, gridHeight = (this.map?.height || SIZE) / CELL;
+    for (const camp of this.campDecorations) {
+      const x = Math.floor(camp.position.x / CELL), z = Math.floor(camp.position.z / CELL);
+      camp.visible = view.fog[z * gridWidth + x] === 2;
+    }
     for (let z = 0; z < gridHeight; z++) for (let x = 0; x < gridWidth; x++) {
       const fog = view.fog[z * gridWidth + x], index = ((gridHeight - 1 - z) * gridWidth + x) * 4;
       this.fogData[index] = 8; this.fogData[index + 1] = 25; this.fogData[index + 2] = 30;

@@ -63,6 +63,7 @@ export function createGame(slots, seed = 16427, options = {}) {
   if (options.multiIsland) {
     const humanCount = slots.filter(slot => slot.controller === 'human').length;
     map = createIslandLayout(humanCount, seed);
+    if (options.mapKind === 'fantasy') map.kind = 'fantasy';
     const occupied = map.islands.filter(island => !island.empty);
     const groups = occupied.map(() => []);
     for (const [index, slot] of slots.entries()) {
@@ -81,7 +82,7 @@ export function createGame(slots, seed = 16427, options = {}) {
   const width = map ? map.width / CELL : GRID, height = map ? map.height / CELL : GRID;
   const s = {
     version: VERSION, tick: 0, nextId: 1, seed, winner: null, entities: [], items: [], projectiles: [], effects: [],
-    players: slots.map((slot, i) => ({ id: i, name: slot.name, team: slot.team, controller: slot.controller, hero: slot.hero, difficulty: slot.difficulty || 'normal', gold: 450, lumber: 250, upgrade: 0, eliminated: false, heroDead: null })),
+    players: slots.map((slot, i) => ({ id: i, name: slot.name, team: slot.team, controller: slot.controller, hero: slot.hero, race: slot.race || 'human', difficulty: slot.difficulty || 'normal', gold: 450, lumber: 250, upgrade: 0, eliminated: false, heroDead: null })),
     explored: slots.map(() => Array(width * height).fill(0)), memory: slots.map(() => ({})),
     ai: slots.map((_, i) => ({ next: 20 + (map ? (i % 20) * 2 : 0), wave: 0, scout: 0 })),
     ...(map ? { map, starts, traders: map.islands.map(island => ({ x: island.x, z: island.z + 17 })) } : {}),
@@ -103,14 +104,17 @@ export function createGame(slots, seed = 16427, options = {}) {
     }
   });
   const camps = map ? map.islands.map(island => ({ x: island.x, z: island.z - 10 })) : [{ x: 30, z: 39 }, { x: 66, z: 39 }, { x: 48, z: 73 }];
-  for (const point of camps) {
-    for (let j = 0; j < 3; j++) {
-      const at = { x: point.x + (j - 1) * 2, z: point.z };
-      spawnUnit(s, -1, 'prowler', at, { home: { ...at } });
+  for (const [index, point] of camps.entries()) {
+    const fantasy = map?.kind === 'fantasy';
+    const count = fantasy ? 2 : 3;
+    for (let j = 0; j < count; j++) {
+      const at = { x: point.x + (j - (count - 1) / 2) * 2, z: point.z };
+      spawnUnit(s, -1, fantasy ? 'campguard' : 'prowler', at, { home: { ...at }, ...(fantasy ? { camp: index } : {}) });
     }
     add(s, { type: 'resource', kind: 'gold', x: point.x, z: point.z + 4, hp: 1, amount: 7000, radius: 1.4, owner: -1, team: -1 });
   }
-  const dragons = map ? map.islands.map(island => ({ x: island.x, z: island.z })) : [{ x: 33, z: 49 }, { x: 63, z: 49 }];
+  const dragons = map?.kind === 'fantasy' ? map.islands.map(island => ({ x: island.x + 48, z: island.z - 48 })) :
+    map ? map.islands.map(island => ({ x: island.x, z: island.z })) : [{ x: 33, z: 49 }, { x: 63, z: 49 }];
   for (const point of dragons)
     spawnUnit(s, -1, 'dragon', point, { home: { ...point } });
   const elderIsland = map?.islands.find(island => island.empty);
@@ -234,6 +238,7 @@ function publicEntity(s, e, own) {
     e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind];
   const value = { id: e.id, type: e.type, kind: e.kind, x: e.x, z: e.z, owner: e.owner, team: e.team, radius: e.radius, hp: e.hp, maxHp: definition?.hp || 1 };
   if (e.attackTick !== undefined) value.attackTick = e.attackTick;
+  if (e.camp !== undefined) value.campGuard = true;
   if (e.type === 'resource') value.amount = e.amount;
   if (e.type === 'building') value.construction = e.construction;
   if (own) {
@@ -258,7 +263,7 @@ export function snapshot(s, player, compactFog = false) {
     tick: s.tick, winner: s.winner, you: player,
     ...(s.map ? { map: publicMap(s.map), traders: s.traders } : {}),
     players: s.players.map(p => ({
-      id: p.id, name: p.name, team: p.team, controller: p.controller, hero: p.hero, eliminated: p.eliminated,
+      id: p.id, name: p.name, team: p.team, controller: p.controller, hero: p.hero, race: p.race || 'human', eliminated: p.eliminated,
       ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
     })),
     entities, items: s.items.filter(seen),
@@ -397,10 +402,12 @@ function hurt(s, target, amount, source) {
   if (source.owner < 0) return;
   const player = s.players[source.owner];
   if (target.owner < 0) {
-    const reward = UNITS[target.kind]?.reward || 0;
+    const reward = target.camp !== undefined ?
+      (source.type !== 'unit' || s.entities.some(e => e.id !== target.id && e.camp === target.camp && alive(e)) ? 0 : 200) :
+      UNITS[target.kind]?.reward || 0;
     player.gold += reward;
     if (target.kind === 'dragon' || target.kind === 'elder') player.lumber += Math.floor(reward * 0.4);
-    else if (random(s) < 0.45) s.items.push({ id: s.nextId++, kind: random(s) < 0.5 ? 'salve' : 'draught', x: target.x, z: target.z });
+    else if (target.camp === undefined && random(s) < 0.45) s.items.push({ id: s.nextId++, kind: random(s) < 0.5 ? 'salve' : 'draught', x: target.x, z: target.z });
   }
   if (target.kind === 'dragon' || target.kind === 'elder') return;
   const heroes = s.entities.filter(e => e.kind === 'hero' && e.hp > 0 && e.team === source.team && distance(e, target) < 22 && e.level < 10);
@@ -441,7 +448,7 @@ function combat(s, e, target, blocked) {
   let amount = def.damage;
   if (e.kind === 'ram' && target.type === 'building') amount *= 3;
   if (def.range > 4) {
-    s.projectiles.push({ id: s.nextId++, source: { owner: e.owner, team: e.team }, kind: e.kind, target: target.id, x: e.x, z: e.z, targetPoint: { x: target.x, z: target.z }, damage: amount, color: e.owner < 0 ? 'red' : 'gold', ttl: 3 });
+    s.projectiles.push({ id: s.nextId++, source: { owner: e.owner, team: e.team, type: e.type }, kind: e.kind, target: target.id, x: e.x, z: e.z, targetPoint: { x: target.x, z: target.z }, damage: amount, color: e.owner < 0 ? 'red' : 'gold', ttl: 3 });
   } else hurt(s, target, amount, e);
 }
 function gathering(s, e, target, blocked) {

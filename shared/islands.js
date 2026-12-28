@@ -79,6 +79,7 @@ export function islandLand(island, x, z) {
 
 export function mapLand(map, x, z) {
   if (x < 0 || z < 0 || x >= map.width || z >= map.height) return false;
+  if (map.kind === 'fantasy') return x >= 4 && z >= 4 && x < map.width - 4 && z < map.height - 4;
   if (map.islands.some(island => islandLand(island, x, z))) return true;
   return map.bridges.some(bridge => {
     const a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
