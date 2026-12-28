@@ -74,6 +74,45 @@ async function startSolo(app, mode = 'ffa') {
   return setup;
 }
 describe('durable authoritative sessions', () => {
+  it('persists race choices and prevents older clients from joining Elf rooms', async () => {
+    const app = await server(), { host, session, runtime } = await room(app);
+    host.send({ type: 'clientFeatures', races: true });
+    host.send({ type: 'profile', name: 'Host', hero: 'warden', race: 'elf' });
+    await host.wait(message => message.type === 'lobby' && message.room.slots[0].race === 'elf');
+    expect(app.store.load(session.code).slots[0].race).toBe('elf');
+
+    const old = await client(app);
+    old.send({ type: 'join', code: session.code, name: 'Old', hero: 'warden' });
+    await old.wait(message => message.type === 'error' && message.message.includes('Update your game'));
+    expect(runtime.data.slots.filter(slot => slot.controller === 'human')).toHaveLength(1);
+
+    const guest = await client(app);
+    guest.send({ type: 'clientFeatures', races: true });
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(message => message.type === 'lobby' && message.room.slots[0].race === 'elf');
+    expect(runtime.data.slots[1].race || 'human').toBe('human');
+    host.send({ type: 'profile', name: 'Host', hero: 'mage' });
+    await host.wait(message => message.type === 'lobby' && message.room.slots[0].hero === 'mage');
+    expect(runtime.data.slots[0].race).toBe('elf');
+  });
+  it('restricts and persists fantasy map selection and blocks incompatible clients', async () => {
+    const app = await server(), host = await client(app);
+    host.send({ type: 'clientFeatures', races: true, fantasyMap: true });
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
+    const session = await host.wait(message => message.type === 'session');
+    host.send({ type: 'mapChoice', map: 'fantasy' });
+    await host.wait(message => message.type === 'lobby' && message.room.mapKind === 'fantasy');
+    expect(app.store.load(session.code).mapKind).toBe('fantasy');
+    const old = await client(app);
+    old.send({ type: 'join', code: session.code, name: 'Old', hero: 'warden' });
+    await old.wait(message => message.type === 'error' && message.message.includes('fantasy map'));
+    const guest = await client(app);
+    guest.send({ type: 'clientFeatures', races: true, fantasyMap: true });
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(message => message.type === 'lobby' && message.room.mapKind === 'fantasy');
+    guest.send({ type: 'mapChoice', map: 'islands' });
+    await guest.wait(message => message.type === 'error' && message.message.includes('Only the host'));
+  });
   it('corrects timer drift without replaying missed ticks and stops cleanly', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let now = 0;

@@ -61,6 +61,26 @@ async function createSolo(page, mode = 'ffa', twoComputers = false, beforeCreate
   await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
   await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
 }
+test('starts Heartlands with a selectable Elf race', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openGame(page);
+  await page.locator('#player-name').fill('Elf Commander');
+  await page.locator('#room-name').fill('Heartlands Battle');
+  await page.locator('#create-button').click();
+  await expect(page.locator('#lobby')).toBeVisible();
+  await page.locator('#map-choice').selectOption('fantasy');
+  await page.waitForFunction(() => window.redDragon.room?.mapKind === 'fantasy');
+  await page.locator('[data-slot="0"][data-field="race"]').selectOption('elf');
+  await page.waitForFunction(() => window.redDragon.room?.slots[0].race === 'elf');
+  await page.locator('#start-button').click();
+  await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
+  await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
+  expect(await page.evaluate(() => ({
+    map: window.redDragon.state.map.kind,
+    race: window.redDragon.state.players[window.redDragon.state.you].race,
+  }))).toEqual({ map: 'fantasy', race: 'elf' });
+  expect(errors).toEqual([]);
+});
 async function selectWorker(page, touch = false) {
   const point = await page.evaluate(() => {
     const worker = window.redDragon.state.entities.find(e => e.owner === window.redDragon.state.you && e.kind === 'worker');

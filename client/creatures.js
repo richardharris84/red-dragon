@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // These immutable meshes are shared by all creature instances, like the scene's
 // other cached artwork; only the transform groups are owned by an individual unit.
 const geometries = new Map(), materials = new Map();
-const roles = { worker: '#edb75c', ranger: '#62be86', mender: '#b895e8', guard: '#dc695c', hero: '#72b8e4' };
+const roles = { worker: '#edb75c', ranger: '#62be86', mender: '#b895e8', guard: '#dc695c', hero: '#72b8e4', campguard: '#905442' };
 
 function geometry(type) {
   if (!geometries.has(type)) {
@@ -54,26 +54,32 @@ function batchParts(parent, key, withVision) {
 }
 
 export function creatureKind(entity, players) {
-  if (entity.type !== 'unit' || entity.owner < 0 || !roles[entity.kind] ||
-      !players?.some(player => player.id === entity.owner && player.controller === 'ai')) return null;
+  if (entity.type === 'unit' && entity.owner < 0 && entity.kind === 'campguard') return 'bandit';
+  if (entity.type !== 'unit' || entity.owner < 0 || !roles[entity.kind]) return null;
+  const player = players?.find(candidate => candidate.id === entity.owner);
+  if (player?.controller === 'human' && player.race === 'elf') return 'elf';
+  if (player?.controller !== 'ai') return null;
   return entity.kind === 'guard' || entity.kind === 'hero' ? 'orc' : 'goblin';
 }
 
 export function attachCreature(group, entity, species, teamColor, withVision) {
-  const orc = species === 'orc', hero = entity.kind === 'hero';
+  const orc = species === 'orc', elf = species === 'elf', bandit = species === 'bandit', hero = entity.kind === 'hero';
   const root = new THREE.Group(), body = new THREE.Group();
   root.name = species; root.add(body); group.add(root);
-  const skin = orc ? '#78965b' : '#a2bb5e', dark = '#344837', leather = '#574331', bone = '#efe2b6';
-  const cloth = roles[entity.kind], width = orc ? 1.1 : 0.75;
+  const skin = elf || bandit ? '#dfbd9e' : orc ? '#78965b' : '#a2bb5e', dark = '#344837', leather = '#574331', bone = '#efe2b6';
+  const cloth = elf ? '#497d61' : roles[entity.kind], width = orc ? 1.1 : 0.75;
   part(body, 'box', [width, 0.9, 0.55], [0, 1.18, 0], cloth, withVision);
   part(body, 'box', [width * 1.04, 0.18, 0.6], [0, 0.84, 0], teamColor, withVision);
   part(body, 'ball', [orc ? 0.88 : 0.75, orc ? 0.8 : 0.72, 0.7], [0, 1.96, 0.05], skin, withVision);
-  part(body, 'ball', [orc ? 0.68 : 0.44, 0.32, 0.4], [0, 1.78, 0.36], skin, withVision);
+  if (!elf && !bandit) part(body, 'ball', [orc ? 0.68 : 0.44, 0.32, 0.4], [0, 1.78, 0.36], skin, withVision);
+  if (elf || bandit) part(body, 'ball', [0.8, 0.48, 0.72], [0, 2.2, -0.08], bandit ? '#49382e' : '#6b4c32', withVision);
   for (const sign of [-1, 1]) {
-    const ear = part(body, 'cone', [orc ? 0.28 : 0.3, orc ? 0.46 : 0.72, 0.18],
-      [sign * (orc ? 0.52 : 0.55), 2.03, 0], skin, withVision);
-    ear.rotation.z = -sign * 1.18;
-    part(body, 'ball', [0.11, 0.09, 0.08], [sign * 0.22, 2.04, 0.37], '#f3d37a', withVision);
+    if (!bandit) {
+      const ear = part(body, 'cone', [orc ? 0.28 : 0.3, orc ? 0.46 : 0.72, 0.18],
+        [sign * (orc ? 0.52 : 0.55), 2.03, 0], skin, withVision);
+      ear.rotation.z = -sign * 1.18;
+    }
+    part(body, 'ball', [0.11, 0.09, 0.08], [sign * 0.22, 2.04, 0.37], elf || bandit ? '#384b42' : '#f3d37a', withVision);
     if (orc) {
       const tusk = part(body, 'cone', [0.14, 0.36, 0.14], [sign * 0.25, 1.82, 0.48], bone, withVision);
       tusk.rotation.z = -sign * 0.2;
@@ -113,7 +119,7 @@ export function attachCreature(group, entity, species, teamColor, withVision) {
   batchParts(body, `${key}:body`, withVision);
   arms.forEach((arm, i) => batchParts(arm, `${key}:arm:${i}`, withVision));
   legs.forEach((leg, i) => batchParts(leg, `${key}:leg:${i}`, withVision));
-  root.scale.setScalar(hero ? 1.25 : orc ? 1.05 : 0.9);
+  root.scale.setScalar(hero ? 1.25 : orc || elf || bandit ? 1.05 : 0.9);
   group.remove(group.userData.placeholder);
   delete group.userData.placeholder; delete group.userData.limbs; delete group.userData.cape;
   group.userData.creature = { root, body, arms, legs, time: 0 };

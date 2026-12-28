@@ -1,7 +1,49 @@
 import { expect, test } from '@playwright/test';
-import { createGame, snapshot } from '../../server/simulation.js';
+import { createGame, snapshot, updateVision } from '../../server/simulation.js';
 import { unpackFog } from '../../shared/fog.js';
 import { BUILDINGS } from '../../shared/content.js';
+
+test('renders Heartlands with Elf units and neutral camp guardians', async ({ page }) => {
+  const slots = Array.from({ length: 12 }, (_, i) => ({
+    name: `Player ${i}`, controller: i % 3 ? 'ai' : 'human', hero: 'warden',
+    race: i === 9 ? 'elf' : 'human', team: i, island: Math.floor(i / 3),
+  }));
+  const state = createGame(slots, 42, { multiIsland: true, mapKind: 'fantasy' });
+  const hero = state.entities.find(entity => entity.owner === 9 && entity.kind === 'hero');
+  const guard = state.entities.find(entity => entity.camp === 3);
+  hero.x = guard.x + 3; hero.z = guard.z;
+  updateVision(state);
+  const view = snapshot(state, 9);
+  view.fog = [...unpackFog(view.fogPacked, state.map.width * state.map.height / 4)];
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && /shader error|THREE.WebGLProgram/i.test(message.text())) errors.push(message.text());
+  });
+  await page.goto('/');
+  const result = await page.evaluate(async ({ view, heroId, guardId }) => {
+    const { Battlefield } = await import('/scene.js');
+    const container = document.createElement('div');
+    Object.assign(container.style, { position: 'fixed', inset: '0' });
+    document.body.append(container);
+    const errors = [], scene = new Battlefield(container, error => errors.push(error), { quality: 'low' });
+    scene.renderer.setAnimationLoop(null);
+    scene.setView(view); scene.render();
+    const result = {
+      kind: scene.map.kind,
+      hero: scene.models.get(heroId)?.userData.creature?.root.name,
+      guard: scene.models.get(guardId)?.userData.creature?.root.name,
+      visibleCamps: scene.campDecorations.filter(camp => camp.visible).length,
+      errors,
+    };
+    scene.setView({ ...view, fog: view.fog.map(() => 0) });
+    result.hiddenCamps = scene.campDecorations.filter(camp => camp.visible).length;
+    scene.renderer.dispose(); container.remove();
+    return result;
+  }, { view, heroId: hero.id, guardId: guard.id });
+  expect(result).toEqual({ kind: 'fantasy', hero: 'elf', guard: 'bandit', visibleCamps: 1, hiddenCamps: 0, errors: [] });
+  expect(errors).toEqual([]);
+});
 
 test('renders a four-human island snapshot and restores the intro terrain', async ({ page }) => {
   const slots = Array.from({ length: 12 }, (_, i) => ({

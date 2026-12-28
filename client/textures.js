@@ -13,7 +13,7 @@ export function paintedGround(map = null) {
     gradient.addColorStop(0, i % 2 ? '#c1bd6c30' : '#365c4438'); gradient.addColorStop(1, '#48694400');
     ctx.fillStyle = gradient; ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
-  for (const island of map?.islands || [{ x: 48, z: 48 }]) {
+  for (const island of map?.kind === 'fantasy' ? [] : map?.islands || [{ x: 48, z: 48 }]) {
     ctx.beginPath();
     for (let i = 0; i <= 192; i++) {
       const a = i / 192 * Math.PI * 2, r = (43 + 2 * Math.sin(a * 5)) * (map ? 1.5 : 1);
@@ -23,6 +23,20 @@ export function paintedGround(map = null) {
     ctx.strokeStyle = '#c9ba8d'; ctx.lineWidth = Math.min(scaleX, scaleZ) * 4; ctx.stroke();
   }
   ctx.lineCap = 'round';
+  if (map?.kind === 'fantasy') for (const region of map.islands) {
+    ctx.strokeStyle = '#b7a57788'; ctx.lineWidth = Math.min(scaleX, scaleZ) * 5;
+    for (let i = 0; i < 3; i++) {
+      const angle = -Math.PI / 2 + i * Math.PI * 2 / 3;
+      ctx.beginPath(); ctx.moveTo(region.x * scaleX, region.z * scaleZ);
+      ctx.lineTo((region.x + Math.cos(angle) * 50) * scaleX, (region.z + Math.sin(angle) * 50) * scaleZ);
+      ctx.stroke();
+    }
+    ctx.beginPath(); ctx.moveTo(region.x * scaleX, region.z * scaleZ);
+    ctx.lineTo(map.width * scaleX / 2, map.height * scaleZ / 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(region.x * scaleX, (region.z - 11) * scaleZ, 5 * scaleX, 4 * scaleZ, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#816d4b88'; ctx.fill();
+  }
   for (const point of map ? [] : [...STARTS, TRADER]) {
     ctx.beginPath(); ctx.moveTo(point.x * scaleX, point.z * scaleZ);
     ctx.quadraticCurveTo((point.x * 0.6 + 48 * 0.4 + 2) * scaleX, (point.z * 0.4 + 48 * 0.6) * scaleZ, 48 * scaleX, 48 * scaleZ);

@@ -19,7 +19,7 @@ export function blockedCells(state, ignore = 0) {
 }
 
 export function findPath(start, end, blocked, stop = 0, map = null, useBridges = true) {
-  if (map && useBridges) {
+  if (map && map.kind !== 'fantasy' && useBridges) {
     const first = map.islands.find(island => islandLand(island, start.x, start.z));
     const last = map.islands.find(island => islandLand(island, end.x, end.z));
     if (first && last && first !== last) {

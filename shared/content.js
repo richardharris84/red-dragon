@@ -29,6 +29,7 @@ export const UNITS = {
   mender: { name: 'Tide Mender', gold: 110, lumber: 40, hp: 175, speed: 4.5, range: 8, damage: 10, cooldown: 1.6, sight: 14, supply: 2, time: 12, radius: 0.6 },
   hero: { name: 'Oathbound', gold: 180, lumber: 30, hp: 650, speed: 5.2, range: 2.5, damage: 28, cooldown: 1.1, sight: 17, supply: 5, time: 22, radius: 0.85 },
   prowler: { name: 'Briar Prowler', hp: 230, speed: 4, range: 2, damage: 16, cooldown: 1.3, sight: 10, radius: 0.7, xp: 65, reward: 25 },
+  campguard: { name: 'Camp Guardian', hp: 230, speed: 4, range: 2, damage: 16, cooldown: 1.3, sight: 10, radius: 0.7, xp: 65 },
   dragon: { name: 'Crimson Drake', hp: 1300, speed: 3.8, range: 9, damage: 40, cooldown: 1.8, sight: 16, radius: 2, reward: 240 },
   elder: { name: 'The Red Sovereign', hp: 3000, speed: 3.4, range: 11, damage: 65, cooldown: 2, sight: 18, radius: 3, reward: 650 },
 };

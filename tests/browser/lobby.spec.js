@@ -39,6 +39,10 @@ test('places chat at the top right of the mobile war room', async ({ page }) => 
   await expect(page.locator('#computer-ratio')).toHaveValue('1');
   await page.locator('#computer-ratio').selectOption('2');
   await expect.poll(() => page.evaluate(() => window.redDragon.room.computersPerHuman)).toBe(2);
+  await page.locator('#map-choice').selectOption('fantasy');
+  await expect.poll(() => page.evaluate(() => window.redDragon.room.mapKind)).toBe('fantasy');
+  await page.locator('[data-slot="0"][data-field="race"]').selectOption('elf');
+  await expect.poll(() => page.evaluate(() => window.redDragon.room.slots[0].race)).toBe('elf');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.locator('#chat-toggle')).toHaveText('🗣️ Chat');
   expect(await page.evaluate(() => {
@@ -60,6 +64,57 @@ test('places chat at the top right of the mobile war room', async ({ page }) => 
   page.once('dialog', dialog => dialog.accept());
   await page.locator('#top-abandon-lobby').click();
   await expect(page.locator('#lobby')).toBeHidden();
+});
+
+test('shares Heartlands and Elf choices between multiplayer clients', async ({ browser }) => {
+  test.setTimeout(120000);
+  const options = { viewport: { width: 1000, height: 700 }, reducedMotion: 'reduce' };
+  const hostContext = await browser.newContext(options), guestContext = await browser.newContext(options);
+  for (const context of [hostContext, guestContext])
+    await context.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+  const host = await hostContext.newPage(), guest = await guestContext.newPage(), errors = [];
+  for (const page of [host, guest]) page.on('pageerror', error => errors.push(error.message));
+  try {
+    await host.goto('/');
+    await host.locator('#player-name').fill('Heartlands Host');
+    await host.locator('#room-name').fill('Heartlands Multiplayer');
+    await host.locator('#create-button').click();
+    await expect(host.locator('#lobby')).toBeVisible();
+    await host.locator('#map-choice').selectOption('fantasy');
+    await expect.poll(() => host.evaluate(() => window.redDragon.room.mapKind)).toBe('fantasy');
+    await guest.goto('/');
+    await guest.locator('#player-name').fill('Elf Guest');
+    await guest.locator('#refresh-rooms').click();
+    await guest.locator('.room-choice', { hasText: 'Heartlands Multiplayer' }).click();
+    await guest.locator('#join-button').click();
+    await expect(guest.locator('#lobby')).toBeVisible();
+    await expect(guest.locator('#map-choice')).toBeDisabled();
+    await expect(guest.locator('#map-choice')).toHaveValue('fantasy');
+    await guest.locator('[data-slot="1"][data-field="race"]').selectOption('elf');
+    await expect.poll(() => host.evaluate(() => window.redDragon.room.slots[1].race)).toBe('elf');
+    await guest.reload();
+    await expect.poll(() => host.evaluate(() => window.redDragon.room.slots[1].connected)).toBe(false);
+    await expect(guest.locator('#resume-button')).toBeVisible();
+    await guest.locator('#resume-button').click();
+    await expect(guest.locator('#lobby')).toBeVisible();
+    await expect(guest.locator('#map-choice')).toHaveValue('fantasy');
+    await expect(guest.locator('[data-slot="1"][data-field="race"]')).toHaveValue('elf');
+    await guest.locator('#top-ready-button').click();
+    await expect.poll(() => host.evaluate(() => window.redDragon.room.slots[1].ready)).toBe(true);
+    await host.locator('#start-button').click();
+    await Promise.all([expect(host.locator('#hud')).toBeVisible({ timeout: 30000 }), expect(guest.locator('#hud')).toBeVisible({ timeout: 30000 })]);
+    for (const page of [host, guest]) {
+      await page.waitForFunction(() => window.redDragon.state?.tick > 0 && !window.redDragon.room.paused);
+      expect(await page.evaluate(() => ({
+        map: window.redDragon.state.map.kind,
+        races: window.redDragon.state.players.slice(0, 2).map(player => player.race),
+      }))).toEqual({ map: 'fantasy', races: ['human', 'elf'] });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await guestContext.close();
+    await hostContext.close();
+  }
 });
 
 test('discovers and joins a password-protected island room without entering a code', async ({ browser }) => {

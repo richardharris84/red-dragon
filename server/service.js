@@ -141,7 +141,7 @@ export class GameService {
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1'] });
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'races-v1', 'fantasy-map-v1'] });
   }
   load(code) {
     if (!this.rooms.has(code)) {
@@ -272,7 +272,7 @@ export class GameService {
           roster.push({ old: ai, slot: { ...room.slots[ai], controller: 'ai', hero: 'warden', difficulty: 'easy', team: computerTeams.shift(), island } });
         }
       });
-      const game = createGame(roster.map(entry => entry.slot), randomBytes(4).readUInt32LE(), { multiIsland: true });
+      const game = createGame(roster.map(entry => entry.slot), randomBytes(4).readUInt32LE(), { multiIsland: true, mapKind: room.mapKind || 'islands' });
       const peers = this.sockets(room.code);
       for (const [, peer] of peers) peer.slot = roster.findIndex(entry => entry.old === peer.slot);
       room.creator = roster.findIndex(entry => entry.old === room.creator);
@@ -368,9 +368,9 @@ export class GameService {
       }
       const metadata = {
         code: room.code, mode: room.mode, multi: Boolean(room.multi), roomName: room.roomName, creator: room.creator, status: room.status, you: session.slot,
-        computersPerHuman: room.computersPerHuman ?? null,
+        computersPerHuman: room.computersPerHuman ?? null, mapKind: room.mapKind || 'islands',
         slots: room.slots.map((slot, i) => ({
-          controller: slot.controller, hero: slot.hero, name: slot.name, team: slot.team, ready: slot.ready, difficulty: slot.difficulty || 'normal',
+          controller: slot.controller, hero: slot.hero, race: slot.race || 'human', name: slot.name, team: slot.team, ready: slot.ready, difficulty: slot.difficulty || 'normal',
           connected: connected.has(i),
         })),
         paused, missing, fault: runtime.fault, recovered: runtime.recovered, queuePosition: this.queue.indexOf(room.code) + 1,
@@ -391,6 +391,7 @@ export class GameService {
     const parsed = messageSchema.safeParse(value);
     if (!parsed.success) { refuse(socket, 'Invalid message or unsupported command.'); return; }
     const message = parsed.data;
+    if (message.type === 'clientFeatures') { session.races = message.races; session.fantasyMap = message.fantasyMap === true; return; }
     if (['create', 'join', 'profile'].includes(message.type) &&
       (hasProfanity(message.name) || (message.type === 'create' && message.roomName && hasProfanity(message.roomName)))) {
       refuse(socket, 'Commander and war room names must not contain profanity.', 'INVALID_NAME'); return;
@@ -488,7 +489,13 @@ export class GameService {
         send(socket, { type: 'ack', seq: message.seq, ok: result.ok }); return;
       }
       if (room.game) { refuse(socket, 'Lobby settings are locked after the match starts.'); return; }
-      if (message.type === 'profile') { this.resetCountdown(runtime); this.removeFromQueue(room.code); slot.name = message.name; slot.hero = message.hero; slot.ready = false; }
+      if (message.type === 'profile') {
+        if (message.race === 'elf' && (!session.races || this.sockets(room.code).some(([, peer]) => !peer.races))) {
+          refuse(socket, 'All connected players must update their game before choosing Elves.'); this.announce(runtime); return;
+        }
+        this.resetCountdown(runtime); this.removeFromQueue(room.code);
+        slot.name = message.name; slot.hero = message.hero; slot.race = message.race || slot.race || 'human'; slot.ready = false;
+      }
       else if (message.type === 'ready') {
         const full = room.multi && room.slots.slice(0, HUMAN_LOBBY_SLOTS).filter(member => member.controller === 'human').length >= MAX_HUMANS;
         if (!full) { this.resetCountdown(runtime); this.removeFromQueue(room.code); }
@@ -505,6 +512,14 @@ export class GameService {
             name: `Computer ${index + 1}`, hero: 'warden', difficulty: 'easy', team: index + HUMAN_LOBBY_SLOTS, ready: false });
         });
         room.slots.forEach(s => { s.ready = false; });
+      }
+      else if (message.type === 'mapChoice') {
+        if (session.slot !== room.creator || !room.multi) { refuse(socket, 'Only the host can choose the multiplayer map.'); return; }
+        if (message.map === 'fantasy' && (!session.fantasyMap || this.sockets(room.code).some(([, peer]) => !peer.fantasyMap))) {
+          refuse(socket, 'All connected players must update their game before choosing the fantasy map.'); this.announce(runtime); return;
+        }
+        this.resetCountdown(runtime); this.removeFromQueue(room.code);
+        room.mapKind = message.map; room.slots.forEach(s => { s.ready = false; });
       }
       else if (message.type === 'configure') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can configure slots.'); return; }
@@ -595,6 +610,12 @@ export class GameService {
       }
     }
     const room = runtime.data;
+    if (!session.races && room.slots.some(slot => slot.controller === 'human' && slot.race === 'elf')) {
+      refuse(socket, 'Update your game before joining a room with Elves.'); return;
+    }
+    if (!session.fantasyMap && room.mapKind === 'fantasy') {
+      refuse(socket, 'Update your game before joining a room using the fantasy map.'); return;
+    }
     if (!room.game) delete room.emptySince;
     let token;
     if (message.type !== 'resume') {
