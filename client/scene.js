@@ -10,6 +10,7 @@ import { surfaceHeight } from './terrain.js';
 import { updateBuildingOcclusion, releaseBuildingOcclusion } from './occlusion.js';
 import { updateBuildingFire, animateBuildingFire, releaseBuildingFire } from './building-fire.js';
 import { mapLand } from '../shared/islands.js';
+import { loadLocalArt, attachLocalGuard, attachLocalTent } from './local-art.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
@@ -189,7 +190,7 @@ function dragon(group, elder) {
   for (let i = 0; i < 6; i++) cone(body, 0.22, elder ? 0.95 : 0.7, [0, 2.95 - i * 0.12, 1 - i * 0.65], '#eab675');
   batchStaticMeshes(body, `dragon:${elder}:body`);
 }
-function makeEntity(e, onError, species = null) {
+function makeEntity(e, onError, species = null, localGuard = null) {
   const group = new THREE.Group(), color = e.owner < 0 ? '#c87853' : COLORS[e.owner];
   if (e.type === 'resource') {
     if (e.kind === 'gold') {
@@ -332,7 +333,8 @@ function makeEntity(e, onError, species = null) {
       box(arms[0], [0.6, 0.85, 0.22], [-0.13, -0.3, 0.3], color);
     }
   }
-  if (species) attachCreature(group, e, species, color, withVision);
+  if (species === 'bandit' && localGuard) attachLocalGuard(group, localGuard);
+  else if (species) attachCreature(group, e, species, color, withVision);
   if (e.owner >= 0 && e.type === 'unit') {
     const teamRing = new THREE.Mesh(geometry(`teamRing:${e.radius}`, () => new THREE.RingGeometry(e.radius * 0.7, e.radius * 0.95, 20)),
       material(color, { emissive: color, emissiveIntensity: 0.15, side: THREE.DoubleSide }));
@@ -356,7 +358,7 @@ export class Battlefield {
   constructor(container, onError, { cinematic = false, quality = 'medium' } = {}) {
     this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
-    this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null;
+    this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
     this.scene.fog = new THREE.Fog('#24494f', 100, 230);
@@ -478,6 +480,7 @@ export class Battlefield {
       const flame = cone(fire, 0.5, 0.85, [0, 0.65, 0], '#ffb650', 6);
       flame.material = material('#ffb650', { emissive: '#ef601f', emissiveIntensity: 0.5 });
       batchStaticMeshes(fire, 'heartlands-campfire');
+      if (this.localArt) attachLocalTent(fire, this.localArt.tent);
       fire.visible = false; root.add(fire); this.campDecorations.push(fire);
     }
     this.fogData = new Uint8Array(gridWidth * gridHeight * 4);
@@ -612,6 +615,11 @@ export class Battlefield {
     this.entityRoot.visible = !this.celebrating && Boolean(this.view);
     this.effectRoot.visible = !this.celebrating;
   }
+  async useLocalArt(files) {
+    if (this.localArt) throw new Error('Reload the page before selecting different local artwork.');
+    this.localArt = await loadLocalArt(files, withVision);
+    for (const camp of this.campDecorations) attachLocalTent(camp, this.localArt.tent);
+  }
   setView(view) {
     this.endOpening();
     const first = !this.view;
@@ -630,17 +638,17 @@ export class Battlefield {
     for (const e of view.entities) {
       let model = this.models.get(e.id);
       const species = creatureKind(e, view.players);
-      const appearance = JSON.stringify([e.type, e.kind, e.archetype, e.owner, species, e.campGuard]);
+      const appearance = JSON.stringify([e.type, e.kind, e.archetype, e.owner, species, e.campGuard, species === 'bandit' && Boolean(this.localArt)]);
       if (model && model.userData.appearance !== appearance) {
         const previous = model;
-        model = makeEntity(e, this.onError, species);
+        model = makeEntity(e, this.onError, species, this.localArt?.guard);
         model.position.copy(previous.position); model.rotation.copy(previous.rotation);
         model.userData.entity = previous.userData.entity;
         releaseBuildingOcclusion(previous); releaseBuildingFire(previous); releaseCharacter(previous); previous.userData.ring?.material.dispose();
         this.entityRoot.remove(previous); this.models.set(e.id, model); this.entityRoot.add(model);
       }
       if (!model) {
-        model = makeEntity(e, this.onError, species); model.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.05, e.z);
+        model = makeEntity(e, this.onError, species, this.localArt?.guard); model.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.05, e.z);
         this.models.set(e.id, model); this.entityRoot.add(model);
       }
       model.userData.appearance = appearance;
