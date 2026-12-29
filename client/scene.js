@@ -889,7 +889,8 @@ export class Battlefield {
     if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
     if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
     if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
-    if (this.view) { this.target.x += this.edge.x * speed * 3.4; this.target.z += this.edge.z * speed * 3.4; }
+    const edgeSpeed = this.zoom * Math.min(0.25, elapsed) * 0.65 * 4.4;
+    if (this.view) { this.target.x += this.edge.x * edgeSpeed; this.target.z += this.edge.z * edgeSpeed; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, (this.map?.width || SIZE) - 2);
     this.target.z = THREE.MathUtils.clamp(this.target.z, 2, (this.map?.height || SIZE) - 2);
     this.updateCamera();

@@ -61,7 +61,7 @@ The maximum roster has not been certified on the hosted server tier. Local timin
 
 ### Desktop
 
-Click or drag to select; Shift adds units. Ctrl-click one of your units to select matching units visible on the battlefield. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse near the battlefield's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling speeds up nearer the edge and pauses over resources so they can be targeted; move to the outermost edge to pan regardless. It also stops over controls, while dragging, using dialogs, losing focus, or leaving the browser window. WASD pans when nothing is selected.
+Click or drag to select; Shift adds units. Ctrl-click one of your units to select matching units visible on the battlefield. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse near the battlefield's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling speeds up nearer the edge, including over resources, and stops over controls, while dragging, using dialogs, losing focus, or leaving the browser window. Resources remain targetable while edge scrolling. WASD pans when nothing is selected.
 
 The battlefield shortcuts select your army, workers or hero, stop selected units, and cancel targeting. **Idle Peasant** cycles through workers without orders or an active combat target and centers the camera.
 

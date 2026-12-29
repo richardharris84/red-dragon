@@ -91,6 +91,12 @@ body.show-outcome #world { bottom: 0 !important; right: 0 !important; }
 body.show-outcome #hud, body.show-outcome #touch-controls, body.show-outcome #battle-banner, body.show-outcome #resource-info { display: none !important; }
 @media (max-width: 900px) { #welcome { align-items: center; padding: 20px 12px; } #welcome .setup { margin: auto; } }
 @media (max-height: 800px) { :root { --battle-panel: 218px; } }
+body:not(.touch-layout) { --battle-panel: 190px; }
+body:not(.touch-layout) #hud { height: var(--battle-panel); }
+body:not(.touch-layout) .minimap-panel, body:not(.touch-layout) .selection-panel, body:not(.touch-layout) .command-panel { padding: 10px; min-height: 0; }
+body:not(.touch-layout) .selection-panel { overflow-y: auto; }
+body:not(.touch-layout) #minimap { width: 150px; height: 150px; }
+body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
 #beginner-tip { position: fixed; top: calc(var(--header) + 10px); right: 12px; z-index: 3; width: min(320px, calc(100vw - 24px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #11272be8; pointer-events: none; font-size: 12px; }
 #beginner-tip p { margin: 0 0 6px; }
 #beginner-tip div { display: flex; justify-content: flex-end; gap: 6px; }

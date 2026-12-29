@@ -24,7 +24,17 @@ describe('unified touch and mouse input', () => {
     it('accelerates smoothly toward the edge', () => {
       expect(Math.abs(edgePan(mouse(1, 400), 1000, 800).x))
         .toBeGreaterThan(Math.abs(edgePan(mouse(150, 400), 1000, 800).x));
-      expect(Math.abs(edgePan(mouse(150, 400), 1000, 800).x)).toBeGreaterThan(0.45);
+      expect(Math.abs(edgePan(mouse(175.99, 400), 1000, 800).x)).toBeLessThan(0.01);
+      expect(Math.abs(edgePan(mouse(150, 400), 1000, 800).x)).toBeGreaterThan(0.3);
+    });
+    it('includes movement before the middle-drag threshold and does not issue a click', () => {
+      const input = new PointerInput();
+      const middle = { pointerType: 'mouse', button: 1 };
+      input.down(pointer(1, 10, 10, middle));
+      expect(input.move(pointer(1, 12, 10, middle))).toBe(null);
+      expect(input.move(pointer(1, 15, 11, middle))).toEqual({ type: 'pan', dx: 5, dy: 1 });
+      expect(input.move(pointer(1, 18, 12, middle))).toEqual({ type: 'pan', dx: 3, dy: 1 });
+      expect(input.up(pointer(1, 18, 12, middle))).toBe(null);
     });
     it('keeps diagonal scrolling at the same speed', () => {
       const direction = edgePan(mouse(1, 1), 1000, 800);

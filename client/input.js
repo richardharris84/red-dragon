@@ -2,8 +2,8 @@ export function edgePan(event, width, height) {
   if (event.pointerType !== 'mouse' || event.buttons || event.clientX < 0 || event.clientY < 0 || event.clientX >= width || event.clientY >= height)
     return { x: 0, z: 0 };
   const zone = Math.min(180, width * 0.22, height * 0.22);
-  const axis = (position, size) => position < zone ? -(0.45 + 0.55 * (1 - position / zone)) :
-    position >= size - zone ? 0.45 + 0.55 * (1 - (size - position) / zone) : 0;
+  const axis = (position, size) => position < zone ? -1 + (position / zone) ** 4 :
+    position >= size - zone ? 1 - ((size - position) / zone) ** 4 : 0;
   const x = axis(event.clientX, width), z = axis(event.clientY, height);
   const length = Math.max(1, Math.hypot(x, z));
   return { x: x / length, z: z / length };
@@ -36,8 +36,10 @@ export class PointerInput {
       return previous?.distance > 4 ? { type: 'pinch', ratio: current.distance / previous.distance, x: current.x, y: current.y } : null;
     }
     if (this.multi) return null;
+    const wasDragged = p.dragged;
     if (Math.hypot(p.x - p.startX, p.y - p.startY) > (p.touch ? 8 : 4)) p.dragged = true;
     if (!p.dragged) return null;
+    if (p.button === 1 && !wasDragged) return { type: 'pan', dx: p.x - p.startX, dy: p.y - p.startY };
     if (p.button === 1 || (p.touch && p.mode !== 'selectArea')) return { type: 'pan', dx, dy };
     if (p.button === 0 && (!p.mode || p.mode === 'selectArea'))
       return { type: 'box', x1: p.startX, y1: p.startY, x2: p.x, y2: p.y };
