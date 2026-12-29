@@ -1,12 +1,26 @@
 export function edgePan(event, width, height) {
   if (event.pointerType !== 'mouse' || event.buttons || event.clientX < 0 || event.clientY < 0 || event.clientX >= width || event.clientY >= height)
     return { x: 0, z: 0 };
-  const zone = Math.min(180, width * 0.22, height * 0.22);
-  const axis = (position, size) => position < zone ? -1 + (position / zone) ** 4 :
-    position >= size - zone ? 1 - ((size - position) / zone) ** 4 : 0;
+  const zone = Math.min(64, width * 0.12, height * 0.12);
+  const ease = distance => {
+    const t = Math.max(0, 1 - distance / zone);
+    return t * t * (3 - 2 * t);
+  };
+  const axis = (position, size) => position < zone ? -ease(position) :
+    position >= size - zone ? ease(size - position) : 0;
   const x = axis(event.clientX, width), z = axis(event.clientY, height);
   const length = Math.max(1, Math.hypot(x, z));
   return { x: x / length, z: z / length };
+}
+
+export function edgePanDistance(zoom, elapsed) {
+  return zoom * Math.min(0.1, Math.max(0, elapsed)) * 0.65 * 1.6;
+}
+
+export function attackMoveOrder(ids, point, target, team) {
+  if (target && !target.remembered && ['unit', 'building'].includes(target.type) && target.team !== team)
+    return { action: 'attack', ids, target: target.id };
+  return { action: 'attackMove', ids, point };
 }
 
 export class PointerInput {

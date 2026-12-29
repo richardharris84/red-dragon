@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { PointerInput, edgePan } from '../client/input.js';
+import { PointerInput, attackMoveOrder, edgePan, edgePanDistance } from '../client/input.js';
 
 const pointer = (id, x, y, extra = {}) => ({ pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0, shiftKey: false, ...extra });
 describe('unified touch and mouse input', () => {
+  it('attacks a clicked visible enemy and attack-moves on ground or non-enemies', () => {
+    const ids = [1, 2], point = { x: 10, z: 20 };
+    const enemy = { id: 8, type: 'unit', team: 1 };
+    expect(attackMoveOrder(ids, point, enemy, 0)).toEqual({ action: 'attack', ids, target: 8 });
+    expect(attackMoveOrder(ids, point, { ...enemy, type: 'building' }, 0)).toEqual({ action: 'attack', ids, target: 8 });
+    for (const target of [null, { ...enemy, team: 0 }, { ...enemy, remembered: true }, { ...enemy, type: 'resource' }])
+      expect(attackMoveOrder(ids, point, target, 0)).toEqual({ action: 'attackMove', ids, point });
+  });
   it('distinguishes selecting taps from camera drags in Command mode', () => {
     const input = new PointerInput();
     input.down(pointer(1, 10, 10), 'command');
@@ -15,7 +23,7 @@ describe('unified touch and mouse input', () => {
   describe('desktop edge scrolling', () => {
     const mouse = (x, y, extra = {}) => ({ clientX: x, clientY: y, pointerType: 'mouse', buttons: 0, ...extra });
     it.each([
-      [1, 400, -1, 0], [175, 400, -1, 0], [176, 400, 0, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
+      [1, 400, -1, 0], [63, 400, -1, 0], [64, 400, 0, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
     ])('pans at viewport edges, not in the center (%i, %i)', (x, y, dx, dz) => {
       const direction = edgePan(mouse(x, y), 1000, 800);
       expect(Math.sign(direction.x)).toBe(dx);
@@ -23,9 +31,9 @@ describe('unified touch and mouse input', () => {
     });
     it('accelerates smoothly toward the edge', () => {
       expect(Math.abs(edgePan(mouse(1, 400), 1000, 800).x))
-        .toBeGreaterThan(Math.abs(edgePan(mouse(150, 400), 1000, 800).x));
-      expect(Math.abs(edgePan(mouse(175.99, 400), 1000, 800).x)).toBeLessThan(0.01);
-      expect(Math.abs(edgePan(mouse(150, 400), 1000, 800).x)).toBeGreaterThan(0.3);
+        .toBeGreaterThan(Math.abs(edgePan(mouse(32, 400), 1000, 800).x));
+      expect(Math.abs(edgePan(mouse(63.99, 400), 1000, 800).x)).toBeLessThan(0.01);
+      expect(Math.abs(edgePan(mouse(32, 400), 1000, 800).x)).toBeCloseTo(0.5);
     });
     it('includes movement before the middle-drag threshold and does not issue a click', () => {
       const input = new PointerInput();
@@ -40,6 +48,12 @@ describe('unified touch and mouse input', () => {
       const direction = edgePan(mouse(1, 1), 1000, 800);
       expect(direction.x).toBeLessThan(0); expect(direction.z).toBeLessThan(0);
       expect(Math.hypot(direction.x, direction.z)).toBeCloseTo(1);
+    });
+    it('moves consistently across frame rates and caps jumps after a long frame', () => {
+      const travelled = frames => frames.reduce((sum, elapsed) => sum + edgePanDistance(42, elapsed), 0);
+      expect(travelled(Array(60).fill(1 / 60))).toBeCloseTo(travelled(Array(20).fill(1 / 20)));
+      expect(edgePanDistance(42, 1)).toBeLessThan(5);
+      expect(edgePanDistance(42, 1)).toBeCloseTo(edgePanDistance(42, 0.1));
     });
     it('ignores touch, dragging, and positions outside the window', () => {
       for (const event of [mouse(1, 1, { pointerType: 'touch' }), mouse(1, 1, { buttons: 1 }), mouse(-1, 1), mouse(1000, 1)])

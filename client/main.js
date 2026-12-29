@@ -1,7 +1,7 @@
 import './style.css';
 import { Battlefield, OPENING_DURATION_MS } from './scene.js';
 import { Connection } from './network.js';
-import { PointerInput, edgePan } from './input.js';
+import { PointerInput, attackMoveOrder, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
 import { askJosh, displayJoshReply } from './josh.js';
 import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
@@ -22,7 +22,7 @@ function setMarkup(id, value) {
   $(id).innerHTML = value; markup.set(id, value);
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
-let placementPoint = null, hoverPosition = null;
+let placementPoint = null, hoverPosition = null, workerOrders = 'move';
 let lastIdleWorker = null;
 let lastBattleSound = 0, lastBuildingSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
@@ -127,7 +127,10 @@ $('player-name').addEventListener('change', () => {
   if (name) rememberCommanderName(name);
 });
 const connection = new Connection(receive, (status, live) => {
-  if (!live) guide.disconnect();
+  if (!live) {
+    guide.disconnect();
+    if (mode?.action === 'build') delete mode.pending;
+  }
   $('connection').classList.toggle('live', live);
   $('connection').replaceChildren(Object.assign(document.createElement('i'), {}), document.createTextNode(` ${status}`));
   if (!live && view) { $('battle-banner').textContent = 'Connection lost. The match may continue while you reconnect.'; $('battle-banner').hidden = false; }
@@ -240,7 +243,15 @@ $('forget-button').addEventListener('click', () => {
   connection.forget(); $('resume-button').hidden = true; $('forget-button').hidden = true;
 });
 function receive(message) {
-  if (message.type === 'ack') { guide.ack(message.seq, message.ok); return; }
+  if (message.type === 'ack') {
+    guide.ack(message.seq, message.ok);
+    if (mode?.action === 'build' && mode.pending === message.seq) {
+      if (message.ok) setMode(null);
+      else delete mode.pending;
+    }
+    return;
+  }
+  if (message.type === 'error' && mode?.action === 'build') delete mode.pending;
   if (message.type === 'chat-history') { $('chat-log').replaceChildren(); message.entries.forEach(appendChat); return; }
   if (message.type === 'chat') { appendChat(message.entry); return; }
   if (message.type === 'rooms') {
@@ -521,7 +532,7 @@ document.querySelector('.brand').addEventListener('click', event => { event.prev
 function select(ids, user = true) {
   const next = [...new Set(ids)];
   const changed = next.join(',') !== selected.join(',');
-  if (changed) selectedItem = null;
+  if (changed) { selectedItem = null; workerOrders = 'move'; }
   selected = next; scene.setSelection(selected); renderSelection();
   if (changed) sound.play('select');
   if (changed && next.length && user && activePlay()) guide.mark('select');
@@ -583,8 +594,10 @@ function refreshPlacement() {
   scene.ghost.material.color.set(status === 'valid' ? '#66e091' : status === 'invalid' ? '#f05b53' : '#e5c084');
 }
 function command(value) {
-  if (!view || room.paused || room.status !== 'running') { toast('The match must be active and not halted.'); return; }
-  if (connection.command(value)) { sound.play('order'); guide.sent(connection.seq, value.action); }
+  if (!view || room.paused || room.status !== 'running') { toast('The match must be active and not halted.'); return false; }
+  if (!connection.command(value)) return false;
+  sound.play('order'); guide.sent(connection.seq, value.action);
+  return true;
 }
 function renderSelection() {
   if (!view) return;
@@ -592,6 +605,9 @@ function renderSelection() {
   $('drop-item').hidden = true;
   const entities = selectedEntities(), e = entities[0];
   const own = e?.owner === view.you;
+  const workersSelected = own && e.type === 'unit' && entities.some(unit => unit.owner === view.you && unit.kind === 'worker');
+  $('worker-order-tabs').hidden = !workersSelected;
+  document.querySelectorAll('#worker-order-tabs button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.workerOrders === workerOrders)));
   if (!e) {
     const player = view.players[view.you];
     $('selection-summary').innerHTML = `<h3>${view.map?.kind === 'fantasy' ? 'Your battlefield awaits' : 'Your island awaits'}</h3><p>Select workers to gather and build. Right-click to give orders.</p><p>${player.heroDead ? 'Your hero has fallen. Select the Oath Sanctuary to revive.' : 'Space centers your hero. A + click orders attack-move.'}</p>`;
@@ -607,6 +623,7 @@ function renderSelection() {
     ${combatStats ? `<p>Base damage ${combatStats.damage}${e.kind === 'ram' ? ' · triple vs. buildings' : ''} · Range ${combatStats.range} · Armor ${combatStats.armor}</p>` : ''}
     ${e.campGuard ? '<p>Defeat the last guardian with a unit to claim 200 gold for its owner.</p>' : ''}
     ${e.kind === 'hero' ? `<div class="meter mana"><i style="width:${e.mana / e.maxMana * 100}%"></i></div><p>${Math.floor(e.mana)} mana ${own ? `· ${e.level < 10 ? `${e.xp}/${e.level * 100} XP` : 'Maximum level'} · ${e.points} skill points` : ''}</p>` : ''}
+    ${own && e.rally ? `<p>Rally: ${e.rally.x.toFixed(1)}, ${e.rally.z.toFixed(1)}</p>` : ''}
     ${own && e.queue?.length ? `<p>${e.queue.map(q => `${safe(q.kind === 'upgrade' ? 'Army upgrade' : UNITS[q.kind].name)} ${Math.ceil(q.remaining)}s`).join(' / ')}</p>` : ''}
     ${training ? `<progress class="production-progress" aria-label="${safe(UNITS[training.kind].name)} training progress" max="${training.time}" value="${Math.max(0, Math.min(training.time, training.time - training.remaining))}"></progress>` : ''}`;
   setMarkup('selection-list', entities.slice(0, 30).map(unit => `<button data-select="${unit.id}" style="--team:${COLORS[unit.owner] || '#b58d60'}">${safe(unit.kind === 'hero' ? HEROES[unit.archetype].name : (UNITS[unit.kind] || BUILDINGS[unit.kind] || { name: unit.kind }).name)}</button>`).join(''));
@@ -619,11 +636,15 @@ function renderSelection() {
   let buttons = '';
   const button = (label, action, detail, attrs = '') => `<button data-action="${action}" ${attrs}>${label}${detail ? `<small>${detail}</small>` : ''}</button>`;
   if (e.type === 'unit') {
-    buttons += button('Attack move', 'attackMove', 'A · then target');
-    buttons += button('Stop', 'stop', 'S');
-    if (entities.some(unit => unit.kind === 'worker'))
+    if (!workersSelected || workerOrders === 'move') {
+      if (workersSelected) buttons += button('Command', 'command', 'Move / gather / attack');
+      buttons += button('March', 'move', 'M · then ground');
+      buttons += button('Attack move', 'attackMove', 'A · enemy or ground');
+      buttons += button('Stop', 'stop', 'S');
+    }
+    if (workersSelected && workerOrders === 'build')
       for (const [kind, def] of Object.entries(BUILDINGS)) buttons += button(def.name, `build:${kind}`, `${def.gold}g ${def.lumber}w`, `title="${safe(def.description)}"`);
-    if (e.kind === 'hero') {
+    if (e.kind === 'hero' && (!workersSelected || workerOrders === 'move')) {
       const defs = HEROES[e.archetype].abilities;
       defs.forEach((ability, skill) => {
         buttons += button(`${['Q', 'W', 'E', 'R'][skill]} · ${ability.name}`, `cast:${skill}`, ability.passive ? `Passive ${e.skills[skill]}/3` : e.cds[skill] > 0 ? `${Math.ceil(e.cds[skill])}s cooldown` : `${ability.mana} mana · rank ${e.skills[skill]}`, `title="${safe(ability.description)}" ${ability.passive || !e.skills[skill] || e.cds[skill] > 0 ? 'disabled' : ''}`);
@@ -633,6 +654,7 @@ function renderSelection() {
         for (const [kind, item] of Object.entries(ITEMS)) buttons += button(item.name, `buy:${kind}`, `${item.gold} gold`, `title="${safe(item.description)}"`);
     }
   } else if (e.type === 'building' && !e.construction) {
+    if (BUILDINGS[e.kind].trains.length) buttons += button('Set rally', 'rally', 'Then ground');
     for (const kind of BUILDINGS[e.kind].trains) buttons += button(kind === 'hero' ? 'Revive hero' : UNITS[kind].name, `train:${kind}`, `${UNITS[kind].gold}g ${UNITS[kind].lumber}w · ${UNITS[kind].supply} supply`);
     if (e.kind === 'keep') buttons += button('Army weapons', 'upgrade', `Rank ${view.players[view.you].upgrade}/3`);
   }
@@ -656,6 +678,9 @@ $('drop-item').addEventListener('click', () => {
 function action(value) {
   const [type, argument] = value.split(':'), first = selectedEntities()[0];
   if (type === 'attackMove') setMode({ action: type, label: 'Attack move' });
+  if (type === 'move') setMode({ action: type, label: 'March' });
+  if (type === 'command') setMode({ action: type, label: 'Move / attack / gather / pick up' });
+  if (type === 'rally') setMode({ action: type, building: first.id, label: 'Set rally point' });
   if (type === 'stop') command({ action: type, ids: selectedUnits().map(e => e.id) });
   if (type === 'build') setMode({ action: 'build', kind: argument, label: `Build ${BUILDINGS[argument].name}` });
   if (type === 'cast') setMode({ action: 'cast', skill: Number(argument), hero: first.id, label: HEROES[first.archetype].abilities[Number(argument)].name });
@@ -665,6 +690,12 @@ function action(value) {
   if (type === 'buy') command({ action: 'buy', hero: first.id, item: argument });
 }
 $('commands').addEventListener('click', event => { const button = event.target.closest('[data-action]'); if (button) action(button.dataset.action); });
+$('worker-order-tabs').addEventListener('click', event => {
+  const button = event.target.closest('[data-worker-orders]');
+  if (!button) return;
+  workerOrders = button.dataset.workerOrders;
+  renderSelection();
+});
 
 const canvas = scene.renderer.domElement;
 canvas.addEventListener('contextmenu', event => event.preventDefault());
@@ -728,9 +759,22 @@ canvas.addEventListener('pointerup', event => {
   if (gesture.type === 'tap' && mode && mode.action !== 'selectArea') {
     const units = selectedUnits();
     if (mode.action === 'cast') command({ action: 'cast', hero: mode.hero, skill: mode.skill, point });
-    else if (mode.action === 'build') command({ action: 'build', kind: mode.kind, ids: units.filter(e => e.kind === 'worker').map(e => e.id), point });
+    else if (mode.action === 'build') {
+      if (!mode.pending) {
+        placementPoint = point;
+        refreshPlacement();
+        if (command({ action: 'build', kind: mode.kind, ids: units.filter(e => e.kind === 'worker').map(e => e.id), point }))
+          mode.pending = connection.seq;
+      }
+      return;
+    }
     else if (mode.action === 'command') contextualOrder(point, gesture.touch);
-    else if (units.length) command({ action: 'attackMove', ids: units.map(e => e.id), point });
+    else if (mode.action === 'rally') command({ action: 'rally', building: mode.building, point });
+    else if (mode.action === 'move' && units.length) command({ action: 'move', ids: units.map(e => e.id), point });
+    else if (mode.action === 'attackMove' && units.length) {
+      const target = scene.hit(point, gesture.touch), ids = units.map(e => e.id);
+      command(attackMoveOrder(ids, point, target, view.players[view.you].team));
+    }
     setMode(null); return;
   }
   if (gesture.type === 'area') {
@@ -760,7 +804,7 @@ function clearResourceHover() {
 }
 function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
 window.addEventListener('pointermove', event => {
-  const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
+  const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('#hud, button, input, select, textarea, a'));
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left, y = Math.max(0, event.clientY - rect.top);
   scene.edge = active && event.clientY >= 0 ? edgePan({
@@ -800,6 +844,7 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (key === 'a' && units.length) { event.preventDefault(); action('attackMove'); return; }
+  if (key === 'm' && units.length) { event.preventDefault(); action('move'); return; }
   if (key === 's' && units.length) { event.preventDefault(); action('stop'); return; }
   if (event.key.startsWith('Arrow') || (!selected.length && ['w', 'a', 's', 'd'].includes(key))) { event.preventDefault(); scene.keys.add(event.key.startsWith('Arrow') ? event.key : key); }
 });
