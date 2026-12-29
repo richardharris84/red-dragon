@@ -762,8 +762,10 @@ function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
 window.addEventListener('pointermove', event => {
   const active = view && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
   const rect = canvas.getBoundingClientRect();
-  scene.edge = active ? edgePan({
-    clientX: event.clientX - rect.left, clientY: event.clientY - rect.top,
+  const x = event.clientX - rect.left, y = event.clientY - rect.top;
+  const outerEdge = x < 24 || x >= rect.width - 24 || y < 24 || y >= rect.height - 24;
+  scene.edge = active && (hoveredResource === null || outerEdge) ? edgePan({
+    clientX: x, clientY: y,
     pointerType: event.pointerType, buttons: event.buttons,
   }, rect.width, rect.height) : { x: 0, z: 0 };
 });
