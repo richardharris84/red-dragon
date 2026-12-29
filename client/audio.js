@@ -1,3 +1,16 @@
+import introAmbienceUrl from './assets/audio/intro-ambience.ogg?url';
+import battleAmbienceUrl from './assets/audio/battle-ambience.ogg?url';
+import sword1Url from './assets/audio/sword-1.ogg?url';
+import sword2Url from './assets/audio/sword-2.ogg?url';
+import sword3Url from './assets/audio/sword-3.ogg?url';
+import scabbardUrl from './assets/audio/scabbard.ogg?url';
+import club1Url from './assets/audio/club-1.ogg?url';
+import club2Url from './assets/audio/club-2.ogg?url';
+import towerUrl from './assets/audio/tower.ogg?url';
+import buildingHitUrl from './assets/audio/building-hit.ogg?url';
+import victory1Url from './assets/audio/victory-1.ogg?url';
+import victory2Url from './assets/audio/victory-2.ogg?url';
+
 const STORAGE = 'red-dragon-audio-v1';
 
 async function introMusic(context) {
@@ -92,6 +105,8 @@ export class Soundscape {
     this.enabled = true;
     this.musicMode = 'intro';
     this.tracks = new Map();
+    this.buffers = new Map();
+    this.bufferLoads = new Map();
     try {
       const saved = localStorage.getItem(STORAGE);
       if (saved !== null && !['true', 'false'].includes(saved)) throw new Error('Invalid audio preference.');
@@ -135,6 +150,30 @@ export class Soundscape {
       ocean.connect(filter); filter.connect(this.master); ocean.start();
     }
   }
+  async loadAsset(url) {
+    if (this.buffers.has(url)) return this.buffers.get(url);
+    if (this.bufferLoads.has(url)) return this.bufferLoads.get(url);
+    if (!window.location || typeof fetch !== 'function' || typeof this.context.decodeAudioData !== 'function') return null;
+    const promise = (async () => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`Sound asset returned ${response.status}.`);
+      const encoded = await response.arrayBuffer();
+      const buffer = await this.context.decodeAudioData(encoded);
+      this.buffers.set(url, buffer);
+      return buffer;
+    })();
+    this.bufferLoads.set(url, promise);
+    try { return await promise; }
+    catch {
+      this.bufferLoads.delete(url);
+      return null;
+    }
+  }
+  preloadEffects() {
+    const urls = [sword1Url, sword2Url, sword3Url, scabbardUrl, club1Url, club2Url,
+      towerUrl, buildingHitUrl, victory1Url, victory2Url];
+    for (const url of urls) void this.loadAsset(url);
+  }
   ensureTrack(mode) {
     if (!this.tracks.has(mode)) {
       const gain = this.context.createGain();
@@ -145,7 +184,18 @@ export class Soundscape {
         const music = this.context.createBufferSource();
         music.buffer = buffer; music.loop = true;
         music.connect(gain); music.start();
+        track.fallbackSource = music;
+        const url = mode === 'intro' ? introAmbienceUrl : battleAmbienceUrl;
+        void this.loadAsset(url).then(realBuffer => {
+          if (!realBuffer || !this.enabled || this.tracks.get(mode) !== track) return;
+          const source = this.context.createBufferSource();
+          source.buffer = realBuffer; source.loop = true;
+          source.connect(gain); source.start();
+          track.realSource = source;
+          track.fallbackSource?.stop?.();
+        });
       });
+      this.preloadEffects();
     }
     return this.tracks.get(mode);
   }
@@ -166,6 +216,29 @@ export class Soundscape {
   play(kind) {
     if (!this.enabled || this.context?.state !== 'running') return;
     const now = this.context.currentTime;
+    const clips = {
+      catapult: [club1Url, club2Url],
+      tower: [towerUrl],
+      buildingHit: [buildingHitUrl],
+      battle: [sword1Url, sword2Url, sword3Url],
+      level: [victory1Url, victory2Url],
+      order: [scabbardUrl],
+      select: [scabbardUrl],
+    };
+    const urls = clips[kind];
+    if (urls?.length) {
+      const url = urls[Math.floor(Math.random() * urls.length)];
+      const buffer = this.buffers.get(url);
+      if (buffer) {
+        const source = this.context.createBufferSource();
+        const gain = this.context.createGain();
+        gain.gain.value = kind === 'battle' ? 0.42 : kind === 'buildingHit' ? 0.48 : kind === 'catapult' ? 0.46 : 0.38;
+        source.buffer = buffer;
+        source.connect(gain); gain.connect(this.master); source.start();
+        source.onended = () => { source.disconnect(); gain.disconnect(); };
+        return;
+      }
+    }
     const sweep = (startFrequency, endFrequency, duration, level, type, delay = 0) => {
       const oscillator = this.context.createOscillator(), envelope = this.context.createGain();
       const at = now + delay;

@@ -141,6 +141,23 @@ describe('default sound and sea ambience', () => {
     expect(oscillators).toHaveLength(6);
     expect(oscillators.every(oscillator => oscillator.start.mock.calls.length === 1 && oscillator.stop.mock.calls.length === 1)).toBe(true);
   });
+  it('loads curated Ogg effects and uses a real sample for battle playback', async () => {
+    window.location = {};
+    context.decodeAudioData = vi.fn(async encoded => ({ encoded, duration: 0.5 }));
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new ArrayBuffer(1),
+    })));
+    const sound = new Soundscape(error);
+    await sound.unlock();
+    await vi.waitFor(() => expect(sound.buffers.size).toBeGreaterThan(0));
+    context.createBufferSource.mockClear();
+    context.createOscillator.mockClear();
+    sound.play('battle');
+    expect(context.createBufferSource).toHaveBeenCalledTimes(1);
+    expect(context.createOscillator).not.toHaveBeenCalled();
+  });
   it('retries rejected activation on a later interaction without duplicating sources', async () => {
     localStorage.getItem = () => { throw new Error('Blocked'); };
     const sound = new Soundscape(error);
