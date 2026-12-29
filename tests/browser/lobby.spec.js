@@ -26,7 +26,7 @@ test('collapses and restores the mobile welcome panel without losing input', asy
   await expect(page.locator('#player-name')).toHaveValue('Commander');
 });
 
-test('places chat at the top right of the mobile war room', async ({ page }) => {
+test('aligns the mobile war room actions at the top right', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
@@ -46,14 +46,18 @@ test('places chat at the top right of the mobile war room', async ({ page }) => 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(page.locator('#chat-toggle')).toHaveText('🗣️ Chat');
   expect(await page.evaluate(() => {
-    const button = document.querySelector('#chat-toggle').getBoundingClientRect();
     const panel = document.querySelector('.lobby-panel').getBoundingClientRect();
-    const invite = document.querySelector('#invite-button').getBoundingClientRect();
-    const overlap = button.left < invite.right && button.right > invite.left && button.top < invite.bottom && button.bottom > invite.top;
-    return button.right <= panel.right && button.right > panel.right - 30 && button.top >= panel.top && !overlap;
+    const [chat, invite, exit] = ['#chat-toggle', '#invite-button', '#top-abandon-lobby'].map(selector =>
+      document.querySelector(selector).getBoundingClientRect());
+    return chat.top === invite.top && invite.top === exit.top && chat.right < invite.left && invite.right < exit.left &&
+      exit.right <= panel.right && exit.right > panel.right - 30 && chat.top >= panel.top;
   })).toBe(true);
   await page.locator('#chat-toggle').click();
   await expect(page.locator('#chat-panel')).toBeVisible();
+  expect(await page.evaluate(() => {
+    const panel = document.querySelector('#chat-panel').getBoundingClientRect();
+    return panel.left >= 0 && panel.right <= innerWidth;
+  })).toBe(true);
   await page.screenshot({ path: test.info().outputPath('mobile-war-room-chat.png') });
   await page.locator('#chat-message').fill('Ready on mobile');
   await page.locator('#chat-message').press('Enter');
@@ -156,10 +160,11 @@ test('discovers and joins a password-protected island room without entering a co
   await expect(host.locator('#chat-toggle')).toHaveText('🗣️ Chat');
   expect(await host.locator('#chat').evaluate(element => element.closest('.lobby-panel') !== null)).toBe(true);
   expect(await host.evaluate(() => {
-    const button = document.querySelector('#chat-toggle').getBoundingClientRect();
     const panel = document.querySelector('.lobby-panel').getBoundingClientRect();
-    const invite = document.querySelector('#invite-button').getBoundingClientRect();
-    return button.right <= panel.right && button.top >= panel.top && button.left >= invite.right;
+    const [chat, invite, exit] = ['#chat-toggle', '#invite-button', '#top-abandon-lobby'].map(selector =>
+      document.querySelector(selector).getBoundingClientRect());
+    return chat.top === invite.top && invite.top === exit.top && chat.right < invite.left && invite.right < exit.left &&
+      exit.right <= panel.right && exit.right > panel.right - 40 && chat.top >= panel.top;
   })).toBe(true);
   await host.locator('#chat-toggle').click();
   await host.locator('#chat-channel').selectOption('allies');

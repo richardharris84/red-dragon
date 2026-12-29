@@ -276,8 +276,8 @@ function receive(message) {
   const commanderName = room.slots[room.you].name;
   if ($('player-name').value !== commanderName) { $('player-name').value = commanderName; rememberCommanderName(commanderName); }
   $('welcome').hidden = true;
-  const chatContainer = message.type === 'lobby' ? $('lobby').querySelector('.lobby-panel') : document.body;
-  if ($('chat').parentElement !== chatContainer) chatContainer.append($('chat'));
+  const chatContainer = message.type === 'lobby' ? $('lobby').querySelector('.lobby-actions') : document.body;
+  if ($('chat').parentElement !== chatContainer) chatContainer.prepend($('chat'));
   $('chat').hidden = !connection.features.includes('chat');
   $('lobby').hidden = message.type !== 'lobby';
   $('hud').hidden = message.type !== 'state';
@@ -456,7 +456,6 @@ function abandon() {
     room.status === 'lobby' ? 'Exit this room?' : 'Exit and eliminate your forces from this match?';
   if (confirm(prompt)) connection.send({ type: 'exit' });
 }
-$('abandon-lobby').addEventListener('click', abandon);
 $('top-abandon-lobby').addEventListener('click', abandon);
 $('abandon-button').addEventListener('click', () => { abandon(); $('menu').close(); });
 $('resign-button').addEventListener('click', () => {
@@ -760,11 +759,11 @@ function clearResourceHover() {
 }
 function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
 window.addEventListener('pointermove', event => {
-  const active = view && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
+  const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
   const rect = canvas.getBoundingClientRect();
-  const x = event.clientX - rect.left, y = event.clientY - rect.top;
+  const x = event.clientX - rect.left, y = Math.max(0, event.clientY - rect.top);
   const outerEdge = x < 24 || x >= rect.width - 24 || y < 24 || y >= rect.height - 24;
-  scene.edge = active && (hoveredResource === null || outerEdge) ? edgePan({
+  scene.edge = active && event.clientY >= 0 && (hoveredResource === null || outerEdge) ? edgePan({
     clientX: x, clientY: y,
     pointerType: event.pointerType, buttons: event.buttons,
   }, rect.width, rect.height) : { x: 0, z: 0 };

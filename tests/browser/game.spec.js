@@ -158,7 +158,8 @@ test('production progress, battlefield edge panning and match exit work together
   });
   for (const [x, y, axis, sign] of [
     [canvas.x + 5, center.y, 'x', 1], [canvas.x + canvas.width - 5, center.y, 'x', -1],
-    [center.x, canvas.y + 5, 'y', 1], [center.x, canvas.y + canvas.height - 5, 'y', -1],
+    [center.x, canvas.y + 5, 'y', 1], [center.x, 5, 'y', 1],
+    [center.x, canvas.y + canvas.height - 5, 'y', -1],
   ]) {
     await page.mouse.move(center.x, center.y);
     const before = await point();
@@ -166,6 +167,12 @@ test('production progress, battlefield edge panning and match exit work together
     await expect.poll(async () => ((await point())[axis] - before[axis]) * sign).toBeGreaterThan(10);
   }
   await page.mouse.move(center.x, center.y);
+  const menu = await page.locator('#menu-button').boundingBox();
+  await page.mouse.move(menu.x + menu.width / 2, menu.y + menu.height / 2);
+  await page.waitForTimeout(200);
+  const stopped = await page.evaluate(() => window.redDragon.presentation().camera);
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(stopped);
   await page.locator('#menu-button').click();
   page.once('dialog', dialog => dialog.dismiss());
   await page.locator('#abandon-button').click();
