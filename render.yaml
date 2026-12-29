@@ -3,9 +3,10 @@ services:
     name: red-dragon-server
     runtime: node
     numInstances: 1
-    autoDeployTrigger: 'off'
+    autoDeployTrigger: checksPass
     buildCommand: npm ci --omit=dev && perl -c server/vendor/cowsay/cowsay
-    startCommand: node server/index.js
+    startCommand: >-
+      test -s /var/data/red-dragon-metrics-secret/token || { echo "Match analytics token is missing" >&2; exit 1; }; MATCH_ANALYTICS_TOKEN="$(cat /var/data/red-dragon-metrics-secret/token)" && export MATCH_ANALYTICS_TOKEN && export MATCH_ANALYTICS_URL=https://red-dragon-match-metrics.richardharris84.workers.dev/ingest && exec node server/index.js
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION

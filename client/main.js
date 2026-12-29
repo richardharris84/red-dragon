@@ -22,7 +22,7 @@ function setMarkup(id, value) {
   $(id).innerHTML = value; markup.set(id, value);
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
-let placementPoint = null;
+let placementPoint = null, hoverPosition = null;
 let lastIdleWorker = null;
 let lastBattleSound = 0, lastBuildingSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
@@ -256,7 +256,7 @@ function receive(message) {
     guide.disconnect();
     room = null; view = null; selected = [];
     outcomeSeen = null; $('outcome').hidden = true; document.body.classList.remove('show-outcome');
-    hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
+    hoverPosition = null; hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
     $('match-title').hidden = false; $('battle-banner').hidden = true; $('resume-button').hidden = true;
     $('forget-button').hidden = true; $('touch-controls').hidden = true;
@@ -506,6 +506,7 @@ setInterval(() => {
   const now = performance.now();
   if (activePlay() && (scene.edge.x || scene.edge.z || scene.keys.size) &&
     (scene.target.x !== guideCamera.x || scene.target.z !== guideCamera.z)) guide.mark('camera');
+  if (hoverPosition && (scene.edge.x || scene.edge.z || scene.keys.size)) updateResourceHover(scene.point(hoverPosition));
   guideCamera = { x: scene.target.x, z: scene.target.z };
   renderGuide(Math.min(0.5, (now - guideTime) / 1000)); guideTime = now;
 }, 250);
@@ -682,9 +683,8 @@ canvas.addEventListener('pointerdown', event => {
 canvas.addEventListener('pointermove', event => {
   const point = scene.point(event);
   if (view && point && event.pointerType === 'mouse' && !event.buttons) {
-    const hit = scene.hit(point), id = hit?.type === 'resource' ? hit.id : null;
-    if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
-    canvas.style.cursor = id === null ? '' : 'pointer';
+    hoverPosition = { clientX: event.clientX, clientY: event.clientY };
+    updateResourceHover(point);
   }
   if (mode?.action === 'build' && point && view) {
     placementPoint = point;
@@ -748,7 +748,13 @@ canvas.addEventListener('pointerup', event => {
     select([...(gesture.additive ? selected : []), ...matching]);
   }
 });
+function updateResourceHover(point) {
+  const hit = scene.hit(point), id = hit?.type === 'resource' ? hit.id : null;
+  if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
+  canvas.style.cursor = id === null ? '' : 'pointer';
+}
 function clearResourceHover() {
+  hoverPosition = null;
   canvas.style.cursor = '';
   if (hoveredResource !== null) { hoveredResource = null; renderResources(); }
 }
@@ -760,7 +766,6 @@ window.addEventListener('pointermove', event => {
     clientX: event.clientX - rect.left, clientY: event.clientY - rect.top,
     pointerType: event.pointerType, buttons: event.buttons,
   }, rect.width, rect.height) : { x: 0, z: 0 };
-  if (scene.edge.x || scene.edge.z) clearResourceHover();
 });
 window.addEventListener('pointerdown', stopEdgePan);
 window.addEventListener('pointerout', event => { if (!event.relatedTarget) stopEdgePan(); });
