@@ -49,7 +49,7 @@ Open <http://127.0.0.1:5173>. Create a named room or select one from the server 
 
 An indeterminate loading indicator is shown while the game initializes; artwork may continue loading afterward. Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. The server rejects commander and room names detected by an English profanity filter; automated filtering can miss variations or incorrectly flag names. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
 
-The welcome screen also links to **Under the Red Wings**, an original short story set in the isles. The story is readable without JavaScript and links back to the game.
+Choose **Story** beside How to play to read **Under the Red Wings** without leaving the game. The welcome screen also links to its separate story page, which is readable without JavaScript and links back to the game.
 
 The local defaults bind to loopback. A phone cannot reach your computer through its own `localhost`. Use an approved HTTPS frontend and WSS server deployment for internet/mobile multiplayer.
 

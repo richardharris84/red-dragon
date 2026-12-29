@@ -27,12 +27,22 @@ for (const [device, viewport] of [
     await expect(page.getByRole('heading', { level: 1, name: 'Red Dragon Isles home' })).toBeVisible();
     if (device === 'mobile') await expect(page.locator('#setup-content')).toBeHidden();
 
+    await page.getByRole('button', { name: 'Story', exact: true }).click();
+    const storyDialog = page.getByRole('dialog', { name: 'Red Dragon Isles story' });
+    await expect(storyDialog.getByRole('heading', { name: 'Under the Red Wings' })).toBeVisible();
+    await expect(storyDialog.getByRole('heading', { name: 'A story carried home' })).toBeVisible();
+    await expect(page).toHaveURL(/\/$/);
+    await storyDialog.getByRole('button', { name: 'Close story' }).click();
+    await expect(storyDialog).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Story', exact: true })).toBeFocused();
+
     const storyLink = page.getByRole('link', { name: 'Read the Red Dragon Isles short story' });
     await expect(storyLink).toBeVisible();
     await storyLink.focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/story\/$/);
     await expect(page.getByRole('heading', { level: 1, name: 'Under the Red Wings' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'A story carried home' })).toBeVisible();
     await expect(page.locator('article')).toContainText('red dragon');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 

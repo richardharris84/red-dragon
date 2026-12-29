@@ -90,6 +90,16 @@ async function selectWorker(page, touch = false) {
   else await page.mouse.click(point.x, point.y);
   await expect(page.locator('#selection-summary h3')).toContainText('Peasant');
 }
+async function expectChatClearOfHud(page) {
+  expect(await page.evaluate(() => {
+    const hud = document.querySelector('#hud').getBoundingClientRect();
+    return ['#chat-toggle', '#chat-panel'].map(selector => document.querySelector(selector))
+      .filter(element => element.getClientRects().length).every(element => {
+        const box = element.getBoundingClientRect();
+        return box.right <= hud.left || box.left >= hud.right || box.bottom <= hud.top || box.top >= hud.bottom;
+      });
+  })).toBe(true);
+}
 async function resourcePoint(page, kind = 'gold') {
   let point;
   await expect.poll(async () => {
@@ -521,12 +531,89 @@ test('cinematic intro, reduced motion and reflective match outcome preserve batt
   outcome = true;
   await expect(page.locator('#outcome')).toBeVisible();
   await expect(page.locator('#outcome-title')).toHaveText('Victory is yours');
+  await expect(page.locator('#outcome-exit')).toBeVisible();
   expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('outcome');
   await page.screenshot({ path: test.info().outputPath('victory-diorama.png') });
   await page.locator('#review-battle').click();
   await expect(page.locator('#outcome')).toBeHidden();
   await expect(page.locator('#hud')).toBeVisible();
   expect(await page.evaluate(() => window.redDragon.presentation().mode)).toBe('battle');
+  expect(errors).toEqual([]);
+});
+test('outcome exit confirms before leaving the match', async ({ page }) => {
+  test.setTimeout(75000);
+  const errors = watchErrors(page);
+  let outcome = false;
+  await page.routeWebSocket('**/ws', route => {
+    const server = route.connectToServer();
+    server.onMessage(raw => {
+      const message = JSON.parse(raw.toString());
+      if (outcome && message.type === 'state') {
+        message.state.winner = -1;
+        message.room.status = 'finished';
+      }
+      route.send(JSON.stringify(message));
+    });
+  });
+  await createSolo(page);
+  outcome = true;
+  await expect(page.locator('#outcome')).toBeVisible();
+  await expect(page.locator('#outcome-title')).toContainText('rests');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.locator('#outcome-exit').click();
+  await expect(page.locator('#outcome')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#outcome-exit').click();
+  await expect(page.locator('#welcome')).toBeVisible();
+  await expect(page.locator('#outcome')).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('red-dragon-session-v1'))).toBeNull();
+  expect(errors).toEqual([]);
+});
+test('desktop Chat does not obstruct Armory construction or Dawnshot training', async ({ page }) => {
+  test.setTimeout(120000);
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await createSolo(page);
+  await expect(page.locator('#chat-toggle')).toBeVisible();
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await expectChatClearOfHud(page);
+    await page.locator('#chat-toggle').click();
+    await expect(page.locator('#chat-panel')).toBeVisible();
+    await expectChatClearOfHud(page);
+    await page.locator('#chat-toggle').click();
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await selectWorker(page);
+  await page.locator('[data-worker-orders="build"]').click();
+  await page.locator('#chat-toggle').click();
+  await page.locator('[data-action="build:barracks"]').click();
+  await expect(page.locator('#order-mode')).toContainText('Build Armory');
+  await page.locator('#chat-toggle').click();
+  const canvas = await page.locator('#world canvas').boundingBox();
+  for (const y of [0.55, 0.4, 0.7, 0.25, 0.8]) {
+    for (const x of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+      await page.mouse.click(canvas.x + canvas.width * x, canvas.y + canvas.height * y);
+      await page.waitForTimeout(200);
+      if (await page.locator('#order-mode').isHidden()) break;
+    }
+    if (await page.locator('#order-mode').isHidden()) break;
+  }
+  await expect(page.locator('#order-mode')).toBeHidden();
+  await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && !entity.construction), null, { timeout: 60000 });
+  const armory = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'barracks').id);
+  });
+  await page.mouse.click(armory.x, armory.y);
+  await expect(page.locator('#selection-summary h3')).toContainText('Armory');
+  await page.locator('#chat-toggle').click();
+  await page.locator('[data-action="train:ranger"]').click();
+  await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && entity.queue.some(item => item.kind === 'ranger')));
+  for (let i = 0; i < 3; i++) await page.locator('[data-action="train:ranger"]').click();
+  await expect(page.locator('#toast')).toContainText('Not enough gold or lumber.');
   expect(errors).toEqual([]);
 });
 test('desktop playable economy, hero controls and solo refresh behavior', async ({ page }) => {
@@ -753,6 +840,10 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await createSolo(page, 'teams');
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
+  await expectChatClearOfHud(page);
+  await page.locator('#chat-toggle').tap();
+  await expectChatClearOfHud(page);
+  await page.locator('#chat-toggle').tap();
   await selectWorker(page, true);
   await expect(page.locator('[data-action="command"]')).toBeVisible();
   await page.locator('[data-worker-orders="build"]').tap();
@@ -806,6 +897,10 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await expect(page.locator('#hud')).toBeVisible();
+  await expectChatClearOfHud(page);
+  await page.locator('#chat-toggle').tap();
+  await expectChatClearOfHud(page);
+  await page.locator('#chat-toggle').tap();
   expect(await tipFits()).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/mobile-landscape.png' });
