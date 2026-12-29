@@ -26,6 +26,7 @@
     #loading { position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; gap: 16px; padding: 24px; background: #10292e; color: #f4e4c4; font: 16px Georgia, serif; text-align: center; }
     #loading[hidden] { display: none; }
     #loading progress { width: min(260px, 70vw); accent-color: #d4a875; }
+    #loading a { color: #f0ca88; }
   </style>
   <script type="application/ld+json">
     {
@@ -55,7 +56,7 @@
     <strong>RED DRAGON ISLES</strong>
     <span id="loading-message">Preparing the game...</span>
     <progress aria-label="Preparing the game"></progress>
-    <noscript>JavaScript is required to play.</noscript>
+    <noscript>JavaScript is required to play. <a href="./story/">Read the original Red Dragon Isles short story</a>.</noscript>
   </div>
   <script>
     setTimeout(() => {
@@ -70,7 +71,7 @@
   <div id="world" aria-label="Island battlefield"></div>
   <header id="topbar">
     <div class="branding">
-      <a class="brand" href="#" aria-label="Red Dragon Isles home"><span class="brand-mark">R</span><span>RED DRAGON <small>ISLES</small></span></a>
+      <h1 class="brand-heading"><a class="brand" href="#" aria-label="Red Dragon Isles home"><span class="brand-mark">R</span><span>RED DRAGON <small>ISLES</small></span></a></h1>
       <a id="author-credit" href="https://github.com/richardharris84" target="_blank" rel="noopener noreferrer">Built by Richard Harris</a>
     </div>
     <div id="match-title">MANY BANNERS. CONNECTED ISLANDS.</div>
@@ -89,7 +90,7 @@
   <main id="welcome" class="overlay">
     <section class="welcome-art">
       <div class="eyebrow">AN ORIGINAL ISLAND STRATEGY GAME</div>
-      <h1>RED DRAGON<br><span>ISLES</span></h1>
+      <div class="welcome-title">RED DRAGON<br><span>ISLES</span></div>
       <div class="gold-rule"></div>
       <p>Raise your stronghold. Lead your oathbound.<br>Claim an island beneath crimson wings.</p>
       <div class="feature-list"><span>01 &nbsp; BUILD AN EMPIRE</span><span>02 &nbsp; COMMAND YOUR HERO</span><span>03 &nbsp; CHALLENGE THE DRAGONS</span></div>
@@ -100,6 +101,10 @@
       <div class="setup-heading">
         <h2>Gather your company</h2>
         <button id="setup-toggle" type="button" class="quiet" aria-controls="setup-content" aria-expanded="true">Hide panel</button>
+      </div>
+      <div class="story-intro">
+        <p>Before the banners rose, a red dragon watched over the isles.</p>
+        <a href="./story/">Read the Red Dragon Isles short story</a>
       </div>
       <div id="setup-content">
       <p class="muted">Play free in your browser with friends or against computer opponents.</p>
@@ -189,7 +194,7 @@
   <div id="order-mode" hidden></div>
   <div id="selection-box" hidden></div>
   <section id="outcome" class="outcome-screen" aria-labelledby="outcome-title" hidden>
-    <div><p class="eyebrow">THE CHRONICLES OF EMBER</p><h1 id="outcome-title"></h1><p id="outcome-description"></p>
+    <div><p class="eyebrow">THE CHRONICLES OF EMBER</p><h2 id="outcome-title"></h2><p id="outcome-description"></p>
       <button id="review-battle" class="primary">Review the battlefield</button>
       <p class="muted">Use Menu to manage this saved match.</p></div>
   </section>

@@ -21,4 +21,31 @@ describe('search and sharing metadata', () => {
     expect(existsSync(new URL(`../client/public${new URL(image).pathname}`, import.meta.url))).toBe(true);
     expect(html).not.toMatch(/<meta name="robots" content="[^"]*noindex/i);
   });
+
+  it('exposes a distinct, linked story page in the sitemap', () => {
+    const home = read('../client/index.html');
+    const story = read('../client/story/index.html');
+    const sitemap = read('../client/public/sitemap.xml');
+    const homeUrl = home.match(/<link rel="canonical" href="([^"]+)">/)[1];
+    const storyUrl = story.match(/<link rel="canonical" href="([^"]+)">/)[1];
+    const storyLink = home.match(/<a href="([^"]+)">Read the Red Dragon Isles short story<\/a>/)[1];
+    const playLink = story.match(/<a class="play-button" href="([^"]+)">/)[1];
+
+    expect(new URL(storyLink, homeUrl).href).toBe(storyUrl);
+    expect(new URL(playLink, storyUrl).href).toBe(homeUrl);
+    expect(sitemap.match(/<loc>[^<]+<\/loc>/g)).toEqual([
+      `<loc>${homeUrl}</loc>`,
+      `<loc>${storyUrl}</loc>`,
+    ]);
+    expect(storyUrl).not.toBe(homeUrl);
+    expect(story).toContain(`<meta property="og:url" content="${storyUrl}">`);
+    expect(story).toMatch(/<title>[^<]+<\/title>/);
+    expect(story).toMatch(/<meta name="description" content="[^"]+">/);
+    expect(story).not.toMatch(/<meta name="robots" content="[^"]*noindex/i);
+    expect(story).toMatch(/<article>[\s\S]*<h1>Under the Red Wings<\/h1>[\s\S]*<\/article>/);
+    expect(story).not.toMatch(/<script\b/i);
+    expect(home.match(/<h1(?:\s|>)/g)).toHaveLength(1);
+    expect(story.match(/<h1(?:\s|>)/g)).toHaveLength(1);
+    expect(home).toContain('<h2 id="outcome-title"></h2>');
+  });
 });
