@@ -106,20 +106,32 @@ async function resourcePoint(page, kind = 'gold') {
   }, { message: `No ${kind} resource is accessible on screen`, timeout: 30000 }).not.toBeNull();
   return point;
 }
-async function panToNearestGold(page) {
+async function panToNearestGold(page, touch = true) {
   const mineLocation = await page.evaluate(() => {
     const { state } = window.redDragon;
     const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
     const mine = state.entities.filter(e => e.type === 'resource' && e.kind === 'gold')
       .sort((a, b) => Math.hypot(a.x - worker.x, a.z - worker.z) - Math.hypot(b.x - worker.x, b.z - worker.z))[0];
-    return { x: mine.x / state.map.width, y: mine.z / state.map.height };
+    return { id: mine.id, x: mine.x / state.map.width, y: mine.z / state.map.height };
   });
-  await page.locator('#touch-controls [data-quick="map"]').tap();
+  if (touch) await page.locator('#touch-controls [data-quick="map"]').tap();
   const minimap = page.locator('#minimap');
   await expect(minimap).toBeVisible();
   const mapBounds = await minimap.boundingBox();
-  await minimap.tap({ position: { x: mineLocation.x * mapBounds.width, y: mineLocation.y * mapBounds.height } });
-  await page.locator('#touch-controls [data-quick="map"]').tap();
+  const position = { x: mineLocation.x * mapBounds.width, y: mineLocation.y * mapBounds.height };
+  if (touch) {
+    await minimap.tap({ position });
+    await page.locator('#touch-controls [data-quick="map"]').tap();
+  } else {
+    await minimap.click({ position });
+    await page.waitForFunction(id => {
+      const point = window.redDragon.screenPoint(id);
+      const rect = document.querySelector('#world canvas').getBoundingClientRect();
+      const zone = Math.min(180, rect.width * 0.22, rect.height * 0.22);
+      return point?.visible && point.x > rect.left + zone && point.x < rect.right - zone &&
+        point.y > rect.top + zone && point.y < rect.bottom - zone;
+    }, mineLocation.id);
+  }
 }
 test('production progress, battlefield edge panning and match exit work together', async ({ page }) => {
   test.setTimeout(120000);
@@ -156,17 +168,18 @@ test('production progress, battlefield edge panning and match exit work together
     const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
     const resource = state.entities.filter(e => e.type === 'resource' && e.kind === 'gold' && !e.remembered)
       .sort((a, b) => Math.hypot(a.x - worker.x, a.z - worker.z) - Math.hypot(b.x - worker.x, b.z - worker.z))[0];
-    return { x: resource.x, z: resource.z };
+    return { id: resource.id, x: resource.x, z: resource.z };
   });
+  await selectWorker(page);
   let resourceEdge = null;
   for (const offset of [-15, 15, -25, 25, -35, 35, -45, 45]) {
     await moveCamera(resourceLocation.x + offset, resourceLocation.z);
-    resourceEdge = await page.evaluate(() => {
+    resourceEdge = await page.evaluate(id => {
       const { state, screenPoint, presentation } = window.redDragon;
       const canvas = document.querySelector('#world canvas'), rect = canvas.getBoundingClientRect();
       const zone = Math.min(180, rect.width * 0.22, rect.height * 0.22);
       const cameraX = presentation().camera[0];
-      for (const resource of state.entities.filter(e => e.type === 'resource' && !e.remembered)) {
+      for (const resource of state.entities.filter(e => e.id === id && !e.remembered)) {
         const point = screenPoint(resource.id);
         const x = point.x - rect.left, y = point.y - rect.top;
         const direction = x > 24 && x < zone - 5 && cameraX > 15 ? -1 :
@@ -174,10 +187,10 @@ test('production progress, battlefield edge panning and match exit work together
         if (!point.visible || !direction || y < 24 || y > rect.height - 24 ||
           document.elementFromPoint(point.x, point.y) !== canvas) continue;
         canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: point.x, clientY: point.y }));
-        if (!document.querySelector('#resource-info').hidden) return { direction, cameraX };
+        if (document.querySelector('#resource-info strong')?.textContent === 'Gold deposit') return { id: resource.id, direction, cameraX };
       }
       return null;
-    });
+    }, resourceLocation.id);
     if (resourceEdge) break;
   }
   expect(resourceEdge, 'A visible resource should be available in the edge-scroll zone').not.toBeNull();
@@ -185,6 +198,13 @@ test('production progress, battlefield edge panning and match exit work together
     const cameraX = await page.evaluate(() => window.redDragon.presentation().camera[0]);
     return (cameraX - resourceEdge.cameraX) * resourceEdge.direction;
   }).toBeGreaterThan(1);
+  const battlefield = await page.locator('#world canvas').boundingBox();
+  await page.mouse.move(battlefield.x + battlefield.width / 2, battlefield.y + battlefield.height / 2);
+  const movedResource = await page.evaluate(id => window.redDragon.screenPoint(id), resourceEdge.id);
+  expect(movedResource.visible).toBe(true);
+  await page.mouse.click(movedResource.x, movedResource.y, { button: 'right' });
+  await page.waitForFunction(id => window.redDragon.state.entities.some(e =>
+    e.owner === window.redDragon.state.you && e.kind === 'worker' && e.order?.action === 'gather' && e.order.target === id), resourceEdge.id);
   await moveCamera(initialCamera.x, initialCamera.z);
   const keep = await page.evaluate(() => {
     const { state, screenPoint } = window.redDragon;
@@ -500,12 +520,15 @@ test('desktop playable economy, hero controls and solo refresh behavior', async 
   for (const selector of ['#hud', '#selection-summary', '#selection-list', '#commands']) {
     expect(await page.locator(selector).evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
   }
+  await panToNearestGold(page, false);
   const mine = await resourcePoint(page);
   await page.mouse.move(mine.x, mine.y);
   await expect(page.locator('#resource-info strong')).toHaveText('Gold deposit');
   await expect(page.locator('#resource-info')).toContainText('gold remaining');
+  const hoverCamera = await page.evaluate(() => window.redDragon.presentation().camera);
   const hoverTick = await page.evaluate(() => window.redDragon.state.tick);
   await page.waitForFunction(tick => window.redDragon.state.tick > tick + 10, hoverTick);
+  expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(hoverCamera);
   await page.mouse.click(mine.x, mine.y, { button: 'right' });
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
   await expect(page.locator('#resource-info')).toContainText('Gold: 1 worker');
