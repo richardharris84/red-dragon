@@ -242,7 +242,7 @@ function publicEntity(s, e, own) {
   if (e.type === 'resource') value.amount = e.amount;
   if (e.type === 'building') value.construction = e.construction;
   if (own) {
-    if (e.type === 'building') value.queue = e.queue;
+    if (e.type === 'building') { value.queue = e.queue; value.rally = e.rally || null; }
     value.order = e.order ? { action: e.order.action, point: e.order.point, target: e.order.target } : null;
     value.carry = e.carry;
     if (e.type === 'unit') value.inCombat = Boolean(e.inCombat);
@@ -293,7 +293,7 @@ export function applyCommand(s, playerId, c) {
       const worker = units.find(e => e.kind === 'worker');
       if (!worker) return fail('A worker must construct this building.');
       if (!visible(s, playerId, { ...c.point, team: -1 })) return fail('Explore the construction site first.');
-      if (!placement(s, c.kind, c.point)) return fail('Cannot build here: choose clear, dry land.');
+      if (!placement(s, c.kind, c.point)) return fail('Cannot build here: the entire footprint needs dry ground clear of units, resources, buildings and traders.');
       if (!pay(player, BUILDINGS[c.kind])) return fail('Not enough gold or lumber.');
       const building = spawnBuilding(s, playerId, c.kind, c.point, false);
       resetOrder(worker, { action: 'construct', target: building.id });
@@ -318,6 +318,14 @@ export function applyCommand(s, playerId, c) {
     if (c.action === 'gather' && (target.type !== 'resource' || units.some(e => e.kind !== 'worker'))) return fail('Only workers can gather resources.');
     if (c.action === 'attack' && !enemy(units[0], target)) return fail('You cannot attack this target.');
     units.forEach(e => resetOrder(e, { action: c.action, target: target.id, ...(c.action === 'gather' ? { resource: target.kind } : {}) })); return success;
+  }
+  if (c.action === 'rally') {
+    const building = owned(s, playerId, c.building);
+    if (!building || building.type !== 'building' || building.construction || !BUILDINGS[building.kind].trains.length)
+      return fail('Select your completed production building.');
+    if (!worldLand(s, c.point.x, c.point.z)) return fail('Ground units cannot cross deep water.');
+    building.rally = { ...c.point };
+    return success;
   }
   if (c.action === 'train' || c.action === 'upgrade') {
     const building = owned(s, playerId, c.building);
@@ -389,6 +397,10 @@ export function applyCommand(s, playerId, c) {
 
 function hurt(s, target, amount, source) {
   if (target.hp <= 0) return;
+  if (source.hp > 0 && enemy(source, target)) {
+    source.threatTeam = target.team;
+    source.threatTick = s.tick;
+  }
   const armor = stats(s, target).armor || 0;
   const attacker = source.owner >= 0 ? s.players[source.owner] : null;
   const difficultyScale = attacker?.controller === 'ai' && attacker.difficulty === 'easy' ? 0.5 : 1;
@@ -442,13 +454,15 @@ function combat(s, e, target, blocked) {
     if (e.type === 'unit') walk(s, e, target, range * 0.9, blocked);
     return;
   }
+  e.threatTeam = target.team;
+  e.threatTick = s.tick;
   if (e.cooldown > 0) return;
   e.cooldown = def.cooldown;
   e.attackTick = s.tick;
   let amount = def.damage;
   if (e.kind === 'ram' && target.type === 'building') amount *= 3;
   if (def.range > 4) {
-    s.projectiles.push({ id: s.nextId++, source: { owner: e.owner, team: e.team, type: e.type }, kind: e.kind, target: target.id, x: e.x, z: e.z, targetPoint: { x: target.x, z: target.z }, damage: amount, color: e.owner < 0 ? 'red' : 'gold', ttl: 3 });
+    s.projectiles.push({ id: s.nextId++, source: { id: e.id, owner: e.owner, team: e.team, type: e.type }, kind: e.kind, target: target.id, x: e.x, z: e.z, targetPoint: { x: target.x, z: target.z }, damage: amount, color: e.owner < 0 ? 'red' : 'gold', ttl: 3 });
   } else hurt(s, target, amount, e);
 }
 function gathering(s, e, target, blocked) {
@@ -628,6 +642,7 @@ export function stepGame(s) {
             const revived = q.kind === 'hero' ? s.players[e.owner].heroDead : null;
             const unit = spawnUnit(s, e.owner, q.kind, point, revived ? { level: revived.level, xp: revived.xp, points: revived.points, skills: [...revived.skills], cds: [0, 0, 0, 0] } : {});
             unit.hp = stats(s, unit).hp;
+            if (e.rally) resetOrder(unit, { action: 'move', point: { ...e.rally } });
             milestone(s, e.owner, 'train');
             if (q.kind === 'hero') s.players[e.owner].heroDead = null;
           }
@@ -681,13 +696,18 @@ export function stepGame(s) {
     if (!target) {
       const range = e.owner < 0 ? 12 : Math.max(9,
         (e.kind === 'hero' ? stats(s, e).range : (e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind]).range) + 2);
-      let closest = Infinity;
+      let closest = Infinity, defending = false;
       for (const candidate of nearby(e, range + 4)) {
         if (candidate === e || !enemy(e, candidate)) continue;
         const d = distance(candidate, e);
-        if (d < range + candidate.radius && d < closest && (!grid || grid[worldCell(s, candidate.x, candidate.z)])) {
+        const threat = e.type === 'unit' && e.owner >= 0 && e.kind !== 'worker' &&
+          (!e.order || e.order.action === 'attackMove') &&
+          candidate.threatTeam === e.team && candidate.threatTick >= s.tick - 1;
+        if (d < range + candidate.radius && (!defending && threat || threat === defending && d < closest) &&
+            (!grid || grid[worldCell(s, candidate.x, candidate.z)])) {
           target = candidate;
           closest = d;
+          defending = threat;
         }
       }
     }
@@ -704,7 +724,8 @@ export function stepGame(s) {
     p.targetPoint = { x: target.x, z: target.z };
     const d = distance(p, target), move = 27 * STEP;
     if (d <= move + target.radius) {
-      hurt(s, target, p.damage, p.source); p.ttl = 0;
+      const source = p.source.id && s.entities.find(e => e.id === p.source.id && alive(e));
+      hurt(s, target, p.damage, source || p.source); p.ttl = 0;
     } else { p.x += (target.x - p.x) / d * move; p.z += (target.z - p.z) / d * move; }
   }
   s.projectiles = s.projectiles.filter(p => p.ttl > 0);

@@ -127,7 +127,7 @@ async function panToNearestGold(page, touch = true) {
     await page.waitForFunction(id => {
       const point = window.redDragon.screenPoint(id);
       const rect = document.querySelector('#world canvas').getBoundingClientRect();
-      const zone = Math.min(180, rect.width * 0.22, rect.height * 0.22);
+      const zone = Math.min(64, rect.width * 0.12, rect.height * 0.12);
       return point?.visible && point.x > rect.left + zone && point.x < rect.right - zone &&
         point.y > rect.top + zone && point.y < rect.bottom - zone;
     }, mineLocation.id);
@@ -172,12 +172,12 @@ test('production progress, battlefield edge panning and match exit work together
   });
   await selectWorker(page);
   let resourceEdge = null;
-  for (const offset of [-15, 15, -25, 25, -35, 35, -45, 45]) {
+  for (const offset of [-15, 15, -20, 20, -25, 25, -30, 30, -35, 35, -40, 40, -45, 45]) {
     await moveCamera(resourceLocation.x + offset, resourceLocation.z);
     resourceEdge = await page.evaluate(id => {
       const { state, screenPoint, presentation } = window.redDragon;
       const canvas = document.querySelector('#world canvas'), rect = canvas.getBoundingClientRect();
-      const zone = Math.min(180, rect.width * 0.22, rect.height * 0.22);
+      const zone = Math.min(64, rect.width * 0.12, rect.height * 0.12);
       const cameraX = presentation().camera[0];
       for (const resource of state.entities.filter(e => e.id === id && !e.remembered)) {
         const point = screenPoint(resource.id);
@@ -212,6 +212,17 @@ test('production progress, battlefield edge panning and match exit work together
   });
   await page.mouse.click(keep.x, keep.y);
   await expect(page.locator('#selection-summary h3')).toContainText('Hearthhold');
+  const heroPoint = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(e => e.owner === state.you && e.kind === 'hero').id);
+  });
+  expect(heroPoint.visible).toBe(true);
+  await page.locator('[data-action="rally"]').click();
+  await page.mouse.click(heroPoint.x, heroPoint.y);
+  await expect.poll(() => page.evaluate(() => {
+    const { state } = window.redDragon;
+    return state.entities.find(e => e.owner === state.you && e.kind === 'keep')?.rally;
+  })).toEqual(expect.objectContaining({ x: expect.any(Number), z: expect.any(Number) }));
   await page.locator('[data-action="train:worker"]').click();
   await page.locator('[data-action="train:worker"]').click();
   const progress = page.getByRole('progressbar', { name: 'Peasant training progress' });
@@ -229,6 +240,14 @@ test('production progress, battlefield edge panning and match exit work together
   })).toBe(true);
   await page.locator('#desktop-controls [data-quick="hero"]').click();
   await expect(progress).toHaveCount(0);
+  await page.locator('[data-action="move"]').click();
+  const marchPoint = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(e => e.owner === state.you && e.kind === 'keep').id);
+  });
+  await page.mouse.click(marchPoint.x, marchPoint.y);
+  await page.waitForFunction(() => window.redDragon.state.entities.some(e =>
+    e.owner === window.redDragon.state.you && e.kind === 'hero' && e.order?.action === 'move'));
 
   const canvas = await page.locator('#world canvas').boundingBox();
   const center = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
@@ -261,16 +280,24 @@ test('production progress, battlefield edge panning and match exit work together
   const stopped = await page.evaluate(() => window.redDragon.presentation().camera);
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(stopped);
+  const panelLabel = await page.locator('.command-panel .panel-label').boundingBox();
+  await page.mouse.move(panelLabel.x + 5, panelLabel.y + 5);
+  await page.waitForTimeout(200);
+  const overPanel = await page.evaluate(() => window.redDragon.presentation().camera);
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(overPanel);
   await moveCamera(mapSize.width / 2, mapSize.height / 2);
   await page.mouse.move(center.x, center.y);
   await page.mouse.wheel(0, -1000);
-  const zone = Math.min(180, canvas.width * 0.22, canvas.height * 0.22);
+  const zone = Math.min(64, canvas.width * 0.12, canvas.height * 0.12);
   const start = await page.evaluate(() => ({ x: window.redDragon.presentation().camera[0], time: performance.now() }));
   await page.mouse.move(canvas.x + zone / 2, center.y);
   await page.waitForTimeout(1000);
   const finish = await page.evaluate(() => ({ x: window.redDragon.presentation().camera[0], time: performance.now() }));
   await page.mouse.move(center.x, center.y);
-  expect((start.x - finish.x) / ((finish.time - start.time) / 1000)).toBeGreaterThan(36.5);
+  const speed = (start.x - finish.x) / ((finish.time - start.time) / 1000);
+  expect(speed).toBeGreaterThan(3);
+  expect(speed).toBeLessThan(25);
   await page.locator('#menu-button').click();
   page.once('dialog', dialog => dialog.dismiss());
   await page.locator('#abandon-button').click();
@@ -516,6 +543,7 @@ test('desktop playable economy, hero controls and solo refresh behavior', async 
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await selectWorker(page);
+  await page.locator('[data-worker-orders="build"]').click();
   await expect(page.locator('[data-action="build:barracks"]')).toBeVisible();
   for (const selector of ['#hud', '#selection-summary', '#selection-list', '#commands']) {
     expect(await page.locator(selector).evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
@@ -726,9 +754,35 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await expectHeaderFits(page);
   await expectLowGraphicsBudget(page);
   await selectWorker(page, true);
+  await expect(page.locator('[data-action="command"]')).toBeVisible();
+  await page.locator('[data-worker-orders="build"]').tap();
+  await expect(page.locator('[data-action="command"]')).toHaveCount(0);
+  await expect(page.locator('[data-action="build:tower"]')).toBeVisible();
+  await page.locator('[data-action="build:tower"]').tap();
+  const workerPoint = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(e => e.owner === state.you && e.kind === 'worker').id);
+  });
+  await page.touchscreen.tap(workerPoint.x, workerPoint.y);
+  await expect(page.locator('#toast')).toContainText(/Cannot build|Explore the construction site/);
+  await expect(page.locator('#order-mode')).toContainText('Build Beacon Tower');
+  const canvas = await page.locator('#world canvas').boundingBox();
+  for (const [x, y] of [[0.3, 0.6], [0.7, 0.6], [0.5, 0.7], [0.2, 0.75], [0.8, 0.75], [0.4, 0.5], [0.6, 0.5]]) {
+    await page.touchscreen.tap(canvas.x + canvas.width * x, canvas.y + canvas.height * y);
+    await page.waitForTimeout(500);
+    if (await page.locator('#order-mode').isHidden()) break;
+  }
+  await expect(page.locator('#order-mode')).toBeHidden();
+  await page.waitForFunction(() => window.redDragon.state.entities.some(e =>
+    e.owner === window.redDragon.state.you && e.kind === 'tower'));
+  await page.locator('[data-worker-orders="move"]').tap();
+  await expect(page.locator('[data-action="command"]')).toBeVisible();
   await panToNearestGold(page);
-  await page.locator('[data-quick="command"]').tap();
   const mine = await resourcePoint(page);
+  await page.locator('[data-action="move"]').tap();
+  await page.touchscreen.tap(mine.x, mine.y);
+  await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'move'));
+  await page.locator('[data-action="command"]').tap();
   await page.touchscreen.tap(mine.x, mine.y);
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
   await page.locator('[data-quick="map"]').tap();

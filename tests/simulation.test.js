@@ -224,6 +224,16 @@ describe('authoritative RTS', () => {
     view.fog[cellIndex(point.x, point.z)] = 0;
     expect(placementPreview('barracks', point, view)).toBe('invalid');
   });
+  it('accepts a building order with more than ten selected workers', () => {
+    const s = createGame(slots()), worker = own(s, 'worker');
+    const workers = Array.from({ length: 11 }, (_, i) =>
+      spawnUnit(s, 0, 'worker', { x: worker.x + i * 0.1, z: worker.z }));
+    const command = { action: 'build', ids: workers.map(e => e.id), kind: 'tower', point: { x: 42, z: 30 } };
+    expect(messageSchema.safeParse({ type: 'command', seq: 1, command }).success).toBe(true);
+    expect(applyCommand(s, 0, command).ok).toBe(true);
+    expect(workers[0].order).toMatchObject({ action: 'construct', target: own(s, 'tower').id });
+    expect(workers.slice(1).every(e => e.order === null)).toBe(true);
+  });
   it('gathers and drops off resources, constructs and completes production', () => {
     const s = createGame(slots()), worker = own(s, 'worker'), mine = s.entities.find(e => e.kind === 'gold');
     s.entities = s.entities.filter(e => e.owner >= 0 || e.type === 'resource');
@@ -380,6 +390,88 @@ describe('authoritative RTS', () => {
     hero.cooldown = 0;
     stepGame(s);
     expect(second.hp).toBeLessThan(340);
+  });
+  it('validates private per-building rallies and sends future recruits to the latest point', () => {
+    const s = createGame(slots()), keep = own(s, 'keep');
+    const other = spawnBuilding(s, 0, 'barracks', { x: 60, z: 20 });
+    const house = own(s, 'lodge'), enemyKeep = own(s, 'keep', 1);
+    const point = { x: 55, z: 24 }, next = { x: 57, z: 25 };
+    const rally = (building, destination = point) => ({ action: 'rally', building: building.id, point: destination });
+    expect(messageSchema.safeParse({ type: 'command', seq: 1, command: rally(keep) }).success).toBe(true);
+    expect(applyCommand(s, 0, rally(enemyKeep)).ok).toBe(false);
+    expect(applyCommand(s, 0, rally(house)).ok).toBe(false);
+    expect(applyCommand(s, 0, rally(keep, { x: 0, z: 0 })).ok).toBe(false);
+    expect(applyCommand(s, 0, rally(keep, { x: 100, z: 10 })).ok).toBe(false);
+    expect(applyCommand(s, 0, rally(keep)).ok).toBe(true);
+    expect(applyCommand(s, 0, rally(other, next)).ok).toBe(true);
+    expect(snapshot(s, 0).entities.find(e => e.id === keep.id).rally).toEqual(point);
+    expect(snapshot(s, 0).entities.find(e => e.id === other.id).rally).toEqual(next);
+    expect(snapshot(s, 1).entities.find(e => e.id === enemyKeep.id).rally).toBeNull();
+    expect(applyCommand(s, 0, { action: 'train', building: keep.id, kind: 'worker' }).ok).toBe(true);
+    expect(applyCommand(s, 0, rally(keep, next)).ok).toBe(true);
+    keep.queue[0].remaining = 0;
+    const firstNewId = s.nextId;
+    stepGame(s);
+    const worker = s.entities.find(e => e.id >= firstNewId && e.kind === 'worker');
+    expect(worker.order).toMatchObject({ action: 'move', point: next });
+    expect(applyCommand(s, 0, { action: 'train', building: keep.id, kind: 'worker' }).ok).toBe(true);
+    keep.queue[0].remaining = 0;
+    const secondNewId = s.nextId;
+    stepGame(s);
+    expect(s.entities.find(e => e.id >= secondNewId && e.kind === 'worker').order).toMatchObject({ action: 'move', point: next });
+    expect(JSON.parse(JSON.stringify(s)).entities.find(e => e.id === keep.id).rally).toEqual(next);
+  });
+  it('applies a sanctuary rally to a revived hero', () => {
+    const s = createGame(slots()), sanctuary = own(s, 'sanctuary'), hero = own(s, 'hero');
+    s.players[0].heroDead = structuredClone(hero);
+    s.entities = s.entities.filter(e => e.id !== hero.id);
+    const point = { x: 55, z: 30 };
+    expect(applyCommand(s, 0, { action: 'rally', building: sanctuary.id, point }).ok).toBe(true);
+    expect(applyCommand(s, 0, { action: 'train', building: sanctuary.id, kind: 'hero' }).ok).toBe(true);
+    sanctuary.queue[0].remaining = 0;
+    stepGame(s);
+    expect(own(s, 'hero').order).toMatchObject({ action: 'move', point });
+    expect(s.players[0].heroDead).toBeNull();
+  });
+  it('prioritizes visible attackers of allies without interrupting March or an explicit attack', () => {
+    const s = createGame(slots());
+    s.entities = s.entities.filter(e => e.type !== 'unit');
+    const base = spawnBuilding(s, 0, 'lodge', { x: 42, z: 50 });
+    const attacker = spawnUnit(s, 1, 'ranger', { x: 45, z: 50 });
+    const defender = spawnUnit(s, 0, 'ranger', { x: 50, z: 50 });
+    const decoy = spawnUnit(s, 1, 'guard', { x: 53, z: 50 });
+    expect(applyCommand(s, 1, { action: 'attack', ids: [attacker.id], target: base.id }).ok).toBe(true);
+    stepGame(s);
+    expect(s.projectiles.find(p => p.source.id === defender.id)?.target).toBe(attacker.id);
+
+    defender.cooldown = 0;
+    expect(applyCommand(s, 0, { action: 'attack', ids: [defender.id], target: decoy.id }).ok).toBe(true);
+    stepGame(s);
+    expect(s.projectiles.filter(p => p.source.id === defender.id).at(-1)?.target).toBe(decoy.id);
+
+    defender.cooldown = 0;
+    expect(applyCommand(s, 0, { action: 'move', ids: [defender.id], point: { x: 55, z: 55 } }).ok).toBe(true);
+    const count = s.projectiles.filter(p => p.source.id === defender.id).length;
+    stepGame(s);
+    expect(defender.order.action).toBe('move');
+    expect(s.projectiles.filter(p => p.source.id === defender.id).length).toBeLessThanOrEqual(count);
+  });
+  it('resumes an attack-move after the nearby attacker is defeated', () => {
+    const s = createGame(slots());
+    s.entities = s.entities.filter(e => e.type !== 'unit');
+    const base = spawnBuilding(s, 0, 'lodge', { x: 42, z: 50 });
+    const attacker = spawnUnit(s, 1, 'ranger', { x: 45, z: 50 });
+    const defender = spawnUnit(s, 0, 'guard', { x: 50, z: 50 });
+    const point = { x: 55, z: 55 };
+    expect(applyCommand(s, 1, { action: 'attack', ids: [attacker.id], target: base.id }).ok).toBe(true);
+    expect(applyCommand(s, 0, { action: 'attackMove', ids: [defender.id], point }).ok).toBe(true);
+    stepGame(s);
+    expect(defender.inCombat).toBe(true);
+    const before = { x: defender.x, z: defender.z };
+    attacker.hp = 0;
+    run(s, 4);
+    expect(defender.order.action).toBe('attackMove');
+    expect(distance(defender, before)).toBeGreaterThan(0);
   });
   it('reports whether an owned worker is automatically fighting', () => {
     const s = createGame(slots()), worker = own(s, 'worker');

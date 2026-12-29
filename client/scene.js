@@ -11,6 +11,7 @@ import { updateBuildingOcclusion, releaseBuildingOcclusion } from './occlusion.j
 import { updateBuildingFire, animateBuildingFire, releaseBuildingFire } from './building-fire.js';
 import { mapLand } from '../shared/islands.js';
 import { loadHostedArt, attachLocalGuard, attachLocalProp, attachLocalCamp } from './local-art.js';
+import { edgePanDistance } from './input.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
@@ -889,7 +890,7 @@ export class Battlefield {
     if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
     if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
     if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
-    const edgeSpeed = this.zoom * Math.min(0.25, elapsed) * 0.65 * 4.4;
+    const edgeSpeed = edgePanDistance(this.zoom, elapsed);
     if (this.view) { this.target.x += this.edge.x * edgeSpeed; this.target.z += this.edge.z * edgeSpeed; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, (this.map?.width || SIZE) - 2);
     this.target.z = THREE.MathUtils.clamp(this.target.z, 2, (this.map?.height || SIZE) - 2);
