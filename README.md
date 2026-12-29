@@ -49,6 +49,8 @@ Open <http://127.0.0.1:5173>. Create a named room or select one from the server 
 
 An indeterminate loading indicator is shown while the game initializes; artwork may continue loading afterward. Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. The server rejects commander and room names detected by an English profanity filter; automated filtering can miss variations or incorrectly flag names. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
 
+The welcome screen also links to **Under the Red Wings**, an original short story set in the isles. The story is readable without JavaScript and links back to the game.
+
 The local defaults bind to loopback. A phone cannot reach your computer through its own `localhost`. Use an approved HTTPS frontend and WSS server deployment for internet/mobile multiplayer.
 
 ## Modes and controls
@@ -270,13 +272,16 @@ The public asset should show the 30-day policy and can show `cf-cache-status: HI
 
 ### Search discovery
 
-The homepage has canonical, social sharing and structured-data metadata. The
-static `robots.txt` points crawlers to `sitemap.xml`, which lists the canonical
-homepage. After deployment, check the public files and submit the sitemap in
-Google Search Console after verifying ownership. Cloudflare may serve managed
-robots directives instead of the origin file, so check the live response rather
-than assuming the sitemap directive is visible. Search indexing and placement
-are controlled by search engines and are not guaranteed.
+The homepage and `/story/` have distinct canonical and social sharing metadata;
+the homepage also has structured game data. The static `robots.txt` points
+crawlers to `sitemap.xml`, which lists both canonical URLs. After deployment,
+check both pages and their links, the sitemap, and the live robots response.
+Cloudflare may serve managed robots directives instead of the origin file.
+After verifying ownership in Google Search Console, submit the sitemap, inspect
+both URLs, and monitor queries, impressions and clicks. Compare mobile
+PageSpeed and field data where available; local emulation is not a substitute
+for real-user measurements. Search indexing and placement are controlled by
+search engines and are not guaranteed.
 
 ### Alternative frontend hosting
 
