@@ -15,9 +15,16 @@ describe('unified touch and mouse input', () => {
   describe('desktop edge scrolling', () => {
     const mouse = (x, y, extra = {}) => ({ clientX: x, clientY: y, pointerType: 'mouse', buttons: 0, ...extra });
     it.each([
-      [1, 400, -1, 0], [139, 400, -1, 0], [140, 400, 0, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
+      [1, 400, -1, 0], [175, 400, -1, 0], [176, 400, 0, 0], [999, 400, 1, 0], [500, 1, 0, -1], [500, 799, 0, 1], [500, 400, 0, 0],
     ])('pans at viewport edges, not in the center (%i, %i)', (x, y, dx, dz) => {
-      expect(edgePan(mouse(x, y), 1000, 800)).toEqual({ x: dx, z: dz });
+      const direction = edgePan(mouse(x, y), 1000, 800);
+      expect(Math.sign(direction.x)).toBe(dx);
+      expect(Math.sign(direction.z)).toBe(dz);
+    });
+    it('accelerates smoothly toward the edge', () => {
+      expect(Math.abs(edgePan(mouse(1, 400), 1000, 800).x))
+        .toBeGreaterThan(Math.abs(edgePan(mouse(150, 400), 1000, 800).x));
+      expect(Math.abs(edgePan(mouse(150, 400), 1000, 800).x)).toBeGreaterThan(0.45);
     });
     it('keeps diagonal scrolling at the same speed', () => {
       const direction = edgePan(mouse(1, 1), 1000, 800);
