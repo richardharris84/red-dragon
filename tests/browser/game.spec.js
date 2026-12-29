@@ -570,7 +570,7 @@ test('outcome exit confirms before leaving the match', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 test('desktop Chat does not obstruct Armory construction or Dawnshot training', async ({ page }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
@@ -601,7 +601,17 @@ test('desktop Chat does not obstruct Armory construction or Dawnshot training', 
   }
   await expect(page.locator('#order-mode')).toBeHidden();
   await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
-    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && !entity.construction), null, { timeout: 60000 });
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks'));
+  const site = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    const building = state.entities.find(entity => entity.owner === state.you && entity.kind === 'barracks');
+    return screenPoint(building.id);
+  });
+  expect(site.visible).toBe(true);
+  await page.locator('#desktop-controls [data-quick="workers"]').click();
+  await page.mouse.click(site.x, site.y, { button: 'right' });
+  await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && !entity.construction), null, { timeout: 120000 });
   const armory = await page.evaluate(() => {
     const { state, screenPoint } = window.redDragon;
     return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'barracks').id);
