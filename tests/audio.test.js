@@ -158,6 +158,40 @@ describe('default sound and sea ambience', () => {
     expect(context.createBufferSource).toHaveBeenCalledTimes(1);
     expect(context.createOscillator).not.toHaveBeenCalled();
   });
+  it('keeps music playing and adds ambience even if loading completes while muted', async () => {
+    window.location = {};
+    let finishAmbience;
+    const pendingAmbience = new Promise(resolve => { finishAmbience = resolve; });
+    const response = { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
+    context.decodeAudioData = vi.fn(async () => ({ duration: 16 }));
+    vi.stubGlobal('fetch', vi.fn(url => url.includes('intro-ambience') ? pendingAmbience : Promise.resolve(response)));
+    const sound = new Soundscape(error);
+    await sound.unlock();
+    const music = context.createBufferSource.mock.results[1].value;
+    await sound.toggle();
+    finishAmbience(response);
+    await vi.waitFor(() => expect(sound.tracks.get('intro').realSource).toBeDefined());
+    expect(context.state).toBe('suspended');
+    expect(music.loop).toBe(true);
+    expect(music.start).toHaveBeenCalledTimes(1);
+    const ambience = sound.tracks.get('intro').realSource;
+    expect(ambience.loop).toBe(true);
+    expect(ambience.start).toHaveBeenCalledTimes(1);
+    await sound.toggle();
+    expect(context.state).toBe('running');
+    expect(sound.tracks.get('intro').realSource).toBe(ambience);
+  });
+  it('reports failed asset loads once and continues using synthesized cues', async () => {
+    window.location = {};
+    context.decodeAudioData = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+    const sound = new Soundscape(error);
+    await sound.unlock();
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Original audio remains available'));
+    sound.play('battle');
+    expect(context.createOscillator).toHaveBeenCalled();
+  });
   it('retries rejected activation on a later interaction without duplicating sources', async () => {
     localStorage.getItem = () => { throw new Error('Blocked'); };
     const sound = new Soundscape(error);

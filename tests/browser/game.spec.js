@@ -492,9 +492,10 @@ test('default audio retries blocked autoplay, Easy AI and remembered contextual 
   expect(await page.evaluate(() => window.redDragon.room.slots.slice(1).map(slot => slot.difficulty))).toEqual(['easy', 'easy']);
   await expect.poll(() => page.evaluate(() => window.testAudioContexts.map(context => context.state))).toEqual(['running']);
   expect(await page.evaluate(() => window.testAudioResumes)).toBeGreaterThan(1);
-  await expect.poll(() => page.evaluate(() => window.testAudioSources.filter(source => source.loop).length)).toBe(3);
+  await expect.poll(() => page.evaluate(() => window.testAudioSources.filter(source => source.loop).length)).toBe(5);
   const loops = await page.evaluate(() => window.testAudioSources.filter(source => source.loop).map(source => source.buffer.duration));
   expect(loops.filter(duration => duration > 20)).toHaveLength(2);
+  expect(loops.filter(duration => duration >= 15.9 && duration <= 16.1)).toHaveLength(2);
   await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('#tip-text')).toContainText('Select one of your workers');
   expect(await page.locator('#tip-text').evaluate(element => {

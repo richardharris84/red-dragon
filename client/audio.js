@@ -166,6 +166,10 @@ export class Soundscape {
     try { return await promise; }
     catch {
       this.bufferLoads.delete(url);
+      if (!this.assetErrorReported) {
+        this.assetErrorReported = true;
+        this.onError('Some sound assets could not be loaded. Original audio remains available.');
+      }
       return null;
     }
   }
@@ -184,15 +188,15 @@ export class Soundscape {
         const music = this.context.createBufferSource();
         music.buffer = buffer; music.loop = true;
         music.connect(gain); music.start();
-        track.fallbackSource = music;
         const url = mode === 'intro' ? introAmbienceUrl : battleAmbienceUrl;
         void this.loadAsset(url).then(realBuffer => {
-          if (!realBuffer || !this.enabled || this.tracks.get(mode) !== track) return;
+          if (!realBuffer) return;
           const source = this.context.createBufferSource();
+          const ambienceGain = this.context.createGain();
+          ambienceGain.gain.value = 0.25;
           source.buffer = realBuffer; source.loop = true;
-          source.connect(gain); source.start();
+          source.connect(ambienceGain); ambienceGain.connect(gain); source.start();
           track.realSource = source;
-          track.fallbackSource?.stop?.();
         });
       });
       this.preloadEffects();
