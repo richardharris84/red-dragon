@@ -147,7 +147,8 @@ test('production progress, battlefield edge panning and match exit work together
       box.top >= panel.top && box.bottom <= panel.bottom && buttons.slice(i + 1).every(other =>
         box.right <= other.left || box.left >= other.right || box.bottom <= other.top || box.top >= other.bottom));
   })).toBe(true);
-  await expect(progress).toHaveCount(0, { timeout: 20000 });
+  await page.locator('#desktop-controls [data-quick="hero"]').click();
+  await expect(progress).toHaveCount(0);
 
   const canvas = await page.locator('#world canvas').boundingBox();
   const center = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
@@ -418,6 +419,8 @@ test('desktop playable economy, hero controls and solo refresh behavior', async 
   await page.mouse.move(mine.x, mine.y);
   await expect(page.locator('#resource-info strong')).toHaveText('Gold deposit');
   await expect(page.locator('#resource-info')).toContainText('gold remaining');
+  const hoverTick = await page.evaluate(() => window.redDragon.state.tick);
+  await page.waitForFunction(tick => window.redDragon.state.tick > tick + 10, hoverTick);
   await page.mouse.click(mine.x, mine.y, { button: 'right' });
   await page.waitForFunction(() => window.redDragon.state.entities.some(e => e.owner === 0 && e.kind === 'worker' && e.order?.action === 'gather'));
   await expect(page.locator('#resource-info')).toContainText('Gold: 1 worker');
