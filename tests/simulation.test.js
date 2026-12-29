@@ -22,13 +22,26 @@ describe('authoritative RTS', () => {
     expect(messageSchema.safeParse({ type: 'profile', name: 'Player', hero: 'warden', race: 'dwarf' }).success).toBe(false);
   });
   it('creates reachable connected Heartlands starts and camps for each supported roster size', () => {
-    for (const humans of [1, 2, 3, 4]) {
+    for (const humans of [1, 2, 3, 4]) for (const seed of [1, 42]) {
       const participants = Array.from({ length: humans * 3 }, (_, i) => ({
         name: `Player ${i}`, controller: i % 3 ? 'ai' : 'human', hero: 'warden', team: i, island: Math.floor(i / 3),
       }));
-      const game = createGame(participants, 42, { multiIsland: true, mapKind: 'fantasy' });
+      const game = createGame(participants, seed, { multiIsland: true, mapKind: 'fantasy' });
       expect(game.map.kind).toBe('fantasy');
-      expect(game.entities.filter(entity => entity.camp !== undefined)).toHaveLength(humans * 2);
+      expect(game.entities.filter(entity => entity.camp !== undefined)).toHaveLength(humans * 4);
+      for (const [index, region] of game.map.islands.entries()) {
+        expect(game.entities.filter(entity => entity.camp === index)).toHaveLength(4);
+        for (const [x, z, halfWidth, halfDepth] of [
+          [-7, -2, 1.9, 1.9], [7, -2, 1.9, 1.9], [0, -6, 1.6, 1.6],
+          [-12, 7, 2.25, 2.25], [12, 7, 2.25, 2.25],
+        ]) {
+          for (const entity of game.entities) {
+            const dx = Math.max(0, Math.abs(entity.x - region.x - x) - halfWidth);
+            const dz = Math.max(0, Math.abs(entity.z - (region.z - 13) - z) - halfDepth);
+            expect(Math.hypot(dx, dz)).toBeGreaterThanOrEqual(entity.radius);
+          }
+        }
+      }
       const overlaps = [];
       for (const [index, entity] of game.entities.entries()) {
         expect(mapLand(game.map, entity.x, entity.z)).toBe(true);
@@ -54,11 +67,13 @@ describe('authoritative RTS', () => {
       stepGame(game);
     };
     let game = make();
-    const [first, second] = game.entities.filter(entity => entity.camp === 0);
-    strike(game, first, { owner: 0, team: 0, type: 'unit' });
-    expect(game.players[0].gold).toBe(450);
+    const guards = game.entities.filter(entity => entity.camp === 0);
+    for (const guard of guards.slice(0, -1)) {
+      strike(game, guard, { owner: 0, team: 0, type: 'unit' });
+      expect(game.players[0].gold).toBe(450);
+    }
     game = JSON.parse(JSON.stringify(game));
-    strike(game, game.entities.find(entity => entity.id === second.id), { owner: 1, team: 1, type: 'unit' });
+    strike(game, game.entities.find(entity => entity.id === guards.at(-1).id), { owner: 1, team: 1, type: 'unit' });
     expect(game.players.map(player => player.gold)).toEqual([450, 650]);
     expect(game.items).toEqual([]);
     stepGame(game);
@@ -66,16 +81,16 @@ describe('authoritative RTS', () => {
 
     for (const source of [{ owner: -1, team: -1, type: 'unit' }, { owner: 0, team: 0, type: 'building' }]) {
       const other = make(), guards = other.entities.filter(entity => entity.camp === 0);
-      strike(other, guards[0], { owner: 0, team: 0, type: 'unit' });
-      strike(other, guards[1], source);
+      for (const guard of guards.slice(0, -1)) strike(other, guard, { owner: 0, team: 0, type: 'unit' });
+      strike(other, guards.at(-1), source);
       expect(other.players.map(player => player.gold)).toEqual([450, 450]);
     }
   });
   it('credits a camp cleared by a ranged unit projectile', () => {
     const participants = [0, 1].map(i => ({ name: `Player ${i}`, controller: 'human', hero: 'warden', team: i, island: i }));
     const game = createGame(participants, 42, { multiIsland: true, mapKind: 'fantasy' });
-    const [first, last] = game.entities.filter(entity => entity.camp === 0);
-    game.entities = game.entities.filter(entity => entity.id !== first.id);
+    const guards = game.entities.filter(entity => entity.camp === 0), last = guards.at(-1);
+    game.entities = game.entities.filter(entity => entity.camp !== 0 || entity.id === last.id);
     last.hp = 1;
     const ranger = spawnUnit(game, 0, 'ranger', { x: last.x + 5, z: last.z });
     updateVision(game);
@@ -83,6 +98,16 @@ describe('authoritative RTS', () => {
     for (let i = 0; i < 20 && game.players[0].gold === 450; i++) stepGame(game);
     expect(game.players[0].gold).toBe(650);
     expect(game.entities.some(entity => entity.id === last.id)).toBe(false);
+  });
+  it('settlement guards attack approaching player units', () => {
+    const participants = [{ name: 'Player', controller: 'human', hero: 'warden', team: 0, island: 0 }];
+    const game = createGame(participants, 42, { multiIsland: true, mapKind: 'fantasy' });
+    const guard = game.entities.find(entity => entity.camp === 0);
+    const worker = spawnUnit(game, 0, 'worker', { x: guard.x, z: guard.z + 2.5 });
+    const hp = worker.hp;
+    run(game, 10);
+    expect(guard.attackTick).toBeDefined();
+    expect(worker.hp).toBeLessThan(hp);
   });
   it('starts full island rosters on land without overlapping entities', () => {
     for (const humans of [1, 2, 3, 4, 5, 6, 7, 8]) for (const seed of [1, 42]) {

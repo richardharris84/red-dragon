@@ -34,6 +34,7 @@ test('renders Heartlands with Elf units and neutral camp guardians', async ({ pa
       hero: scene.models.get(heroId)?.userData.creature?.root.name,
       guard: scene.models.get(guardId)?.userData.creature?.root.name,
       visibleCamps: scene.campDecorations.filter(camp => camp.visible).length,
+      cottages: scene.campDecorations.map(camp => camp.children.filter(child => child.name === 'heartlands-cottage').length),
       errors,
     };
     scene.setView({ ...view, fog: view.fog.map(() => 0) });
@@ -41,7 +42,8 @@ test('renders Heartlands with Elf units and neutral camp guardians', async ({ pa
     scene.renderer.dispose(); container.remove();
     return result;
   }, { view, heroId: hero.id, guardId: guard.id });
-  expect(result).toEqual({ kind: 'fantasy', hero: 'elf', guard: 'bandit', visibleCamps: 1, hiddenCamps: 0, errors: [] });
+  expect(result).toEqual({ kind: 'fantasy', hero: 'elf', guard: 'bandit', visibleCamps: 1,
+    cottages: [2, 2, 2, 2], hiddenCamps: 0, errors: [] });
   expect(errors).toEqual([]);
 });
 
@@ -72,7 +74,7 @@ test('renders a four-human island snapshot and restores the intro terrain', asyn
       width: scene.map.width, height: scene.map.height,
       fogWidth: scene.fogTexture.image.width, fogHeight: scene.fogTexture.image.height,
       cameraX: scene.target.x, cameraZ: scene.target.z,
-      models: scene.models.size, errors,
+      models: scene.models.size, camps: scene.campDecorations.length, errors,
     };
     scene.reset();
     const reset = { map: scene.map, fogWidth: scene.fogTexture.image.width };
@@ -81,7 +83,7 @@ test('renders a four-human island snapshot and restores the intro terrain', asyn
   }, view);
   expect(result.before).toMatchObject({
     width: state.map.width, height: state.map.height,
-    fogWidth: state.map.width / 2, fogHeight: state.map.height / 2, errors: [],
+    fogWidth: state.map.width / 2, fogHeight: state.map.height / 2, camps: 0, errors: [],
   });
   expect(result.before.cameraX).toBeCloseTo(state.starts[9].x);
   expect(result.before.cameraZ).toBeCloseTo(state.starts[9].z + 4);

@@ -7,6 +7,7 @@ const props = ['SM_Tent_A', 'SM_Tree_A_Full', 'SM_Tree_B_Full', 'SM_Tree_C_Full'
   'SM_Rock_Medium_A', 'SM_Rock_Medium_B', 'SM_Rock_Medium_C', 'SM_Crate', 'SM_Firewood_A', 'SM_Log_A'];
 const variants = ['Combat', 'Locomotion', 'Studio'];
 const characters = ['Male', 'Female'];
+const foliageColors = ['#57934f', '#87ad59', '#ca9b54', '#ca80a0', '#65a18a'];
 const hostedBase = 'https://assets.dragonisles.app';
 const hostedNames = [...props.map(name => `${name}.glb`),
   ...characters.map(character => `POLY_Fantasy${character}_Combat.glb`)];
@@ -27,14 +28,24 @@ async function loadFile(file, withVision) {
   if (!Array.isArray(json.buffers) || json.buffers.length !== 1 || json.buffers[0].uri !== undefined ||
       (json.images || []).some(image => image.uri !== undefined)) throw new Error(`${file.name} must contain all assets internally.`);
   const gltf = await new GLTFLoader().parseAsync(buffer, '');
-  const materials = new Map();
+  const materials = new Map(), foliage = new Map();
   let meshes = 0, skinned = 0;
   gltf.scene.traverse(node => {
     if (!node.isMesh) return;
     meshes++; if (node.isSkinnedMesh) skinned++;
     node.castShadow = true; node.receiveShadow = true;
     const prepare = original => {
-      if (!materials.has(original)) materials.set(original, withVision(original.clone()));
+      if (!materials.has(original)) {
+        const prepared = withVision(original.clone());
+        materials.set(original, prepared);
+        if (/^SM_Tree_[ABC]_Full\.glb$/.test(file.name) && original.name === 'M_Tree_Leaves_D') {
+          foliage.set(prepared, foliageColors.map(color => {
+            const variant = withVision(original.clone());
+            variant.color.set(color);
+            return variant;
+          }));
+        }
+      }
       return materials.get(original);
     };
     node.material = Array.isArray(node.material) ? node.material.map(prepare) : prepare(node.material);
@@ -42,7 +53,7 @@ async function loadFile(file, withVision) {
   const bounds = new THREE.Box3().setFromObject(gltf.scene), size = bounds.getSize(new THREE.Vector3());
   if (!meshes || ![size.x, size.y, size.z].every(Number.isFinite) || size.y <= 0 || Math.max(size.x, size.z) <= 0)
     throw new Error(`${file.name} has invalid geometry.`);
-  return { gltf, bounds, size, skinned };
+  return { gltf, bounds, size, skinned, foliage };
 }
 
 export async function loadLocalArt(files, withVision) {
@@ -94,8 +105,13 @@ export function attachLocalGuard(group, template) {
   actions.idle.play();
 }
 
-export function attachLocalProp(group, template, { x = 0, z = 0, height, span, rotation = 0 } = {}) {
+export function attachLocalProp(group, template, { x = 0, z = 0, height, span, rotation = 0, foliage = 0 } = {}) {
   const pivot = new THREE.Group(), root = template.gltf.scene.clone(true);
+  if (template.foliage.size) root.traverse(node => {
+    if (!node.isMesh) return;
+    const variant = original => template.foliage.get(original)?.[foliage % foliageColors.length] || original;
+    node.material = Array.isArray(node.material) ? node.material.map(variant) : variant(node.material);
+  });
   const scale = height ? height / template.size.y : span / Math.max(template.size.x, template.size.z);
   const center = template.bounds.getCenter(new THREE.Vector3());
   root.scale.setScalar(scale);
@@ -106,13 +122,15 @@ export function attachLocalProp(group, template, { x = 0, z = 0, height, span, r
 
 export function attachLocalCamp(group, art) {
   const placements = [
-    ['SM_Tent_A', 2.6, 0, 3.2, Math.PI / 3], ['SM_Crate', -2, 1, 0.9, 0.25],
-    ['SM_Firewood_A', -1.5, -1.6, 1.1, 0.6], ['SM_Log_A', 0, -2.4, 1.4, 0.8],
-    ['SM_Bush_A', -3.2, -1.2, 1.3, 0], ['SM_Bush_B', 3.7, -2.1, 1.3, 1],
-    ['SM_Rock_Medium_A', -3.4, 2.3, 1.4, 0], ['SM_Rock_Medium_B', 1.2, 3.5, 1.3, 1],
-    ['SM_Rock_Medium_C', -2.8, -3.2, 1.2, 2],
+    ['SM_Tent_A', 0, -6, 3.2, Math.PI / 3], ['SM_Crate', 3, -4.5, 0.9, 0.25],
+    ['SM_Firewood_A', -1.8, -1.8, 1.1, 0.6], ['SM_Crate', -3, -4.5, 0.9, 0.8],
+    ['SM_Bush_A', -10, 4, 1.3, 0], ['SM_Bush_B', 10, 4, 1.3, 1],
+    ['SM_Rock_Medium_A', -7, 4, 1.4, 0], ['SM_Rock_Medium_B', 7, 4, 1.3, 1],
+    ['SM_Rock_Medium_C', 0, -9, 1.2, 2],
+    ['SM_Tree_A_Full', -12, 7, 4.5, 0, 0], ['SM_Tree_B_Full', 12, 7, 4.5, 1, 3],
+    ['SM_Crate', 4, -4.5, 0.8, 0.7], ['SM_Firewood_A', 3, -2.5, 1, 1.4],
   ];
-  for (const [name, x, z, span, rotation] of placements) {
-    if (art.props[name]) attachLocalProp(group, art.props[name], { x, z, span, rotation });
+  for (const [name, x, z, span, rotation, foliage] of placements) {
+    if (art.props[name]) attachLocalProp(group, art.props[name], { x, z, span, rotation, foliage });
   }
 }

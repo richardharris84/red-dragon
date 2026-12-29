@@ -121,6 +121,64 @@ async function panToNearestGold(page) {
   await minimap.tap({ position: { x: mineLocation.x * mapBounds.width, y: mineLocation.y * mapBounds.height } });
   await page.locator('#touch-controls [data-quick="map"]').tap();
 }
+test('production progress, battlefield edge panning and match exit work together', async ({ page }) => {
+  test.setTimeout(120000);
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await createSolo(page);
+  const keep = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'keep').id);
+  });
+  await page.mouse.click(keep.x, keep.y);
+  await expect(page.locator('#selection-summary h3')).toContainText('Hearthhold');
+  await page.locator('[data-action="train:worker"]').click();
+  await page.locator('[data-action="train:worker"]').click();
+  const progress = page.getByRole('progressbar', { name: 'Peasant training progress' });
+  await expect(progress).toBeVisible();
+  await expect(page.locator('#selection-summary')).toContainText(/Peasant \d+s/);
+  const firstValue = Number(await progress.getAttribute('value'));
+  await expect.poll(async () => Number(await progress.getAttribute('value'))).toBeGreaterThan(firstValue);
+  expect(Number(await progress.getAttribute('max'))).toBe(6);
+  expect(await page.evaluate(() => {
+    const panel = document.querySelector('.command-panel').getBoundingClientRect();
+    const buttons = [...document.querySelectorAll('#commands button')].map(button => button.getBoundingClientRect());
+    return buttons.length > 0 && buttons.every((box, i) => box.left >= panel.left && box.right <= panel.right &&
+      box.top >= panel.top && box.bottom <= panel.bottom && buttons.slice(i + 1).every(other =>
+        box.right <= other.left || box.left >= other.right || box.bottom <= other.top || box.top >= other.bottom));
+  })).toBe(true);
+  await expect(progress).toHaveCount(0, { timeout: 20000 });
+
+  const canvas = await page.locator('#world canvas').boundingBox();
+  const center = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+  const point = () => page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'keep').id);
+  });
+  for (const [x, y, axis, sign] of [
+    [canvas.x + 5, center.y, 'x', 1], [canvas.x + canvas.width - 5, center.y, 'x', -1],
+    [center.x, canvas.y + 5, 'y', 1], [center.x, canvas.y + canvas.height - 5, 'y', -1],
+  ]) {
+    await page.mouse.move(center.x, center.y);
+    const before = await point();
+    await page.mouse.move(x, y);
+    await expect.poll(async () => ((await point())[axis] - before[axis]) * sign).toBeGreaterThan(10);
+  }
+  await page.mouse.move(center.x, center.y);
+  await page.locator('#menu-button').click();
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.locator('#abandon-button').click();
+  await expect(page.locator('#hud')).toBeVisible();
+  await page.locator('#menu-button').click();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#abandon-button').click();
+  await expect(page.locator('#welcome')).toBeVisible();
+  await expect(page.locator('#hud')).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('red-dragon-session-v1'))).toBeNull();
+  await page.locator('#create-button').click();
+  await expect(page.locator('#lobby')).toBeVisible();
+  expect(errors).toEqual([]);
+});
 test('shows loading feedback until the game initializes', async ({ page }) => {
   let release;
   const blocked = new Promise(resolve => { release = resolve; });

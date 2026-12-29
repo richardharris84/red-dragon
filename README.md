@@ -61,11 +61,11 @@ The maximum roster has not been certified on the hosted server tier. Local timin
 
 ### Desktop
 
-Click or drag to select; Shift adds units. Ctrl-click one of your units to select matching units visible on the battlefield. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse near the game window's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling stops while dragging, using dialogs, losing focus, or leaving the browser window. WASD pans when nothing is selected.
+Click or drag to select; Shift adds units. Ctrl-click one of your units to select matching units visible on the battlefield. Right-click moves, gathers, attacks or picks up visible loot. Workers build and gather. **A** arms attack-move; **S** stops. **Ctrl+1–9** saves groups; **1–9** recalls them. Move the mouse near the battlefield's edges, use arrows, or middle-drag to pan; wheel zooms; **Space** finds your hero. Edge scrolling stops while dragging, using dialogs, losing focus, or leaving the battlefield. WASD pans when nothing is selected.
 
 The battlefield shortcuts select your army, workers or hero, stop selected units, and cancel targeting. **Idle Peasant** cycles through workers without orders or an active combat target and centers the camera.
 
-Hover or select a gold deposit or tree to see its resource type, remaining amount and your assigned worker count. Selected workers' gathering targets are ringed in gold or green, and the resource panel separates gold/lumber assignments and carried amounts. Resources enter your treasury only when delivered to a Hearthhold. The Armory trains your combat units.
+Hover or select a gold deposit or tree to see its resource type, remaining amount and your assigned worker count. Selected workers' gathering targets are ringed in gold or green, and the resource panel separates gold/lumber assignments and carried amounts. Resources enter your treasury only when delivered to a Hearthhold. The Armory trains your combat units. Select a production building to see its queue countdown and a progress bar for the unit currently training.
 
 When a tree is exhausted, a Peasant delivers any remaining lumber and continues to the nearest reachable known tree. If no known tree is reachable, the worker stops.
 
@@ -98,9 +98,9 @@ Computer workers, rangers and menders appear as goblins; their guards and heroes
 
 Human players can choose Human or Elf in their lobby slot. Elves use original stylized artwork and the same roles, statistics, and hero abilities as Humans. All connected players must use an Elf-compatible client before anyone can select Elves.
 
-The host can choose Fantasy Heartlands instead of the default Dragon Isles map. Heartlands is connected land with guarded neutral camps; the player whose unit defeats a camp's final guardian receives 200 gold once. Clearing a camp with a building or neutral unit awards no gold, and camps cannot be captured again.
+The host can choose Fantasy Heartlands instead of the default Dragon Isles map. Heartlands is connected land with neutral settlements, each protected by four fighting guardians in newly started games. Their cottages and other scenery are decorative and do not block units or provide gameplay buildings. The player whose unit defeats a camp's final guardian receives 200 gold once. Clearing a camp with a building or neutral unit awards no gold, and camps cannot be captured again. Existing matches keep their original guardians.
 
-Fantasy Heartlands loads its converted scenery and two animated guard characters automatically from `assets.dragonisles.app`, outside the public source repository. Scenery appears at Heartlands resources and camps; characters appear as neutral camp guards. Dragon Isles retains its original artwork. If the hosted files cannot be loaded, the game reports the problem and uses the original artwork; reload to retry. The hosted GLBs must remain self-contained and available with CORS access for the game origin. Only use and distribute converted assets as their licenses permit.
+Fantasy Heartlands loads its converted scenery and two animated guard characters automatically from `assets.dragonisles.app`, outside the public source repository. Scenery appears at Heartlands resources and camps, with varied tree shapes, sizes and foliage colors; characters appear as neutral camp guards. Dragon Isles retains its original artwork. If the hosted files cannot be loaded, the game reports the problem and uses the original artwork; reload to retry. The hosted GLBs must remain self-contained and available with CORS access for the game origin. Only use and distribute converted assets as their licenses permit.
 
 The supplied procedural Combat actions are simple unarmed gestures, not polished weapon combat. Their poses were visually reviewed outside a live match.
 
