@@ -3,10 +3,11 @@ import { expect, test } from '@playwright/test';
 import { createGame, snapshot, updateVision } from '../../server/simulation.js';
 import { unpackFog } from '../../shared/fog.js';
 
-function fixtureGuard() {
+function fixtureGuard(tree = false) {
   const original = readFileSync(new URL('../../client/assets/characters/knight.glb', import.meta.url));
   const oldLength = original.readUInt32LE(12);
   const json = JSON.parse(original.subarray(20, 20 + oldLength).toString());
+  if (tree) json.materials[0].name = 'M_Tree_Leaves_D';
   const clip = json.animations[0];
   const names = ['fixture-relax-378947', 'Walk_N', 'Run_N', 'Attack', 'Work', 'Cast'];
   json.animations = names.map(name => ({ ...clip, name }));
@@ -35,7 +36,7 @@ test('automatically loads Heartlands artwork and attaches animated guards and sc
   await page.route('https://assets.dragonisles.app/**', async route => {
     assetRequests.push(route.request().url());
     await route.fulfill({ status: 200, contentType: 'model/gltf-binary',
-      headers: { 'Access-Control-Allow-Origin': '*' }, body: fixtureGuard() });
+      headers: { 'Access-Control-Allow-Origin': '*' }, body: fixtureGuard(/SM_Tree_[ABC]_Full\.glb$/.test(route.request().url())) });
   });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -87,14 +88,25 @@ test('automatically loads Heartlands artwork and attaches animated guards and sc
       attachLocalGuard(group, art.guards[0]); return group;
     };
     const first = makeGuard(), second = makeGuard(), camp = new art.guards[0].gltf.scene.constructor();
-    attachLocalCamp(camp, art); attachLocalProp(camp, art.props.SM_Tree_A_Full, { height: 5.2 });
+    attachLocalCamp(camp, art);
+    const tree = art.props.SM_Tree_A_Full;
+    const green = attachLocalProp(camp, tree, { height: 5.2, foliage: 0 });
+    const pink = attachLocalProp(camp, tree, { height: 5.2, foliage: 3 });
+    const leaf = root => {
+      let found;
+      root.traverse(node => { if (node.isMesh && node.material.name === 'M_Tree_Leaves_D') found = node.material; });
+      return found;
+    };
     animateCharacter(first, 0.2, true, {});
     return {
       independent: first.userData.rig.root !== second.userData.rig.root && first.userData.rig.mixer !== second.userData.rig.mixer,
       firstState: first.userData.rig.state, secondState: second.userData.rig.state,
       props: Object.keys(art.props).length, guards: art.guards.length, campChildren: camp.children.length,
+      green: leaf(green).color.getHexString(), pink: leaf(pink).color.getHexString(),
+      original: leaf(tree.gltf.scene).color.getHexString(),
     };
-  })).toEqual({ independent: true, firstState: 'walk', secondState: 'idle', props: 12, guards: 2, campChildren: 10 });
+  })).toEqual({ independent: true, firstState: 'walk', secondState: 'idle', props: 12, guards: 2,
+    campChildren: 15, green: '57934f', pink: 'ca80a0', original: 'ffffff' });
   expect(new Set(assetRequests).size).toBe(14);
   await expect(page.locator('#local-art')).toHaveCount(0);
   expect(errors).toEqual([]);

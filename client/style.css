@@ -25,6 +25,7 @@
 #help a { color: var(--gold); }
 body.in-match:not(.touch-layout) #world { bottom: var(--battle-panel); }
 body:not(.touch-layout) #selection-summary { height: auto; overflow: visible; }
+.production-progress { display: block; width: min(180px, 100%); height: 8px; margin: 5px 0; accent-color: #e6ba71; }
 body:not(.touch-layout) #selection-list { flex-wrap: nowrap; max-height: none; overflow-x: auto; overflow-y: hidden; }
 body:not(.touch-layout) #selection-list button { flex: 0 0 auto; }
 body:not(.touch-layout) #inventory { overflow-x: auto; overflow-y: hidden; }

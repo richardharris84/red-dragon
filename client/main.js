@@ -22,7 +22,7 @@ function setMarkup(id, value) {
   $(id).innerHTML = value; markup.set(id, value);
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
-let placementPoint = null;
+let placementPoint = null, hoverPosition = null;
 let lastIdleWorker = null;
 let lastBattleSound = 0, lastBuildingSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
@@ -256,7 +256,7 @@ function receive(message) {
     guide.disconnect();
     room = null; view = null; selected = [];
     outcomeSeen = null; $('outcome').hidden = true; document.body.classList.remove('show-outcome');
-    hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
+    hoverPosition = null; hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
     $('match-title').hidden = false; $('battle-banner').hidden = true; $('resume-button').hidden = true;
     $('forget-button').hidden = true; $('touch-controls').hidden = true;
@@ -506,6 +506,7 @@ setInterval(() => {
   const now = performance.now();
   if (activePlay() && (scene.edge.x || scene.edge.z || scene.keys.size) &&
     (scene.target.x !== guideCamera.x || scene.target.z !== guideCamera.z)) guide.mark('camera');
+  if (hoverPosition && (scene.edge.x || scene.edge.z || scene.keys.size)) updateResourceHover(scene.point(hoverPosition));
   guideCamera = { x: scene.target.x, z: scene.target.z };
   renderGuide(Math.min(0.5, (now - guideTime) / 1000)); guideTime = now;
 }, 250);
@@ -600,13 +601,15 @@ function renderSelection() {
   }
   const name = e.campGuard ? 'Camp Guardian' : e.kind === 'hero' ? HEROES[e.archetype].name : (BUILDINGS[e.kind] || UNITS[e.kind] || { name: resourceNames[e.kind] }).name;
   const combatStats = e.kind === 'ram' ? UNITS.ram : e.kind === 'tower' ? BUILDINGS.tower : null;
+  const training = own && e.type === 'building' && e.queue?.[0]?.kind !== 'upgrade' ? e.queue?.[0] : null;
   $('selection-summary').innerHTML = `<h3>${safe(name)} ${e.kind === 'hero' ? `<small>· Level ${e.level}</small>` : entities.length > 1 ? `<small>+${entities.length - 1}</small>` : ''}</h3>
     <p>${e.type === 'resource' ? `${Math.floor(e.amount)} ${e.kind} remaining` : `${Math.ceil(e.hp)} / ${e.maxHp} health ${e.construction ? `· Building: ${Math.ceil(e.construction)}s` : ''}`}${e.remembered ? ' · Last seen, not live' : ''}</p>
     ${e.type !== 'resource' ? `<div class="meter"><i style="width:${Math.max(0, e.hp / e.maxHp * 100)}%"></i></div>` : ''}
     ${combatStats ? `<p>Base damage ${combatStats.damage}${e.kind === 'ram' ? ' · triple vs. buildings' : ''} · Range ${combatStats.range} · Armor ${combatStats.armor}</p>` : ''}
     ${e.campGuard ? '<p>Defeat the last guardian with a unit to claim 200 gold for its owner.</p>' : ''}
     ${e.kind === 'hero' ? `<div class="meter mana"><i style="width:${e.mana / e.maxMana * 100}%"></i></div><p>${Math.floor(e.mana)} mana ${own ? `· ${e.level < 10 ? `${e.xp}/${e.level * 100} XP` : 'Maximum level'} · ${e.points} skill points` : ''}</p>` : ''}
-    ${own && e.queue?.length ? `<p>${e.queue.map(q => `${safe(q.kind === 'upgrade' ? 'Army upgrade' : UNITS[q.kind].name)} ${Math.ceil(q.remaining)}s`).join(' / ')}</p>` : ''}`;
+    ${own && e.queue?.length ? `<p>${e.queue.map(q => `${safe(q.kind === 'upgrade' ? 'Army upgrade' : UNITS[q.kind].name)} ${Math.ceil(q.remaining)}s`).join(' / ')}</p>` : ''}
+    ${training ? `<progress class="production-progress" aria-label="${safe(UNITS[training.kind].name)} training progress" max="${training.time}" value="${Math.max(0, Math.min(training.time, training.time - training.remaining))}"></progress>` : ''}`;
   setMarkup('selection-list', entities.slice(0, 30).map(unit => `<button data-select="${unit.id}" style="--team:${COLORS[unit.owner] || '#b58d60'}">${safe(unit.kind === 'hero' ? HEROES[unit.archetype].name : (UNITS[unit.kind] || BUILDINGS[unit.kind] || { name: unit.kind }).name)}</button>`).join(''));
   setMarkup('inventory', own && e.kind === 'hero' ? Array.from({ length: 6 }, (_, slot) => {
     const item = e.inventory[slot], def = ITEMS[item];
@@ -680,9 +683,8 @@ canvas.addEventListener('pointerdown', event => {
 canvas.addEventListener('pointermove', event => {
   const point = scene.point(event);
   if (view && point && event.pointerType === 'mouse' && !event.buttons) {
-    const hit = scene.hit(point), id = hit?.type === 'resource' ? hit.id : null;
-    if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
-    canvas.style.cursor = id === null ? '' : 'pointer';
+    hoverPosition = { clientX: event.clientX, clientY: event.clientY };
+    updateResourceHover(point);
   }
   if (mode?.action === 'build' && point && view) {
     placementPoint = point;
@@ -746,15 +748,24 @@ canvas.addEventListener('pointerup', event => {
     select([...(gesture.additive ? selected : []), ...matching]);
   }
 });
+function updateResourceHover(point) {
+  const hit = scene.hit(point), id = hit?.type === 'resource' ? hit.id : null;
+  if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
+  canvas.style.cursor = id === null ? '' : 'pointer';
+}
 function clearResourceHover() {
+  hoverPosition = null;
   canvas.style.cursor = '';
   if (hoveredResource !== null) { hoveredResource = null; renderResources(); }
 }
 function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
 window.addEventListener('pointermove', event => {
   const active = view && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
-  scene.edge = active ? edgePan(event, innerWidth, innerHeight) : { x: 0, z: 0 };
-  if (scene.edge.x || scene.edge.z) clearResourceHover();
+  const rect = canvas.getBoundingClientRect();
+  scene.edge = active ? edgePan({
+    clientX: event.clientX - rect.left, clientY: event.clientY - rect.top,
+    pointerType: event.pointerType, buttons: event.buttons,
+  }, rect.width, rect.height) : { x: 0, z: 0 };
 });
 window.addEventListener('pointerdown', stopEdgePan);
 window.addEventListener('pointerout', event => { if (!event.relatedTarget) stopEdgePan(); });

@@ -106,7 +106,7 @@ export function createGame(slots, seed = 16427, options = {}) {
   const camps = map ? map.islands.map(island => ({ x: island.x, z: island.z - 10 })) : [{ x: 30, z: 39 }, { x: 66, z: 39 }, { x: 48, z: 73 }];
   for (const [index, point] of camps.entries()) {
     const fantasy = map?.kind === 'fantasy';
-    const count = fantasy ? 2 : 3;
+    const count = fantasy ? 4 : 3;
     for (let j = 0; j < count; j++) {
       const at = { x: point.x + (j - (count - 1) / 2) * 2, z: point.z };
       spawnUnit(s, -1, fantasy ? 'campguard' : 'prowler', at, { home: { ...at }, ...(fantasy ? { camp: index } : {}) });

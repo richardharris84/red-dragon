@@ -127,6 +127,43 @@ function architecture(group, radius, kind, color) {
   box(group, [radius * 1.9, 0.12, 0.2], [0, 3.08, radius * 0.86], color);
 }
 
+function heartlandsCottage(x, roofColor) {
+  const house = new THREE.Group();
+  house.name = 'heartlands-cottage';
+  house.position.set(x, 0, -2);
+  box(house, [3.4, 2.4, 2.8], [0, 1.2, 0], '#f3dfb2');
+  const roof = cone(house, 2.65, 1.75, [0, 3.25, 0], roofColor, 4);
+  roof.rotation.y = Math.PI / 4;
+  box(house, [0.7, 1.35, 0.12], [0, 0.68, 1.45], '#805543');
+  box(house, [1.05, 0.16, 0.55], [0, 0.08, 1.65], '#b6a58c');
+  box(house, [3.4, 0.12, 0.12], [0, 2.25, 1.46], '#805543');
+  for (const side of [-1, 1]) {
+    box(house, [0.55, 0.55, 0.12], [side * 1.05, 1.45, 1.45], '#ffe493',
+      { emissive: '#e89740', emissiveIntensity: 0.3 });
+    box(house, [0.7, 0.12, 0.2], [side * 1.05, 1.1, 1.5], '#805543');
+    box(house, [0.12, 2.4, 0.12], [side * 1.62, 1.2, 1.45], '#805543');
+  }
+  box(house, [0.45, 1.1, 0.45], [-0.8, 3.3, -0.5], '#9b7a66');
+  batchStaticMeshes(house, `heartlands-cottage:${roofColor}`);
+  return house;
+}
+
+function heartlandsSettlement(group) {
+  group.add(heartlandsCottage(-7, '#c66878'), heartlandsCottage(7, '#688fc5'));
+  for (const [x, color] of [[-8.6, '#ffd57b'], [8.6, '#d7b6f3']]) {
+    box(group, [0.1, 2.6, 0.1], [x, 1.3, 0], '#805543');
+    box(group, [0.65, 0.45, 0.06], [x + 0.32, 2.25, 0], color);
+  }
+  const flowers = [
+    [-8, 5, '#f4b7ce'], [-9, 6, '#ffd57b'], [-7.4, 6.4, '#d7b6f3'],
+    [8, 5, '#d7b6f3'], [9, 6, '#f4b7ce'], [7.4, 6.4, '#ffd57b'],
+  ];
+  for (const [x, z, color] of flowers) {
+    box(group, [0.07, 0.45, 0.07], [x, 0.23, z], '#689b53');
+    sphere(group, 0.2, [x, 0.49, z], color);
+  }
+}
+
 function dragon(group, elder) {
   const red = elder ? '#922d29' : '#bf4636', scale = elder ? 1.35 : 1;
   const body = new THREE.Group(); group.add(body); body.scale.setScalar(scale);
@@ -202,7 +239,9 @@ function makeEntity(e, onError, species = null, localArt = null) {
       }
     } else if (['SM_Tree_A_Full', 'SM_Tree_B_Full', 'SM_Tree_C_Full'].some(name => localArt?.props[name])) {
       const trees = ['SM_Tree_A_Full', 'SM_Tree_B_Full', 'SM_Tree_C_Full'].filter(name => localArt?.props[name]);
-      attachLocalProp(group, localArt.props[trees[e.id % trees.length]], { height: 5.2, rotation: e.id % 8 * Math.PI / 4 });
+      attachLocalProp(group, localArt.props[trees[e.id % trees.length]], {
+        height: 4.7 + e.id % 5 * 0.3, rotation: e.id % 8 * Math.PI / 4, foliage: Math.floor(e.id / trees.length),
+      });
     } else {
       box(group, [0.45, 2.5, 0.45], [0, 1.2, 0], '#655140');
       if (e.id % 3) {
@@ -484,6 +523,7 @@ export class Battlefield {
       }
       const flame = cone(fire, 0.5, 0.85, [0, 0.65, 0], '#ffb650', 6);
       flame.material = material('#ffb650', { emissive: '#ef601f', emissiveIntensity: 0.5 });
+      heartlandsSettlement(fire);
       batchStaticMeshes(fire, 'heartlands-campfire');
       if (this.localArt) attachLocalCamp(fire, this.localArt);
       fire.visible = false; root.add(fire); this.campDecorations.push(fire);
@@ -849,7 +889,7 @@ export class Battlefield {
     if (this.keys.has('ArrowRight') || this.keys.has('d')) this.target.x += speed;
     if (this.keys.has('ArrowUp') || this.keys.has('w')) this.target.z -= speed;
     if (this.keys.has('ArrowDown') || this.keys.has('s')) this.target.z += speed;
-    if (this.view) { this.target.x += this.edge.x * speed * 2.4; this.target.z += this.edge.z * speed * 2.4; }
+    if (this.view) { this.target.x += this.edge.x * speed * 3.4; this.target.z += this.edge.z * speed * 3.4; }
     this.target.x = THREE.MathUtils.clamp(this.target.x, 2, (this.map?.width || SIZE) - 2);
     this.target.z = THREE.MathUtils.clamp(this.target.z, 2, (this.map?.height || SIZE) - 2);
     this.updateCamera();
