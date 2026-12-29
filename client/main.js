@@ -676,6 +676,7 @@ canvas.addEventListener('wheel', event => {
 }, { passive: false });
 canvas.addEventListener('pointerdown', event => {
   if (!view) return;
+  if (event.button === 1) event.preventDefault();
   input.down(event, mode?.action);
   canvas.setPointerCapture(event.pointerId);
 });
@@ -762,8 +763,7 @@ window.addEventListener('pointermove', event => {
   const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('button, input, select, textarea, a'));
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left, y = Math.max(0, event.clientY - rect.top);
-  const outerEdge = x < 24 || x >= rect.width - 24 || y < 24 || y >= rect.height - 24;
-  scene.edge = active && event.clientY >= 0 && (hoveredResource === null || outerEdge) ? edgePan({
+  scene.edge = active && event.clientY >= 0 ? edgePan({
     clientX: x, clientY: y,
     pointerType: event.pointerType, buttons: event.buttons,
   }, rect.width, rect.height) : { x: 0, z: 0 };

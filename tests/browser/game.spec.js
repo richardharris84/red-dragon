@@ -126,6 +126,66 @@ test('production progress, battlefield edge panning and match exit work together
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(() => page.evaluate(() => {
+      const hud = document.querySelector('#hud').getBoundingClientRect();
+      const minimap = document.querySelector('#minimap').getBoundingClientRect();
+      const world = document.querySelector('#world').getBoundingClientRect();
+      return {
+        height: hud.height, mapWidth: minimap.width, mapHeight: minimap.height,
+        mapFits: minimap.left >= hud.left && minimap.right <= hud.right && minimap.top >= hud.top && minimap.bottom <= hud.bottom,
+        worldMeetsPanel: Math.abs(world.bottom - hud.top) < 1,
+      };
+    })).toEqual({ height: 190, mapWidth: 150, mapHeight: 150, mapFits: true, worldMeetsPanel: true });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const initialCamera = await page.evaluate(() => {
+    const camera = window.redDragon.presentation().camera;
+    return { x: camera[0], z: camera[2] - camera[1] / 1.15 * 0.9 };
+  });
+  const mapSize = await page.evaluate(() => ({ width: window.redDragon.state.map.width, height: window.redDragon.state.map.height }));
+  const minimap = page.locator('#minimap');
+  const moveCamera = async (x, z) => {
+    const box = await minimap.boundingBox();
+    await minimap.click({ position: { x: Math.max(2, Math.min(box.width - 2, x / mapSize.width * box.width)), y: Math.max(2, Math.min(box.height - 2, z / mapSize.height * box.height)) } });
+    await page.waitForTimeout(300);
+  };
+  const resourceLocation = await page.evaluate(() => {
+    const { state } = window.redDragon;
+    const worker = state.entities.find(e => e.owner === state.you && e.kind === 'worker');
+    const resource = state.entities.filter(e => e.type === 'resource' && e.kind === 'gold' && !e.remembered)
+      .sort((a, b) => Math.hypot(a.x - worker.x, a.z - worker.z) - Math.hypot(b.x - worker.x, b.z - worker.z))[0];
+    return { x: resource.x, z: resource.z };
+  });
+  let resourceEdge = null;
+  for (const offset of [-15, 15, -25, 25, -35, 35, -45, 45]) {
+    await moveCamera(resourceLocation.x + offset, resourceLocation.z);
+    resourceEdge = await page.evaluate(() => {
+      const { state, screenPoint, presentation } = window.redDragon;
+      const canvas = document.querySelector('#world canvas'), rect = canvas.getBoundingClientRect();
+      const zone = Math.min(180, rect.width * 0.22, rect.height * 0.22);
+      const cameraX = presentation().camera[0];
+      for (const resource of state.entities.filter(e => e.type === 'resource' && !e.remembered)) {
+        const point = screenPoint(resource.id);
+        const x = point.x - rect.left, y = point.y - rect.top;
+        const direction = x > 24 && x < zone - 5 && cameraX > 15 ? -1 :
+          x < rect.width - 24 && x > rect.width - zone + 5 && cameraX < state.map.width - 15 ? 1 : 0;
+        if (!point.visible || !direction || y < 24 || y > rect.height - 24 ||
+          document.elementFromPoint(point.x, point.y) !== canvas) continue;
+        canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: point.x, clientY: point.y }));
+        if (!document.querySelector('#resource-info').hidden) return { direction, cameraX };
+      }
+      return null;
+    });
+    if (resourceEdge) break;
+  }
+  expect(resourceEdge, 'A visible resource should be available in the edge-scroll zone').not.toBeNull();
+  await expect.poll(async () => {
+    const cameraX = await page.evaluate(() => window.redDragon.presentation().camera[0]);
+    return (cameraX - resourceEdge.cameraX) * resourceEdge.direction;
+  }).toBeGreaterThan(1);
+  await moveCamera(initialCamera.x, initialCamera.z);
   const keep = await page.evaluate(() => {
     const { state, screenPoint } = window.redDragon;
     return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'keep').id);
@@ -152,6 +212,14 @@ test('production progress, battlefield edge panning and match exit work together
 
   const canvas = await page.locator('#world canvas').boundingBox();
   const center = { x: canvas.x + canvas.width / 2, y: canvas.y + canvas.height / 2 };
+  const beforeDrag = await page.evaluate(() => window.redDragon.presentation().camera[0]);
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(center.x + 80, center.y, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  await expect.poll(() => page.evaluate(() => window.redDragon.presentation().camera[0])).toBeLessThan(beforeDrag - 1);
+  await expect(page.locator('#selection-summary h3')).toContainText('Ashwarden');
+  await page.locator('#desktop-controls [data-quick="hero"]').click();
   const point = () => page.evaluate(() => {
     const { state, screenPoint } = window.redDragon;
     return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'keep').id);
@@ -173,6 +241,16 @@ test('production progress, battlefield edge panning and match exit work together
   const stopped = await page.evaluate(() => window.redDragon.presentation().camera);
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => window.redDragon.presentation().camera)).toEqual(stopped);
+  await moveCamera(mapSize.width / 2, mapSize.height / 2);
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.wheel(0, -1000);
+  const zone = Math.min(180, canvas.width * 0.22, canvas.height * 0.22);
+  const start = await page.evaluate(() => ({ x: window.redDragon.presentation().camera[0], time: performance.now() }));
+  await page.mouse.move(canvas.x + zone / 2, center.y);
+  await page.waitForTimeout(1000);
+  const finish = await page.evaluate(() => ({ x: window.redDragon.presentation().camera[0], time: performance.now() }));
+  await page.mouse.move(center.x, center.y);
+  expect((start.x - finish.x) / ((finish.time - start.time) / 1000)).toBeGreaterThan(36.5);
   await page.locator('#menu-button').click();
   page.once('dialog', dialog => dialog.dismiss());
   await page.locator('#abandon-button').click();
