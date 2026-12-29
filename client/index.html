@@ -79,6 +79,7 @@
     <div class="top-actions">
       <span id="connection"><i></i> Disconnected</span>
       <select id="quality" aria-label="Graphics quality"><option value="medium">Medium graphics</option><option value="low">Low graphics</option></select>
+      <button id="story-button" class="quiet" type="button">Story</button>
       <button id="help-button" class="quiet">How to play</button>
       <button id="menu-button" class="quiet">Menu</button>
     </div>
@@ -196,7 +197,8 @@
   <section id="outcome" class="outcome-screen" aria-labelledby="outcome-title" hidden>
     <div><p class="eyebrow">THE CHRONICLES OF EMBER</p><h2 id="outcome-title"></h2><p id="outcome-description"></p>
       <button id="review-battle" class="primary">Review the battlefield</button>
-      <p class="muted">Use Menu to manage this saved match.</p></div>
+      <button id="outcome-exit" type="button">Exit match</button>
+      <p class="muted">Review the battlefield or exit the match.</p></div>
   </section>
   <aside id="resource-info" aria-label="Resource information" hidden></aside>
   <aside id="beginner-tip" aria-label="Beginner tip" hidden>
@@ -227,6 +229,13 @@
     <div class="command-panel"><div class="panel-label">ORDERS <span id="supply-caption"></span></div><nav id="worker-order-tabs" aria-label="Peasant orders" hidden><button type="button" data-worker-orders="move" aria-pressed="true">Move</button><button type="button" data-worker-orders="build" aria-pressed="false">Build</button></nav><div id="commands"></div></div>
   </section>
   <div id="toast" role="status" hidden></div>
+  <dialog id="story-dialog" aria-label="Red Dragon Isles story">
+    <button id="close-story" class="quiet" type="button" autofocus>Close story</button>
+    <div id="story-content"></div>
+    <p id="story-error" role="alert" hidden>The story could not be displayed here. Please use the separate story page.</p>
+    <p><a href="./story/">Open the separate story page</a></p>
+    <form method="dialog"><button class="primary">Return to the island</button></form>
+  </dialog>
   <dialog id="help">
     <div class="eyebrow">THE WAYFARER'S FIELD GUIDE</div><h2>Make the island yours</h2>
     <p><b>Begin:</b> Select workers and right-click a visible gold deposit or tree. Hover or select a resource to see its type and remaining amount. Assigned resources are highlighted; the resource panel shows your selected workers' gathering orders and carried gold or lumber. Resources are credited when carried back to your Hearthhold.</p>

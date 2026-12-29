@@ -1,4 +1,5 @@
 import './style.css';
+import storyDocument from './story/index.html?raw';
 import { Battlefield, OPENING_DURATION_MS } from './scene.js';
 import { Connection } from './network.js';
 import { PointerInput, attackMoveOrder, edgePan } from './input.js';
@@ -469,12 +470,22 @@ function abandon() {
 }
 $('top-abandon-lobby').addEventListener('click', abandon);
 $('abandon-button').addEventListener('click', () => { abandon(); $('menu').close(); });
+$('outcome-exit').addEventListener('click', abandon);
 $('resign-button').addEventListener('click', () => {
   if (confirm('Resign and eliminate your forces from this match?')) connection.send({ type: 'resign' });
   $('menu').close();
 });
 $('help-button').addEventListener('click', () => $('help').showModal());
 $('close-help').addEventListener('click', () => $('help').close());
+$('story-button').addEventListener('click', () => {
+  if (!$('story-content').firstElementChild) {
+    const article = new DOMParser().parseFromString(storyDocument, 'text/html').querySelector('article');
+    if (article) $('story-content').append(document.importNode(article, true));
+    else $('story-error').hidden = false;
+  }
+  $('story-dialog').showModal();
+});
+$('close-story').addEventListener('click', () => $('story-dialog').close());
 $('menu-button').addEventListener('click', () => { $('menu-room').textContent = room ? `${room.roomName || 'War room'} · ${room.slots[room.you].name}` : 'No active room'; $('menu').showModal(); });
 $('close-menu').addEventListener('click', () => $('menu').close());
 $('review-battle').addEventListener('click', () => {

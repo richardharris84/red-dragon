@@ -68,9 +68,12 @@ button[aria-pressed="true"] { border-color: var(--gold); background: #576454; co
 #opening { position: fixed; inset: var(--header) 0 0; z-index: 4; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 24px max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); background: linear-gradient(0deg, #09191fbb, transparent 40%); pointer-events: none; }
 #opening p { margin: 4px 0; text-shadow: 0 2px 6px #000; }
 #skip-opening { pointer-events: auto; min-height: 44px; }
-#chat { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 6; width: min(320px, calc(100vw - 24px)); }
+#chat { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 6; width: min(320px, calc(100vw - 24px)); pointer-events: none; }
 #chat-toggle { display: block; margin-left: auto; min-height: 44px; }
+#chat-toggle, #chat-panel { pointer-events: auto; }
 #chat-panel { padding: 12px; }
+body.in-match:not(.show-outcome) #chat { bottom: calc(var(--battle-panel) + env(safe-area-inset-bottom) + 12px); }
+body.in-match #chat-panel { max-height: max(44px, calc(100dvh - var(--header) - var(--battle-panel) - env(safe-area-inset-bottom) - 76px)); overflow-y: auto; }
 #lobby .lobby-actions { position: relative; display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 #lobby .lobby-actions > button, #lobby #chat-toggle { min-height: 44px; padding: 8px 10px; font-size: 12px; }
 #lobby #chat { position: static; width: auto; }
@@ -86,6 +89,11 @@ button[aria-pressed="true"] { border-color: var(--gold); background: #576454; co
 .story-intro p { margin: 0; color: #c5d3c9; font-size: 12px; }
 .story-intro a { display: inline-flex; align-items: center; min-height: 44px; color: var(--gold); font-size: 12px; }
 .story-intro a:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+#story-dialog article { font-family: Georgia, serif; }
+#story-dialog article h1 { font-size: clamp(30px, 5vw, 48px); color: #f4e4c4; }
+#story-dialog article h2 { margin-top: 30px; color: #f4e4c4; }
+#story-dialog article p { font-size: 16px; line-height: 1.8; }
+#story-dialog a { color: var(--gold); }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) {
   #setup-toggle { display: block; flex-shrink: 0; min-height: 44px; font-size: 11px; }
   #welcome.setup-collapsed .setup { width: auto; margin: 0 0 auto auto; }
@@ -122,6 +130,7 @@ body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
 .touch-layout .top-actions select { display: none; }
 .touch-layout #resources { gap: 8px; font-size: 11px; white-space: nowrap; }
 .touch-layout #resources small { font-size: 8px; display: block; padding: 0; }
+.touch-layout.in-match #chat-panel { max-height: max(44px, calc(100dvh - var(--header) - var(--touch-bar-offset) - var(--battle-panel) - env(safe-area-inset-bottom) - 76px)); }
 .touch-layout #world { top: var(--header); }
 .touch-layout.in-match #world { bottom: calc(var(--battle-panel) + env(safe-area-inset-bottom)); }
 .touch-layout .overlay { top: var(--header); padding: 16px max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)); justify-content: flex-start; }
@@ -179,6 +188,8 @@ body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
   .touch-layout #battle-banner { left: calc((100% - var(--side-panel)) / 2); max-width: calc(100% - var(--side-panel) - 25px); }
   .touch-layout #order-mode { left: calc((100% - var(--side-panel)) / 2); max-width: calc(100% - var(--side-panel) - 25px); }
   .touch-layout #toast { bottom: 75px; max-width: calc(100% - var(--side-panel) - 25px); left: calc((100% - var(--side-panel)) / 2); }
+  body.touch-layout.in-match:not(.show-outcome) #chat { right: calc(var(--side-panel) + env(safe-area-inset-right) + 12px); bottom: max(12px, env(safe-area-inset-bottom)); }
+  .touch-layout.in-match #chat-panel { max-height: max(44px, calc(100dvh - var(--header) - var(--touch-bar-offset) - env(safe-area-inset-bottom) - 76px)); }
 }
 .room-choice{display:block;width:100%;margin:7px 0;text-align:left}.room-choice strong,.room-choice small{display:block}.room-choice small{margin-top:4px;color:#a6bbb4}.room-choice[aria-pressed="true"]{border-color:var(--gold);background:#8c6b3c55}#room-list{max-height:160px;overflow:auto;margin:8px 0}.island-slot{min-width:0}.island-slot>h3{font-size:15px;margin:0 0 8px}.island-slot details{margin-top:10px}.island-slot summary{cursor:pointer;color:#d4bf93;font-size:12px}.island-slot details .slot{margin-top:8px}
 #lobby{align-items:flex-start}#lobby .lobby-panel{margin:auto}
