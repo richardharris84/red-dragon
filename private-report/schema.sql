@@ -1,6 +1,13 @@
+CREATE TABLE report_retention (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  cutoff_ms INTEGER NOT NULL CHECK (typeof(cutoff_ms) = 'integer' AND cutoff_ms >= 0)
+);
+INSERT INTO report_retention (singleton, cutoff_ms) VALUES (1, 0);
+
 CREATE TABLE report_events (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 128),
-  occurred_at_ms INTEGER NOT NULL CHECK (occurred_at_ms >= 0),
+  schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1),
+  occurred_at_ms INTEGER NOT NULL CHECK (typeof(occurred_at_ms) = 'integer' AND occurred_at_ms >= 0),
   event_type TEXT NOT NULL CHECK (event_type IN (
     'visit', 'room_created', 'room_joined', 'room_exited', 'disconnected',
     'match_started', 'match_ended'

@@ -17,7 +17,11 @@ is missing or does not match. It ignores client-supplied identity headers.
 The SQL schema permits only the listed fields, with no free-form event payload.
 There is deliberately no deployment configuration, ingest endpoint, logging
 pipeline, production database or browser instrumentation in this prototype.
-Tests create an in-memory database with synthetic records.
+Tests create an in-memory database with synthetic records. An isolated storage
+function validates a versioned, bounded event, rejects unknown fields, and
+deduplicates unchanged event IDs. It is not connected to any request handler
+or game service and does not verify the provenance or validity of an IP
+address. It is suitable only for synthetic tests.
 
 Before any real data is collected or this report is deployed, the operator
 must obtain legal review and decide the lawful basis and any required consent
@@ -28,12 +32,17 @@ failures from blocking gameplay, and address deletion requests and retention
 of queues, logs and other copies. Do not collect chat, passwords or reconnect
 credentials. This prototype alone does not fulfill these requirements.
 
-The read path excludes records older than 90 days, and the cleanup handler
-deletes them from the live table when invoked. There is no scheduled trigger
-in this prototype. Cleanup failures, delayed scheduling, database restoration,
-copies, backups and D1 Time Travel require an operational plan and monitoring.
+The read path excludes records older than 90 days. The cleanup handler atomically
+advances a monotonic retention watermark and deletes older rows when invoked;
+the isolated storage function rejects events older than that watermark. There
+is no scheduled trigger in this prototype. Cleanup failures, delayed scheduling,
+database restoration, copies, backups and D1 Time Travel require an operational
+plan and monitoring.
 The owner accepted 90 days in the live report plus the provider backup window;
 this is not a guarantee of deletion from backups at day 90.
+The retention watermark must never be recreated or moved backward. Any future
+restore procedure must reconcile it with an independently preserved highest
+committed watermark and remove expired rows before allowing access or writes.
 
 Any future deployment must configure and verify an owner-only Cloudflare
 Access application across all Worker routes, domains and previews, bind an

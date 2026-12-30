@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../private-report/index.js';
+import { storeSyntheticEvent } from '../private-report/events.js';
 
 const now = Date.parse('2026-12-30T12:00:00Z');
 const day = 24 * 60 * 60 * 1000;
@@ -18,11 +19,23 @@ function database() {
       return {
         bind(...args) {
           return {
+            sql, args,
             async all() { return { success: true, results: sqlite.prepare(sql).all(...args) }; },
-            async run() { sqlite.prepare(sql).run(...args); return { success: true }; },
+            async run() {
+              const result = sqlite.prepare(sql).run(...args);
+              return { success: true, meta: { changes: result.changes } };
+            },
           };
         },
       };
+    },
+    async batch(statements) {
+      return sqlite.transaction(() => statements.map(statement => {
+        const prepared = sqlite.prepare(statement.sql);
+        if (prepared.reader) return { success: true, results: prepared.all(...statement.args) };
+        const result = prepared.run(...statement.args);
+        return { success: true, meta: { changes: result.changes } };
+      }))();
     },
   };
 }
@@ -137,6 +150,67 @@ describe('private report prototype', () => {
       db.sqlite.exec("CREATE TRIGGER reject_cleanup BEFORE DELETE ON report_events BEGIN SELECT RAISE(FAIL, 'cleanup failed'); END");
       vi.setSystemTime(now + 1);
       await expect(worker.scheduled({}, env(db))).rejects.toThrow('cleanup failed');
+      expect(db.sqlite.prepare('SELECT cutoff_ms FROM report_retention').get().cutoff_ms).toBe(now - 90 * day);
+    } finally { db.sqlite.close(); }
+  });
+
+  it('stores bounded synthetic events and deduplicates unchanged retries', async () => {
+    const db = database();
+    try {
+      const event = {
+        id: '00000000-0000-4000-8000-000000000001', schema_version: 1,
+        occurred_at_ms: now - day, event_type: 'match_ended', room_id: 'ROOM',
+        match_id: 'MATCH', commander: 'Synthetic commander', units_completed: 20,
+      };
+      expect(await storeSyntheticEvent(db, event, now)).toBe('stored');
+      expect(await storeSyntheticEvent(db, event, now)).toBe('duplicate');
+      await expect(storeSyntheticEvent(db, { ...event, units_completed: 21 }, now)).rejects.toThrow('conflicts');
+      expect(db.sqlite.prepare('SELECT units_completed FROM report_events').get().units_completed).toBe(20);
+    } finally { db.sqlite.close(); }
+  });
+
+  it('rejects unknown, invalid, expired or future event data without storing it', async () => {
+    const db = database();
+    try {
+      const event = {
+        id: '00000000-0000-4000-8000-000000000001', schema_version: 1,
+        occurred_at_ms: now, event_type: 'match_ended', room_id: 'ROOM', match_id: 'MATCH',
+      };
+      for (const change of [
+        { chat: 'not allowed' }, { schema_version: 2 }, { event_type: 'unknown' },
+        { room_id: null }, { match_id: null }, { commander: 'x'.repeat(101) },
+        { ip: '\n' }, { units_completed: -1 }, { player_count: 1001 },
+        { occurred_at_ms: now + 1 }, { occurred_at_ms: now - 90 * day - 1 },
+        { id: 'not-a-uuid' },
+      ]) await expect(storeSyntheticEvent(db, { ...event, ...change }, now)).rejects.toThrow();
+      expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+    } finally { db.sqlite.close(); }
+  });
+
+  it('rejects late retries below a monotonic retention watermark and missing watermarks', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const db = database();
+    try {
+      const event = {
+        id: '00000000-0000-4000-8000-000000000001', schema_version: 1,
+        occurred_at_ms: now - 90 * day, event_type: 'visit', visit_id: 'synthetic-visit',
+      };
+      await worker.scheduled({}, env(db));
+      vi.setSystemTime(now + day);
+      await worker.scheduled({}, env(db));
+      vi.setSystemTime(now);
+      await worker.scheduled({}, env(db));
+      expect(db.sqlite.prepare('SELECT cutoff_ms FROM report_retention').get().cutoff_ms).toBe(now - 89 * day);
+      await expect(storeSyntheticEvent(db, event, now)).rejects.toThrow('watermark');
+      const recent = { ...event, occurred_at_ms: now };
+      await storeSyntheticEvent(db, recent, now);
+      db.sqlite.prepare('UPDATE report_retention SET cutoff_ms = ?').run(now + 1);
+      await expect(storeSyntheticEvent(db, recent, now)).rejects.toThrow('watermark');
+      expect(await (await worker.fetch(request(), env(db), context())).text()).toContain('Showing 0 event(s)');
+      db.sqlite.prepare('DELETE FROM report_retention').run();
+      await expect(storeSyntheticEvent(db, recent, now)).rejects.toThrow('watermark');
+      await expect(worker.scheduled({}, env(db))).rejects.toThrow('watermark');
+      await expect(worker.fetch(request(), env(db), context())).rejects.toThrow('watermark');
     } finally { db.sqlite.close(); }
   });
 });

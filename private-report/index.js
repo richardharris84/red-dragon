@@ -1,4 +1,4 @@
-const RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+import { RETENTION_MS } from './retention.js';
 const WINDOWS = { '24h': 24, '72h': 72, '7d': 168, '30d': 720 };
 const PAGE_SIZE = 100;
 const FIELDS = [
@@ -102,7 +102,10 @@ export default {
     const filters = parseFilters(form);
     if (!filters) return response('Invalid filters', 400, 'text/plain; charset=utf-8');
     const now = Date.now();
-    const conditions = ['occurred_at_ms >= ?', 'occurred_at_ms <= ?'];
+    const conditions = [
+      'occurred_at_ms >= ?', 'occurred_at_ms <= ?',
+      'occurred_at_ms >= (SELECT cutoff_ms FROM report_retention WHERE singleton = 1)',
+    ];
     const args = [Math.max(now - WINDOWS[filters.window] * 60 * 60 * 1000, now - RETENTION_MS), now];
     if (filters.ip) { conditions.push('ip = ?'); args.push(filters.ip); }
     if (filters.room) { conditions.push('room_id = ?'); args.push(filters.room); }
@@ -110,19 +113,28 @@ export default {
       conditions.push('(occurred_at_ms < ? OR (occurred_at_ms = ? AND id < ?))');
       args.push(Number(filters.beforeTime), Number(filters.beforeTime), filters.beforeId);
     }
-    const result = await env.PRIVATE_REPORT_DB.prepare(
-      `SELECT id, ${FIELDS.join(', ')} FROM report_events WHERE ${conditions.join(' AND ')}
-       ORDER BY occurred_at_ms DESC, id DESC LIMIT ?`
-    ).bind(...args, PAGE_SIZE + 1).all();
-    if (!result.success || !Array.isArray(result.results)) throw new Error('Private report query failed');
-    const rows = result.results.slice(0, PAGE_SIZE);
-    return response(page(filters, rows, result.results.length > PAGE_SIZE));
+    const db = env.PRIVATE_REPORT_DB;
+    const result = await db.batch([
+      db.prepare('SELECT cutoff_ms FROM report_retention WHERE singleton = 1').bind(),
+      db.prepare(`SELECT id, ${FIELDS.join(', ')} FROM report_events WHERE ${conditions.join(' AND ')}
+        ORDER BY occurred_at_ms DESC, id DESC LIMIT ?`).bind(...args, PAGE_SIZE + 1),
+    ]);
+    if (result.length !== 2 || !result.every(item => item.success) ||
+        !Array.isArray(result[0].results) || result[0].results.length !== 1 ||
+        !Number.isSafeInteger(result[0].results[0].cutoff_ms) || result[0].results[0].cutoff_ms < 0 ||
+        !Array.isArray(result[1].results)) throw new Error('Private report query failed or retention watermark is missing');
+    const rows = result[1].results.slice(0, PAGE_SIZE);
+    return response(page(filters, rows, result[1].results.length > PAGE_SIZE));
   },
 
   async scheduled(_event, env) {
-    const result = await env.PRIVATE_REPORT_DB.prepare(
-      'DELETE FROM report_events WHERE occurred_at_ms < ?'
-    ).bind(Date.now() - RETENTION_MS).run();
-    if (!result.success) throw new Error('Private report retention cleanup failed');
+    const db = env.PRIVATE_REPORT_DB;
+    const cutoff = Math.max(0, Date.now() - RETENTION_MS);
+    const results = await db.batch([
+      db.prepare('UPDATE report_retention SET cutoff_ms = MAX(cutoff_ms, ?) WHERE singleton = 1').bind(cutoff),
+      db.prepare('DELETE FROM report_events WHERE occurred_at_ms < (SELECT cutoff_ms FROM report_retention WHERE singleton = 1)').bind(),
+    ]);
+    if (results.length !== 2 || !results.every(result => result.success) || results[0].meta?.changes !== 1)
+      throw new Error('Private report retention cleanup failed or retention watermark is missing');
   },
 };
