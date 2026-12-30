@@ -4,6 +4,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const SECRET = /^[0-9a-f]{64}$/;
 const VERSION = /^[a-z0-9._-]{1,100}$/i;
 
+class AnalyticsRequestError extends Error {
+  constructor(status) {
+    super(`Analytics request failed (HTTP ${status}).`);
+    this.status = status;
+  }
+}
+
 function validCredential(value) {
   return value && typeof value === 'object' && !Array.isArray(value) &&
     UUID.test(value.subject_id) && SECRET.test(value.secret) && SECRET.test(value.game_secret) && SECRET.test(value.proof) &&
@@ -62,7 +69,7 @@ export class PrivateAnalytics {
       ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
     });
-    if (!response.ok) throw new Error(`Analytics request failed (HTTP ${response.status}).`);
+    if (!response.ok) throw new AnalyticsRequestError(response.status);
     return response;
   }
 
@@ -171,7 +178,25 @@ export class PrivateAnalytics {
           event_id: this.visitEvent, policy_version: this.policy.version }
         : { ...credential, decision: choice, event_id: this.preference.registrationEvent };
       if (this.storage.getItem(OPT_OUT_KEY) === '1') { this.publish('off'); return; }
-      await this.request(this.preference.registered ? '/visit' : '/register', body);
+      if (this.preference.registered) await this.request('/visit', body);
+      else {
+        try { await this.request('/register', body); }
+        catch (error) {
+          if (!(error instanceof AnalyticsRequestError) || error.status !== 403) throw error;
+          if (generation !== this.generation) return;
+          if (this.storage.getItem(OPT_OUT_KEY) === '1') { this.publish('off'); return; }
+          try {
+            await this.request('/visit', {
+              subject_id: credential.subject_id, secret: credential.secret, decision: choice,
+              event_id: this.preference.registrationEvent, policy_version: this.policy.version,
+            });
+          } catch (recoveryError) {
+            if (recoveryError instanceof AnalyticsRequestError && recoveryError.status === 403)
+              throw new Error('Registration could not be recovered. Stop analytics and delete linked data before trying again.');
+            throw recoveryError;
+          }
+        }
+      }
       if (generation !== this.generation) return;
       this.preference.registered = true;
       this.save();

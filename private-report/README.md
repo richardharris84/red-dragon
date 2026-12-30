@@ -52,17 +52,20 @@ Cloudflare rate limiter is approximate and per-location; it is not a strict
 account-wide quota or a replacement for WAF and cost controls.
 
 The experimental browser client uses a separate game credential so the game
-server does not receive the deletion secret. Game event delivery is not
-implemented. In particular, do not connect it until previously issued game
-credentials and in-flight requests are blocked when a visitor moves from an
-opt-out region to an opt-in region without an affirmative choice. Browser-tab
-synchronization alone cannot enforce this at the collector. Any eventual
-integration must send credentials only to a verified trusted game server.
+server does not receive the deletion secret. As a temporary fail-closed
+measure, the collector accepts game events only after an affirmative choice
+for the current policy, even in opt-out regions. This does not yet implement
+the requested default game reporting outside opt-in regions. Game event
+delivery is not implemented. Do not connect it until regional changes,
+previously issued credentials, cross-tab races and in-flight requests have
+been addressed and verified. Browser-tab synchronization alone cannot enforce
+these requirements at the collector. Any eventual integration must send
+credentials only to a verified trusted game server.
 
 Before any real data is collected or this report is deployed, complete the
 website consent and withdrawal controls, game integration, delivery and
-deletion of queued events, an approved notice including the contact, privacy review of the
-actual implementation, provider/account verification, monitoring, and
+deletion of queued events, an approved notice including the contact, privacy
+review of the actual implementation, provider/account verification, monitoring, and
 operational retention of logs and all other copies. Keep analytics failures
 from blocking gameplay. Do not collect chat, passwords or reconnect
 credentials. This implementation alone does not fulfill those requirements.

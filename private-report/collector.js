@@ -141,20 +141,23 @@ async function storeEvent(db, record, subjectId, secretHash, now, registration, 
       SELECT ${COLUMNS.map(() => '?').join(', ')} FROM report_subjects, report_retention
       WHERE report_subjects.id = ? AND report_subjects.${hashColumn} = ? AND report_subjects.last_activity_ms >= ?
         AND (? IS NOT NULL OR report_subjects.policy_version = ?)
+        AND (? = 0 OR report_subjects.consent_basis = 'allow')
         AND report_retention.singleton = 1 AND ? >= report_retention.cutoff_ms
       ON CONFLICT(id) DO NOTHING`)
-      .bind(...COLUMNS.map(key => record[key]), subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion, record.occurred_at_ms),
+      .bind(...COLUMNS.map(key => record[key]), subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion,
+        isGame ? 1 : 0, record.occurred_at_ms),
     db.prepare(`SELECT ${COLUMNS.join(', ')} FROM report_events WHERE id = ?`).bind(record.id),
     db.prepare(`SELECT id FROM report_subjects WHERE id = ? AND ${hashColumn} = ? AND last_activity_ms >= ?
-      AND (? IS NOT NULL OR policy_version = ?)`)
-      .bind(subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion),
+      AND (? IS NOT NULL OR policy_version = ?) AND (? = 0 OR consent_basis = 'allow')`)
+      .bind(subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion, isGame ? 1 : 0),
     db.prepare('SELECT cutoff_ms FROM report_retention WHERE singleton = 1').bind(),
     db.prepare(`UPDATE report_subjects SET last_activity_ms = MAX(last_activity_ms, ?),
       consent_basis = COALESCE(?, consent_basis), policy_version = COALESCE(?, policy_version)
       WHERE id = ? AND ${hashColumn} = ? AND last_activity_ms >= ?
+        AND (? = 0 OR consent_basis = 'allow')
         AND EXISTS (SELECT 1 FROM report_events WHERE ${compared.map(key => `${key} IS ?`).join(' AND ')})`)
       .bind(now, consent?.decision ?? null, consent?.policyVersion ?? null, subjectId, secretHash, cutoff,
-        ...compared.map(key => record[key])),
+        isGame ? 1 : 0, ...compared.map(key => record[key])),
   );
   const results = await db.batch(statements);
   checkBatch(results, registration ? 6 : 5);

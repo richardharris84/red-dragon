@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PrivateAnalytics } from '../client/private-analytics.js';
 import collector from '../private-report/collector.js';
 
@@ -147,6 +147,84 @@ describe('private analytics browser choices', () => {
       await client.start();
       expect(client.state.status).toBe('active');
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+    } finally { h.sqlite.close(); }
+  });
+
+  it('recovers a lost registration response after the registration proof expires', async () => {
+    const h = harness();
+    let time = Date.now(), lost = true;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => time);
+    try {
+      const fetcher = async (url, options) => {
+        const response = await h.fetcher(url, options);
+        if (url.endsWith('/register') && lost) { lost = false; throw new Error('Connection lost'); }
+        return response;
+      };
+      const client = h.create({ fetcher });
+      await client.start(); await client.chooseAllow();
+      expect(client.state.status).toBe('error');
+      time += 10 * 60 * 1000;
+      await client.start();
+      expect(client.state.status).toBe('active');
+      expect(h.calls.slice(-2)).toEqual(['/register', '/visit']);
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+    } finally { clock.mockRestore(); h.sqlite.close(); }
+  });
+
+  it('does not create a visit when an expired registration was never stored', async () => {
+    const h = harness();
+    let time = Date.now(), lost = true;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => time);
+    try {
+      const fetcher = async (url, options) => {
+        if (url.endsWith('/register') && lost) { lost = false; throw new Error('Connection lost'); }
+        return h.fetcher(url, options);
+      };
+      const client = h.create({ fetcher });
+      await client.start(); await client.chooseAllow();
+      time += 10 * 60 * 1000;
+      await client.start();
+      expect(client.state.status).toBe('error');
+      expect(client.state.error).toContain('Stop analytics and delete linked data');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+      expect(JSON.parse(h.values.get(stateKey)).credential).not.toBeNull();
+    } finally { clock.mockRestore(); h.sqlite.close(); }
+  });
+
+  it('surfaces registration outages without attempting recovery', async () => {
+    const h = harness('US');
+    try {
+      const fetcher = async (url, options) => url.endsWith('/register')
+        ? new Response(null, { status: 503 }) : h.fetcher(url, options);
+      const client = h.create({ fetcher });
+      await client.start();
+      expect(client.state.status).toBe('error');
+      expect(client.state.error).toContain('503');
+      expect(h.calls).not.toContain('/visit');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('does not recover registration after another tab opts out', async () => {
+    const h = harness('US');
+    let resume, started;
+    const registering = new Promise(resolve => { started = resolve; });
+    try {
+      const fetcher = async (url, options) => {
+        if (url.endsWith('/register')) {
+          started();
+          await new Promise(resolve => { resume = resolve; });
+          return new Response(null, { status: 403 });
+        }
+        return h.fetcher(url, options);
+      };
+      const first = h.create({ fetcher }), second = h.create();
+      const loading = first.start();
+      await registering;
+      const withdrawal = second.chooseOff();
+      resume();
+      await Promise.all([loading, withdrawal]);
+      expect(h.calls).not.toContain('/visit');
+      expect(second.state.status).toBe('off');
     } finally { h.sqlite.close(); }
   });
 

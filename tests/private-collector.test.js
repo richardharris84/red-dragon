@@ -134,6 +134,29 @@ describe('private analytics collector', () => {
     } finally { db.sqlite.close(); }
   });
 
+  it('blocks default-basis game credentials until an affirmative choice is recorded', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const db = database();
+    try {
+      const settings = env(db), prepared = await prepare(settings);
+      expect((await collector.fetch(request('/register', { ...prepared, decision: 'default', event_id: uuid(20) }), settings)).status).toBe(204);
+      const game = { subject_id: prepared.subject_id, game_secret: prepared.game_secret, event: {
+        id: uuid(21), schema_version: 1, occurred_at_ms: now, event_type: 'room_created', room_id: 'ROOM',
+      } };
+      const auth = { authorization: `Bearer ${gameToken}` };
+      expect((await collector.fetch(request('/game', game, auth), settings)).status).toBe(403);
+      expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+      const visit = { subject_id: prepared.subject_id, secret: prepared.secret,
+        decision: 'allow', event_id: uuid(22), policy_version: 'v1' };
+      expect((await collector.fetch(request('/visit', visit, { country: 'DE' }), settings)).status).toBe(204);
+      expect((await collector.fetch(request('/game', game, auth), settings)).status).toBe(204);
+      expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(3);
+      expect((await collector.fetch(request('/visit', { ...visit, decision: 'default', event_id: uuid(23) }), settings)).status).toBe(204);
+      expect((await collector.fetch(request('/game', game, auth), settings)).status).toBe(403);
+      expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(4);
+    } finally { db.sqlite.close(); }
+  });
+
   it('blocks registration even if withdrawal arrives before an in-flight registration', async () => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const db = database();
