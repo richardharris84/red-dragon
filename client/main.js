@@ -45,18 +45,21 @@ if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
   const banner = $('private-analytics-banner'), settings = $('private-analytics-settings');
   settings.hidden = false;
   const renderAnalytics = state => {
+    const defaultNotice = 'In your region, private reporting of your IP address and visits is enabled by default. Game activity is not reported unless you allow it. Live records are kept for 90 days, with additional provider backups. You can stop reporting and delete linked data.';
+    const activeDefault = state.status === 'active' && !state.gameReporting;
     const messages = {
       disabled: 'Private analytics is unavailable.', loading: 'Checking analytics choices...',
       choice: 'Allow private reporting of your IP address, visits, war rooms and game activity? Live records are kept for 90 days, with additional provider backups. Declining does not affect gameplay.',
-      notice: 'Private reporting of your IP address, visits, war rooms and game activity is enabled by default for your region. Live records are kept for 90 days, with additional provider backups. You can stop it and delete linked data.',
-      active: 'Private analytics is enabled for this browser.',
+      notice: defaultNotice,
+      active: activeDefault ? 'Site visit reporting is on. Game reporting is off until you allow it.' : 'Private analytics is enabled for this browser.',
       stopping: 'Stopping analytics and deleting linked data...',
       off: 'Private analytics is off for this browser.',
       error: `Private analytics could not complete the request: ${state.error}`,
     };
     $('private-analytics-status').textContent = messages[state.status];
     $('private-analytics-retry').hidden = state.status !== 'error';
-    $('private-analytics-allow').hidden = state.status !== 'choice';
+    $('private-analytics-allow').hidden = !['choice', 'notice'].includes(state.status) && !activeDefault;
+    $('private-analytics-allow').textContent = state.status === 'choice' ? 'Allow' : 'Allow game reporting';
     $('private-analytics-decline').textContent = state.status === 'choice' ? 'Decline' : 'Stop and delete linked data';
     $('private-analytics-dismiss').hidden = state.status === 'choice';
     for (const id of ['private-analytics-banner-notice', 'private-analytics-settings-notice']) {
@@ -64,7 +67,7 @@ if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
       if (state.policy) $(id).href = state.policy.noticeUrl;
     }
     if (['choice', 'notice', 'error'].includes(state.status)) banner.hidden = false;
-    if (!banner.hidden) $('private-analytics-banner-message').textContent = messages[state.status];
+    if (!banner.hidden) $('private-analytics-banner-message').textContent = activeDefault ? defaultNotice : messages[state.status];
     connection?.syncPrivateAnalytics();
   };
   try {

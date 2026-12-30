@@ -1,8 +1,8 @@
 # Private analytics foundation
 
 This is a **synthetic-data-only** implementation in development. It is not
-deployed or integrated with the game and must not yet be used with real
-visitor or player information. The website has experimental choice controls
+deployed and must not yet be used with real visitor or player information.
+The website and game have experimental analytics integration and choice controls
 that are disabled unless `VITE_PRIVATE_ANALYTICS_URL` is configured; do not
 configure that variable or `VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER` for
 production. Do not configure the server's `PRIVATE_REPORT_GAME_URL` or
@@ -31,12 +31,14 @@ exact website origin, a Cloudflare rate-limit binding, D1, and separate
 server-ingestion and subject-signing secrets. It uses Cloudflare's request
 country rather than a browser-supplied country. EEA countries, the UK,
 Switzerland, EU outermost regions and unknown or Tor locations require an
-affirmative choice; other recognized countries allow the operator's selected
-opt-out approach. IP geolocation is imperfect and cannot establish a person's
-legal rights or ensure compliance. The website must display the reviewed notice
-and choice and must not submit or attach a subject until the applicable choice
-has been made. The operator supplied `dragonislesapp@gmail.com` as the
-deletion-request contact; the reviewed notice is still required.
+affirmative choice; other recognized countries are modeled as opt-out for
+visits. This grouping is not a determination that default-on collection is
+lawful in those countries. IP geolocation is imperfect and cannot establish a
+person's legal rights or ensure compliance. The website must display the
+reviewed notice and choice and must not submit or attach a subject until the
+applicable choice has been made. The operator supplied
+`dragonislesapp@gmail.com` as the deletion-request contact; the reviewed notice
+is still required.
 
 The collector validates bounded fields, rejects client-supplied game IPs,
 requires a separate game-server token, and prevents revoked subjects from
@@ -59,31 +61,31 @@ account-wide quota or a replacement for WAF and cost controls.
 The experimental browser client uses a separate game credential so the game
 server does not receive the deletion secret. As a temporary fail-closed
 measure, the collector accepts game events only after an affirmative choice
-for the current policy, even in opt-out regions. This does not yet implement
-the requested default game reporting outside opt-in regions. Game event
-delivery is not implemented. Do not connect it until regional changes,
-previously issued credentials, cross-tab races and in-flight requests have
-been addressed and verified. Browser-tab synchronization alone cannot enforce
-these requirements at the collector. Any eventual integration must send
-credentials only to a verified trusted game server.
+for the current policy, including in opt-out regions. The operator now wants
+default-on private reporting wherever legally permitted; that policy has not
+been implemented or verified. Do not deploy the integration until eligible
+regions and legal bases have been reviewed and regional changes, previously
+issued credentials, cross-tab races and in-flight requests have been addressed
+and verified.
+Browser-tab synchronization alone cannot enforce these requirements at the
+collector. Credentials must go only to a verified trusted game server.
 
 The experimental game service can accept a delivery queue when explicitly
 configured or injected for synthetic tests; the settings must remain unset in
-production. The browser
-can send an affirmative-choice game credential only when a separately
-configured exact WSS server advertises the feature; that server must be
-verified before deployment. It records room and match lifecycle events for connected
-participants whose game credential has been attached; it cannot report a match
-end for a participant whose connection is absent at completion. Completed-unit
-counts include hero revivals; completed-building counts exclude starting
-buildings. A reconnect is recorded as another room join.
+production. The browser can send an affirmative-choice game credential only
+when a separately configured exact WSS server advertises the feature; that
+server must be verified before deployment. It records room and match lifecycle
+events for connected participants whose game credential has been attached; it
+cannot report a match end for a participant whose connection is absent at
+completion. Completed-unit counts include hero revivals; completed-building
+counts exclude starting buildings. A reconnect is recorded as another room join.
 
 The queue is bounded and held only in server memory: queued events can be lost
 on a crash, restart or shutdown, and delivery and capacity failures must be
-monitored. Browser withdrawal integration must cancel queued work and notify
-every relevant game connection; collector-side revocation is still required
-for requests already in flight. These mechanisms do not delete provider logs
-or backups.
+monitored. Withdrawal cancellation and notification must be verified across
+all relevant game connections and failures; collector-side revocation is still
+required for requests already in flight. These mechanisms do not delete
+provider logs or backups.
 
 If browser storage fails during an opt-out, the current tab retries withdrawal
 before re-enabling collection, but it cannot reliably notify other tabs or

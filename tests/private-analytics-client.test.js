@@ -91,6 +91,7 @@ describe('private analytics browser choices', () => {
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
       await client.chooseAllow();
       expect(client.state.status).toBe('active');
+      expect(client.state.gameReporting).toBe(true);
       expect(client.gameSubject()).toEqual({
         subject_id: JSON.parse(h.values.get(stateKey)).credential.subject_id,
         game_secret: JSON.parse(h.values.get(stateKey)).credential.game_secret,
@@ -119,8 +120,12 @@ describe('private analytics browser choices', () => {
       await client.start();
       expect(h.changes.map(state => state.status)).toContain('notice');
       expect(client.state.status).toBe('active');
+      expect(client.state.gameReporting).toBe(false);
       expect(client.gameSubject()).toBeNull();
       expect(h.sqlite.prepare('SELECT consent_basis FROM report_subjects').get().consent_basis).toBe('default');
+      await client.chooseAllow();
+      expect(client.state.gameReporting).toBe(true);
+      expect(client.gameSubject()).not.toBeNull();
     } finally { h.sqlite.close(); }
   });
 

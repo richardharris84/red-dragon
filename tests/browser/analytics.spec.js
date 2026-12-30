@@ -87,8 +87,16 @@ for (const requiresOptIn of [true, false]) {
     } else {
       await expect.poll(() => calls.some(call => call.path === '/register')).toBe(true);
       expect(calls.find(call => call.path === '/register').body.decision).toBe('default');
-      await page.locator('#private-analytics-decline').tap();
+      await expect(page.locator('#private-analytics-status')).toContainText('Game reporting is off');
+      await expect(banner).toContainText('Game activity is not reported unless you allow it');
+      await expect(page.locator('#private-analytics-allow')).toHaveText('Allow game reporting');
+      await page.locator('#private-analytics-allow').tap();
       await expect(banner).toBeHidden();
+      expect(calls.find(call => call.path === '/visit').body.decision).toBe('allow');
+      await page.locator('#setup-toggle').click();
+      await page.locator('#privacy-button').click();
+      await page.locator('#private-analytics-stop').click();
+      await expect(page.locator('#private-analytics-status')).toContainText('off');
     }
     expect(calls.filter(call => call.path === '/withdraw')).toHaveLength(1);
     const before = calls.length;
