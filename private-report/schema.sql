@@ -4,6 +4,21 @@ CREATE TABLE report_retention (
 );
 INSERT INTO report_retention (singleton, cutoff_ms) VALUES (1, 0);
 
+CREATE TABLE report_subjects (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+  secret_hash TEXT NOT NULL CHECK (length(secret_hash) = 64),
+  last_activity_ms INTEGER NOT NULL CHECK (typeof(last_activity_ms) = 'integer' AND last_activity_ms >= 0),
+  consent_basis TEXT NOT NULL CHECK (consent_basis IN ('allow', 'default')),
+  policy_version TEXT NOT NULL CHECK (length(policy_version) BETWEEN 1 AND 100)
+);
+CREATE INDEX report_subjects_activity ON report_subjects(last_activity_ms);
+
+CREATE TABLE report_revocations (
+  secret_hash TEXT PRIMARY KEY NOT NULL CHECK (length(secret_hash) = 64),
+  expires_at_ms INTEGER NOT NULL CHECK (typeof(expires_at_ms) = 'integer' AND expires_at_ms >= 0)
+);
+CREATE INDEX report_revocations_expiry ON report_revocations(expires_at_ms);
+
 CREATE TABLE report_events (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 128),
   schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1),
@@ -28,3 +43,4 @@ CREATE TABLE report_events (
 );
 
 CREATE INDEX report_events_time ON report_events(occurred_at_ms DESC, id DESC);
+CREATE INDEX report_events_visit ON report_events(visit_id);

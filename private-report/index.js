@@ -129,12 +129,16 @@ export default {
 
   async scheduled(_event, env) {
     const db = env.PRIVATE_REPORT_DB;
-    const cutoff = Math.max(0, Date.now() - RETENTION_MS);
+    const now = Date.now(), cutoff = Math.max(0, now - RETENTION_MS);
     const results = await db.batch([
       db.prepare('UPDATE report_retention SET cutoff_ms = MAX(cutoff_ms, ?) WHERE singleton = 1').bind(cutoff),
       db.prepare('DELETE FROM report_events WHERE occurred_at_ms < (SELECT cutoff_ms FROM report_retention WHERE singleton = 1)').bind(),
+      db.prepare(`DELETE FROM report_subjects WHERE last_activity_ms < (SELECT cutoff_ms FROM report_retention WHERE singleton = 1)
+        AND NOT EXISTS (SELECT 1 FROM report_events WHERE visit_id = report_subjects.id)`).bind(),
+      db.prepare(`DELETE FROM report_revocations WHERE expires_at_ms <=
+        MAX(?, (SELECT cutoff_ms + ? FROM report_retention WHERE singleton = 1))`).bind(now, RETENTION_MS),
     ]);
-    if (results.length !== 2 || !results.every(result => result.success) || results[0].meta?.changes !== 1)
+    if (results.length !== 4 || !results.every(result => result.success) || results[0].meta?.changes !== 1)
       throw new Error('Private report retention cleanup failed or retention watermark is missing');
   },
 };

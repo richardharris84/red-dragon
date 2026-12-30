@@ -1,10 +1,10 @@
-# Private report prototype
+# Private analytics foundation
 
-This is an isolated, **synthetic-data-only** prototype. It is not deployed,
-has no collector or integration with the game, and must not be used with real
-visitor or player information. It does not change the existing anonymous
-aggregate analytics service. The schema and interface are not a final
-collection or retention design.
+This is an isolated, **synthetic-data-only** implementation in development.
+It is not deployed or integrated with the website or game and must not yet be
+used with real visitor or player information. It does not change the existing
+anonymous aggregate analytics service. The schema is not a migration for a
+live database.
 
 The report illustrates event-level visits, rooms and matches, exact IP and
 room filters, the requested time windows and pagination. A missing value is
@@ -15,26 +15,52 @@ The Worker requires both the expected Cloudflare Access application audience
 and owner email, and fails closed if the authenticated `ctx.access` context
 is missing or does not match. It ignores client-supplied identity headers.
 The SQL schema permits only the listed fields, with no free-form event payload.
-There is deliberately no deployment configuration, ingest endpoint, logging
-pipeline, production database or browser instrumentation in this prototype.
-Tests create an in-memory database with synthetic records. An isolated storage
-function validates a versioned, bounded event, rejects unknown fields, and
-deduplicates unchanged event IDs. It is not connected to any request handler
-or game service and does not verify the provenance or validity of an IP
-address. It is suitable only for synthetic tests.
+There is deliberately no deployment configuration, logging pipeline,
+production database or browser instrumentation. Tests create an in-memory
+database with synthetic records.
 
-Before any real data is collected or this report is deployed, the operator
-must obtain legal review and decide the lawful basis and any required consent
-or user choice. Complete an independently reviewed event-ingestion and
-delivery design: verify trusted IP sources, validate every field and bound
-event volume, provide deduplication and failure reporting, keep analytics
-failures from blocking gameplay, and address deletion requests and retention
-of queues, logs and other copies. Do not collect chat, passwords or reconnect
-credentials. This prototype alone does not fulfill these requirements.
+`collector.js` implements a separately hosted, fail-closed collector. It
+requires explicit enabling, an approved HTTPS privacy notice and version,
+exact website origin, a Cloudflare rate-limit binding, D1, and separate
+server-ingestion and subject-signing secrets. It uses Cloudflare's request
+country rather than a browser-supplied country. EEA countries, the UK,
+Switzerland, EU outermost regions and unknown or Tor locations require an
+affirmative choice; other recognized countries allow the operator's selected
+opt-out approach. IP geolocation is imperfect and cannot establish a person's
+legal rights or ensure compliance. The website must display the reviewed notice
+and choice and must not submit or attach a subject until the applicable choice
+has been made. The operator has not yet supplied the reviewed notice or
+deletion-request contact.
+
+The collector validates bounded fields, rejects client-supplied game IPs,
+requires a separate game-server token, and prevents revoked subjects from
+submitting further events. Withdrawal deletes the subject and linked live
+events. A hash of the subject's random secret remains for ten minutes to
+prevent delayed registration requests from recreating withdrawn data; this
+short-lived revocation guard and provider backups must be disclosed. The
+collector has not been verified against production Cloudflare routes or
+service bindings. In particular, do not rely on its site IP header until the
+operator verifies the direct Cloudflare request path and protects alternate
+routes and same-zone Worker subrequests. Render game-side IPs are deliberately
+unavailable.
+
+The policy version must change whenever the notice or applicable consent
+requirements change. A version change blocks game events until the browser has
+obtained the current notice and recorded the appropriate choice. The
+Cloudflare rate limiter is approximate and per-location; it is not a strict
+account-wide quota or a replacement for WAF and cost controls.
+
+Before any real data is collected or this report is deployed, complete the
+website consent and withdrawal controls, game integration, delivery and
+deletion of queued events, approved notice and contact, privacy review of the
+actual implementation, provider/account verification, monitoring, and
+operational retention of logs and all other copies. Keep analytics failures
+from blocking gameplay. Do not collect chat, passwords or reconnect
+credentials. This implementation alone does not fulfill those requirements.
 
 The read path excludes records older than 90 days. The cleanup handler atomically
 advances a monotonic retention watermark and deletes older rows when invoked;
-the isolated storage function rejects events older than that watermark. There
+the storage functions reject events older than that watermark. There
 is no scheduled trigger in this prototype. Cleanup failures, delayed scheduling,
 database restoration, copies, backups and D1 Time Travel require an operational
 plan and monitoring.
