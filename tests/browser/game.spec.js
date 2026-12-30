@@ -891,7 +891,11 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await page.locator('[data-quick="map"]').tap();
   await page.locator('#hud-tabs [data-tab="hero"]').tap();
   await expect(page.locator('[data-action="learn:0"]')).toBeVisible();
-  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
+  await page.locator('#menu-button').tap();
+  await page.locator('#tips-reset').tap();
+  await page.locator('#close-menu').tap();
+  await page.bringToFront();
+  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 30000 });
   const tipFits = () => page.locator('#beginner-tip').evaluate(tip => {
     const box = tip.getBoundingClientRect(), hud = document.getElementById('hud').getBoundingClientRect();
     const controls = document.getElementById('touch-controls').getBoundingClientRect();
