@@ -48,7 +48,9 @@ export class PrivateAnalytics {
   }
 
   publish(status, error = null) {
-    this.state = { status, policy: this.policy || null, error };
+    const gameReporting = status === 'active' && this.preference?.choice === 'allow' &&
+      this.preference.registered && this.preference.policyVersion === this.policy?.version;
+    this.state = { status, policy: this.policy || null, error, gameReporting };
     this.onChange(this.state);
   }
 
