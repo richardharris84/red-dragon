@@ -48,7 +48,9 @@ function page(filters, rows, more) {
     .table{overflow:auto} table{border-collapse:collapse} th,td{border:1px solid #bbb;padding:.4rem;text-align:left;white-space:nowrap}
     form{margin:1rem 0} button,input,select{font:inherit}</style></head><body>
     <h1>Private event report</h1>
-    <p>Collection is not implemented. Missing values are shown as —; matching IPs do not establish identity.
+    <p>This prototype is not deployed for real data. Missing values are shown as —.
+    An IP filter includes matching visits and game events linked to the same browser when a matching visit
+    falls within the selected period. It does not establish a game's IP or a person's identity.
     Reports can omit uncollected or undelivered events.</p>
     <form method="post"><label>Period <select name="window">${options}</select></label>
     <label>Exact IP <input name="ip" maxlength="45" value="${escapeHtml(filters.ip)}"></label>
@@ -102,12 +104,22 @@ export default {
     const filters = parseFilters(form);
     if (!filters) return response('Invalid filters', 400, 'text/plain; charset=utf-8');
     const now = Date.now();
+    const earliest = Math.max(now - WINDOWS[filters.window] * 60 * 60 * 1000, now - RETENTION_MS);
     const conditions = [
       'occurred_at_ms >= ?', 'occurred_at_ms <= ?',
       'occurred_at_ms >= (SELECT cutoff_ms FROM report_retention WHERE singleton = 1)',
     ];
-    const args = [Math.max(now - WINDOWS[filters.window] * 60 * 60 * 1000, now - RETENTION_MS), now];
-    if (filters.ip) { conditions.push('ip = ?'); args.push(filters.ip); }
+    const args = [earliest, now];
+    if (filters.ip) {
+      conditions.push(`((report_events.event_type = 'visit' AND report_events.ip = ?)
+        OR (report_events.event_type <> 'visit' AND report_events.visit_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM report_events AS linked_visit
+          WHERE linked_visit.visit_id = report_events.visit_id AND linked_visit.event_type = 'visit'
+            AND linked_visit.ip = ? AND linked_visit.occurred_at_ms BETWEEN ? AND ?
+            AND linked_visit.occurred_at_ms >= (SELECT cutoff_ms FROM report_retention WHERE singleton = 1)
+        )))`);
+      args.push(filters.ip, filters.ip, earliest, now);
+    }
     if (filters.room) { conditions.push('room_id = ?'); args.push(filters.room); }
     if (filters.beforeTime) {
       conditions.push('(occurred_at_ms < ? OR (occurred_at_ms = ? AND id < ?))');

@@ -7,6 +7,7 @@ INSERT INTO report_retention (singleton, cutoff_ms) VALUES (1, 0);
 CREATE TABLE report_subjects (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
   secret_hash TEXT NOT NULL CHECK (length(secret_hash) = 64),
+  game_hash TEXT NOT NULL CHECK (length(game_hash) = 64),
   last_activity_ms INTEGER NOT NULL CHECK (typeof(last_activity_ms) = 'integer' AND last_activity_ms >= 0),
   consent_basis TEXT NOT NULL CHECK (consent_basis IN ('allow', 'default')),
   policy_version TEXT NOT NULL CHECK (length(policy_version) BETWEEN 1 AND 100)

@@ -68,6 +68,16 @@
         document.getElementById('loading-message').textContent = 'The game could not start. Please reload the page.';
     });
   </script>
+  <aside id="private-analytics-banner" hidden aria-labelledby="private-analytics-title">
+    <strong id="private-analytics-title">Private analytics</strong>
+    <p id="private-analytics-banner-message"></p>
+    <a id="private-analytics-banner-notice" target="_blank" rel="noopener noreferrer">Read the privacy notice</a>
+    <div>
+      <button id="private-analytics-allow" type="button">Allow</button>
+      <button id="private-analytics-decline" type="button">Stop and delete linked data</button>
+      <button id="private-analytics-dismiss" class="quiet" type="button">Dismiss</button>
+    </div>
+  </aside>
   <div id="world" aria-label="Island battlefield"></div>
   <header id="topbar">
     <div class="branding">
@@ -157,6 +167,16 @@
     <p>On dragonisles.app, Cloudflare may automatically collect website usage and performance data, including a page-load identifier, page and referring URLs, and measurements, depending on its settings and your location. Cloudflare says its analytics beacon does not read or write browser storage such as cookies.</p>
     <p>The game does not offer a switch to disable Cloudflare website analytics. Earlier analytics preferences in the game do not control Cloudflare's automatic collection.</p>
     <p>If the operator enables separate match metrics, the server sends aggregated counts and durations to Cloudflare. Those metrics do not include chat, names, room codes, passwords or reconnect keys.</p>
+    <section id="private-analytics-settings" hidden aria-labelledby="private-analytics-settings-title">
+      <h3 id="private-analytics-settings-title">Private visitor and match analytics</h3>
+      <p>When enabled, this separate report can include your IP address, visits, war rooms and game activity. Live records are retained for 90 days; provider backups can remain longer. Stopping deletes records linked to this browser where possible.</p>
+      <p>For deletion requests, email <a href="mailto:dragonislesapp@gmail.com">dragonislesapp@gmail.com</a>.</p>
+      <p id="private-analytics-status" role="status" aria-live="polite"></p>
+      <p><a id="private-analytics-settings-notice" target="_blank" rel="noopener noreferrer" hidden>Read the privacy notice and deletion options</a></p>
+      <button id="private-analytics-manage" type="button">Review choices</button>
+      <button id="private-analytics-stop" type="button">Stop and delete linked data</button>
+      <button id="private-analytics-retry" type="button" hidden>Retry</button>
+    </section>
     <p><a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener noreferrer">Cloudflare privacy policy</a></p>
     <button id="close-privacy" class="primary" type="button">Return</button>
   </dialog>

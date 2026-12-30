@@ -60,7 +60,7 @@ async function signingKey(env) {
 }
 
 function proofData(body) {
-  return encoder.encode(`${body.subject_id}.${body.secret}.${body.issued_at_ms}.${body.policy_version}`);
+  return encoder.encode(`${body.subject_id}.${body.secret}.${body.game_secret}.${body.issued_at_ms}.${body.policy_version}`);
 }
 
 async function signedProof(body, env) {
@@ -70,6 +70,7 @@ async function signedProof(body, env) {
 
 async function verifyProof(body, env) {
   if (!Number.isSafeInteger(body.issued_at_ms) || body.issued_at_ms < 0 ||
+      typeof body.game_secret !== 'string' || !SECRET.test(body.game_secret) ||
       typeof body.policy_version !== 'string' || !/^[a-z0-9._-]{1,100}$/i.test(body.policy_version) ||
       typeof body.proof !== 'string' || !SECRET.test(body.proof)) return false;
   const signature = Uint8Array.from(body.proof.match(/../g), value => parseInt(value, 16));
@@ -101,19 +102,23 @@ async function readJson(request) {
   catch (error) { if (error instanceof SyntaxError) return null; throw error; }
 }
 
-function credentials(body) {
+function credentials(body, isGame = false) {
   return body && typeof body === 'object' && !Array.isArray(body) &&
     typeof body.subject_id === 'string' && UUID.test(body.subject_id) &&
-    typeof body.secret === 'string' && SECRET.test(body.secret);
+    typeof body[isGame ? 'game_secret' : 'secret'] === 'string' && SECRET.test(body[isGame ? 'game_secret' : 'secret']);
 }
 
 function onlyKeys(body, keys) {
   return Object.keys(body).every(key => keys.includes(key));
 }
 
+function compareEventField(record, key) {
+  // A retried visit retains the IP and timestamp from its first successful write.
+  return record.event_type !== 'visit' || !['occurred_at_ms', 'ip'].includes(key);
+}
+
 function matches(record, saved) {
-  return saved && COLUMNS.every(key =>
-    (record.event_type === 'visit' && key === 'occurred_at_ms') || saved[key] === record[key]);
+  return saved && COLUMNS.every(key => !compareEventField(record, key) || saved[key] === record[key]);
 }
 
 function checkBatch(results, count) {
@@ -121,38 +126,42 @@ function checkBatch(results, count) {
     throw new Error('Private analytics database operation failed');
 }
 
-async function storeEvent(db, record, subjectId, secretHash, now, registration, consent, policyVersion) {
+async function storeEvent(db, record, subjectId, secretHash, now, registration, consent, policyVersion, isGame) {
   const cutoff = Math.max(0, now - RETENTION_MS);
-  const compared = COLUMNS.filter(key => record.event_type !== 'visit' || key !== 'occurred_at_ms');
+  const compared = COLUMNS.filter(key => compareEventField(record, key));
+  const hashColumn = isGame ? 'game_hash' : 'secret_hash';
   const statements = [];
   if (registration) statements.push(db.prepare(`INSERT INTO report_subjects
-      (id, secret_hash, last_activity_ms, consent_basis, policy_version)
-      SELECT ?, ?, ?, ?, ? FROM report_retention WHERE singleton = 1 AND ? >= cutoff_ms
+      (id, secret_hash, game_hash, last_activity_ms, consent_basis, policy_version)
+      SELECT ?, ?, ?, ?, ?, ? FROM report_retention WHERE singleton = 1 AND ? >= cutoff_ms
         AND ? + ? > MAX(?, cutoff_ms + ?)
         AND NOT EXISTS (SELECT 1 FROM report_revocations WHERE secret_hash = ?)
         AND NOT EXISTS (SELECT 1 FROM report_events WHERE id = ?)
       ON CONFLICT(id) DO NOTHING`)
-    .bind(subjectId, secretHash, now, consent.decision, consent.policyVersion, now,
+    .bind(subjectId, secretHash, registration.gameHash, now, consent.decision, consent.policyVersion, now,
       registration.issuedAt, REGISTRATION_MS, now, RETENTION_MS, secretHash, record.id));
   statements.push(
     db.prepare(`INSERT INTO report_events (${COLUMNS.join(', ')})
       SELECT ${COLUMNS.map(() => '?').join(', ')} FROM report_subjects, report_retention
-      WHERE report_subjects.id = ? AND report_subjects.secret_hash = ? AND report_subjects.last_activity_ms >= ?
+      WHERE report_subjects.id = ? AND report_subjects.${hashColumn} = ? AND report_subjects.last_activity_ms >= ?
         AND (? IS NOT NULL OR report_subjects.policy_version = ?)
+        AND (? = 0 OR report_subjects.consent_basis = 'allow')
         AND report_retention.singleton = 1 AND ? >= report_retention.cutoff_ms
       ON CONFLICT(id) DO NOTHING`)
-      .bind(...COLUMNS.map(key => record[key]), subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion, record.occurred_at_ms),
+      .bind(...COLUMNS.map(key => record[key]), subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion,
+        isGame ? 1 : 0, record.occurred_at_ms),
     db.prepare(`SELECT ${COLUMNS.join(', ')} FROM report_events WHERE id = ?`).bind(record.id),
-    db.prepare(`SELECT id FROM report_subjects WHERE id = ? AND secret_hash = ? AND last_activity_ms >= ?
-      AND (? IS NOT NULL OR policy_version = ?)`)
-      .bind(subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion),
+    db.prepare(`SELECT id FROM report_subjects WHERE id = ? AND ${hashColumn} = ? AND last_activity_ms >= ?
+      AND (? IS NOT NULL OR policy_version = ?) AND (? = 0 OR consent_basis = 'allow')`)
+      .bind(subjectId, secretHash, cutoff, consent?.decision ?? null, policyVersion, isGame ? 1 : 0),
     db.prepare('SELECT cutoff_ms FROM report_retention WHERE singleton = 1').bind(),
     db.prepare(`UPDATE report_subjects SET last_activity_ms = MAX(last_activity_ms, ?),
       consent_basis = COALESCE(?, consent_basis), policy_version = COALESCE(?, policy_version)
-      WHERE id = ? AND secret_hash = ? AND last_activity_ms >= ?
+      WHERE id = ? AND ${hashColumn} = ? AND last_activity_ms >= ?
+        AND (? = 0 OR consent_basis = 'allow')
         AND EXISTS (SELECT 1 FROM report_events WHERE ${compared.map(key => `${key} IS ?`).join(' AND ')})`)
       .bind(now, consent?.decision ?? null, consent?.policyVersion ?? null, subjectId, secretHash, cutoff,
-        ...compared.map(key => record[key])),
+        isGame ? 1 : 0, ...compared.map(key => record[key])),
   );
   const results = await db.batch(statements);
   checkBatch(results, registration ? 6 : 5);
@@ -212,14 +221,15 @@ export default {
     if (!limit.success) return reply({ error: 'Rate limit exceeded' }, 429, cors);
     if (path === '/prepare') {
       const secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
-      const prepared = { subject_id: crypto.randomUUID(), secret, issued_at_ms: Date.now(), policy_version: env.POLICY_VERSION };
+      const game_secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
+      const prepared = { subject_id: crypto.randomUUID(), secret, game_secret, issued_at_ms: Date.now(), policy_version: env.POLICY_VERSION };
       return reply({ ...prepared, proof: await signedProof(prepared, env) }, 200, cors);
     }
     const body = await readJson(request);
-    if (!credentials(body)) return reply({ error: 'Invalid request' }, 400, cors);
-    const secretHash = await hashSecret(body.secret);
+    if (!credentials(body, isGame)) return reply({ error: 'Invalid request' }, 400, cors);
+    const secretHash = await hashSecret(isGame ? body.game_secret : body.secret);
     if (path === '/withdraw') {
-      if (!onlyKeys(body, ['subject_id', 'secret', 'issued_at_ms', 'policy_version', 'proof'])) return reply({ error: 'Invalid request' }, 400, cors);
+      if (!onlyKeys(body, ['subject_id', 'secret', 'game_secret', 'issued_at_ms', 'policy_version', 'proof'])) return reply({ error: 'Invalid request' }, 400, cors);
       const now = Date.now(), validProof = await verifyProof(body, env) &&
         body.issued_at_ms <= now && now - body.issued_at_ms < REGISTRATION_MS;
       return reply(null, await withdraw(env.PRIVATE_REPORT_DB, body.subject_id, secretHash, now, validProof), cors);
@@ -227,7 +237,7 @@ export default {
     let event, registration, consent;
     if (path === '/register' || path === '/visit') {
       const keys = path === '/register'
-        ? ['subject_id', 'secret', 'decision', 'event_id', 'issued_at_ms', 'policy_version', 'proof']
+        ? ['subject_id', 'secret', 'game_secret', 'decision', 'event_id', 'issued_at_ms', 'policy_version', 'proof']
         : ['subject_id', 'secret', 'decision', 'event_id', 'policy_version'];
       if (!onlyKeys(body, keys) ||
           !['allow', 'default'].includes(body.decision) || typeof body.event_id !== 'string' ||
@@ -239,9 +249,9 @@ export default {
       event = { id: body.event_id, schema_version: 1, occurred_at_ms: Date.now(),
         event_type: 'visit', visit_id: body.subject_id, ip };
       consent = { decision: body.decision, policyVersion: env.POLICY_VERSION };
-      if (path === '/register') registration = { issuedAt: body.issued_at_ms };
+      if (path === '/register') registration = { issuedAt: body.issued_at_ms, gameHash: await hashSecret(body.game_secret) };
     } else {
-      if (!onlyKeys(body, ['subject_id', 'secret', 'event']) || !body.event ||
+      if (!onlyKeys(body, ['subject_id', 'game_secret', 'event']) || !body.event ||
           typeof body.event !== 'object' || Array.isArray(body.event) ||
           Object.hasOwn(body.event, 'ip') || Object.hasOwn(body.event, 'visit_id') || body.event.event_type === 'visit')
         return reply({ error: 'Invalid request' }, 400);
@@ -254,6 +264,6 @@ export default {
       if (error instanceof ReportEventValidationError) return reply({ error: error.message }, 400, cors);
       throw error;
     }
-    return reply(null, await storeEvent(env.PRIVATE_REPORT_DB, record, body.subject_id, secretHash, now, registration, consent, env.POLICY_VERSION), cors);
+    return reply(null, await storeEvent(env.PRIVATE_REPORT_DB, record, body.subject_id, secretHash, now, registration, consent, env.POLICY_VERSION, isGame), cors);
   },
 };
