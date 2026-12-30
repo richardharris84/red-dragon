@@ -132,6 +132,28 @@ describe('private analytics browser choices', () => {
     } finally { h.sqlite.close(); }
   });
 
+  it('does not claim analytics stopped when the opt-out preference cannot be stored', async () => {
+    const h = harness();
+    try {
+      const client = h.create();
+      await client.start(); await client.chooseAllow();
+      const setItem = h.storage.setItem;
+      h.storage.setItem = () => { throw new Error('Storage unavailable'); };
+      await client.chooseOff();
+      expect(client.state.status).toBe('error');
+      expect(client.state.error).toContain('Could not confirm analytics stopped');
+      expect(h.calls).not.toContain('/withdraw');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+      await client.chooseAllow();
+      expect(client.state.status).toBe('error');
+      expect(client.state.error).toContain('Retry deletion');
+      h.storage.setItem = setItem;
+      await client.start();
+      expect(client.state.status).toBe('off');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+    } finally { h.sqlite.close(); }
+  });
+
   it('retries a lost registration response without counting the visit twice', async () => {
     const h = harness();
     try {

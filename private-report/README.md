@@ -62,6 +62,12 @@ been addressed and verified. Browser-tab synchronization alone cannot enforce
 these requirements at the collector. Any eventual integration must send
 credentials only to a verified trusted game server.
 
+If browser storage fails during an opt-out, the current tab retries withdrawal
+before re-enabling collection, but it cannot reliably notify other tabs or
+preserve that pending choice across a reload. The interface reports this
+failure instead of claiming collection stopped. This limitation also requires
+resolution before production use.
+
 Before any real data is collected or this report is deployed, complete the
 website consent and withdrawal controls, game integration, delivery and
 deletion of queued events, an approved notice including the contact, privacy

@@ -38,6 +38,7 @@ export class PrivateAnalytics {
     this.onChange = onChange;
     this.afterNotice = afterNotice;
     this.generation = 0;
+    this.pendingWithdrawal = false;
     this.state = { status: 'disabled', policy: null, error: null };
     if (!url) return;
     const parsed = new URL(url);
@@ -85,6 +86,7 @@ export class PrivateAnalytics {
 
   async start() {
     if (!this.url) { this.publish('disabled'); return; }
+    if (this.pendingWithdrawal) { await this.chooseOff(); return; }
     const generation = ++this.generation;
     try {
       this.preference = this.read();
@@ -114,6 +116,7 @@ export class PrivateAnalytics {
     if (!this.url) return;
     const generation = ++this.generation;
     try {
+      if (this.pendingWithdrawal) throw new Error('Retry deletion of previously linked data before enabling analytics.');
       this.preference = this.read();
       if (this.preference.choice === 'off' && this.preference.credential)
         throw new Error('Delete previously linked data before enabling analytics.');
@@ -213,6 +216,7 @@ export class PrivateAnalytics {
   async chooseOff() {
     if (!this.url) return;
     const generation = ++this.generation;
+    this.pendingWithdrawal = true;
     try {
       this.storage.setItem(OPT_OUT_KEY, '1');
       this.publish('stopping');
@@ -224,8 +228,9 @@ export class PrivateAnalytics {
         if (this.preference.credential) await this.removeLinkedData(generation);
         else if (generation === this.generation) this.publish('off');
       });
+      if (generation === this.generation) this.pendingWithdrawal = false;
     } catch (error) {
-      if (generation === this.generation) this.publish('error', `Analytics stopped, but deletion or preference storage failed: ${error.message}`);
+      if (generation === this.generation) this.publish('error', `Could not confirm analytics stopped or linked data was deleted: ${error.message}`);
     }
   }
 
