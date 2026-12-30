@@ -30,8 +30,8 @@ affirmative choice; other recognized countries allow the operator's selected
 opt-out approach. IP geolocation is imperfect and cannot establish a person's
 legal rights or ensure compliance. The website must display the reviewed notice
 and choice and must not submit or attach a subject until the applicable choice
-has been made. The operator has not yet supplied the reviewed notice or
-deletion-request contact.
+has been made. The operator supplied `dragonislesapp@gmail.com` as the
+deletion-request contact; the reviewed notice is still required.
 
 The collector validates bounded fields, rejects client-supplied game IPs,
 requires a separate game-server token, and prevents revoked subjects from
@@ -61,7 +61,7 @@ integration must send credentials only to a verified trusted game server.
 
 Before any real data is collected or this report is deployed, complete the
 website consent and withdrawal controls, game integration, delivery and
-deletion of queued events, approved notice and contact, privacy review of the
+deletion of queued events, an approved notice including the contact, privacy review of the
 actual implementation, provider/account verification, monitoring, and
 operational retention of logs and all other copies. Keep analytics failures
 from blocking gameplay. Do not collect chat, passwords or reconnect

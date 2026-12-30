@@ -80,6 +80,7 @@ for (const requiresOptIn of [true, false]) {
       expect(calls.find(call => call.path === '/register').body.decision).toBe('allow');
       await page.locator('#setup-toggle').click();
       await page.locator('#privacy-button').click();
+      await expect(page.locator('#private-analytics-settings a[href="mailto:dragonislesapp@gmail.com"]')).toBeVisible();
       await page.locator('#private-analytics-stop').click();
       await expect(page.locator('#private-analytics-status')).toContainText('off');
     } else {
