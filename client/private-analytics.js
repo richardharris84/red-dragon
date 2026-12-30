@@ -224,6 +224,7 @@ export class PrivateAnalytics {
   }
 
   observeOptOut() {
+    if (this.pendingWithdrawal) return;
     ++this.generation;
     this.publish('off');
   }
