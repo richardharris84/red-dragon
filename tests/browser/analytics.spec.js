@@ -30,8 +30,69 @@ for (const { preference, injected } of [
     await expect(page.locator('#privacy')).toContainText('does not offer a switch');
     await expect(page.locator('#privacy')).toContainText('Earlier analytics preferences');
     await expect(page.locator('#analytics-enable, #analytics-disable')).toHaveCount(0);
+    await expect(page.locator('#private-analytics-settings')).toBeHidden();
     await expect(page.locator('script[data-cf-beacon]')).toHaveCount(injected ? 1 : 0);
     expect(beaconRequests).toBe(injected ? 1 : 0);
     await expect(page.locator('#toast')).not.toContainText('analytics');
+  });
+}
+
+for (const requiresOptIn of [true, false]) {
+  test.describe(`private analytics ${requiresOptIn ? 'opt-in' : 'opt-out'}`, () => {
+    test.use({ hasTouch: true, isMobile: true });
+    test('presents controls without blocking play', async ({ page }) => {
+    const calls = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+    await page.route('**/main.js', async route => {
+      const response = await route.fetch();
+      const source = (await response.text()).replace('import.meta.env = {',
+        'import.meta.env = {"VITE_PRIVATE_ANALYTICS_URL":"https://collector.example.test",');
+      await route.fulfill({ response, body: source });
+    });
+    await page.route('https://collector.example.test/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      const headers = {
+        'access-control-allow-origin': 'http://127.0.0.1:5178',
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'content-type',
+      };
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      calls.push({ path, body: request.postDataJSON() });
+      if (path === '/policy') return route.fulfill({ status: 200, headers, json: {
+        requires_opt_in: requiresOptIn, notice_url: 'https://example.test/privacy', policy_version: 'v1',
+      } });
+      if (path === '/prepare') return route.fulfill({ status: 200, headers, json: {
+        subject_id: '00000000-0000-4000-8000-000000000001', secret: 'a'.repeat(64),
+        game_secret: 'b'.repeat(64), proof: 'c'.repeat(64), issued_at_ms: Date.now(), policy_version: 'v1',
+      } });
+      return route.fulfill({ status: 204, headers });
+    });
+    await page.goto('/');
+    const banner = page.locator('#private-analytics-banner');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('IP address');
+    if (requiresOptIn) {
+      expect(calls.map(call => call.path)).toEqual(['/policy']);
+      await page.locator('#private-analytics-allow').tap();
+      await expect(banner).toBeHidden();
+      expect(calls.find(call => call.path === '/register').body.decision).toBe('allow');
+      await page.locator('#setup-toggle').click();
+      await page.locator('#privacy-button').click();
+      await page.locator('#private-analytics-stop').click();
+      await expect(page.locator('#private-analytics-status')).toContainText('off');
+    } else {
+      await expect.poll(() => calls.some(call => call.path === '/register')).toBe(true);
+      expect(calls.find(call => call.path === '/register').body.decision).toBe('default');
+      await page.locator('#private-analytics-decline').tap();
+      await expect(banner).toBeHidden();
+    }
+    expect(calls.filter(call => call.path === '/withdraw')).toHaveLength(1);
+    const before = calls.length;
+    await page.reload();
+    await expect(page.locator('#private-analytics-banner')).toBeHidden();
+    expect(calls).toHaveLength(before);
+    });
   });
 }

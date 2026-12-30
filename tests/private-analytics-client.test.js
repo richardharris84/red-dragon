@@ -1,0 +1,191 @@
+import { readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { PrivateAnalytics } from '../client/private-analytics.js';
+import collector from '../private-report/collector.js';
+
+const origin = 'https://game.example.test';
+const collectorUrl = 'https://collector.example.test';
+const stateKey = 'red-dragon-private-analytics-v1';
+const offKey = 'red-dragon-private-analytics-opt-out-v1';
+
+function harness(country = 'DE') {
+  const sqlite = new Database(':memory:');
+  sqlite.exec(readFileSync(new URL('../private-report/schema.sql', import.meta.url), 'utf8'));
+  const db = {
+    prepare(sql) { return { bind(...args) { return { sql, args }; } }; },
+    async batch(statements) {
+      return sqlite.transaction(() => statements.map(statement => {
+        const prepared = sqlite.prepare(statement.sql);
+        if (prepared.reader) return { success: true, results: prepared.all(...statement.args) };
+        const result = prepared.run(...statement.args);
+        return { success: true, meta: { changes: result.changes } };
+      }))();
+    },
+  };
+  const env = {
+    COLLECTION_ENABLED: 'true', PRIVATE_REPORT_DB: db, PUBLIC_ORIGIN: origin,
+    PRIVACY_NOTICE_URL: `${origin}/privacy`, POLICY_VERSION: 'v1',
+    GAME_INGEST_TOKEN: 'g'.repeat(40), SUBJECT_SIGNING_KEY: 's'.repeat(40),
+    COLLECTOR_LIMITER: { limit: async () => ({ success: true }) },
+  };
+  const values = new Map(), calls = [], changes = [];
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+  let tail = Promise.resolve();
+  const locks = {
+    request(_name, fn) {
+      const current = tail.then(fn);
+      tail = current.catch(() => {});
+      return current;
+    },
+  };
+  const fetcher = async (url, options) => {
+    const request = new Request(url, { ...options, headers: { ...options.headers, origin, 'cf-connecting-ip': '192.0.2.1' } });
+    Object.defineProperty(request, 'cf', { value: { country } });
+    calls.push(new URL(url).pathname);
+    return collector.fetch(request, env);
+  };
+  const create = (override = {}) => new PrivateAnalytics({
+    url: collectorUrl, storage, locks, fetcher, randomUUID: () => webcrypto.randomUUID(),
+    onChange: state => changes.push(state), ...override,
+  });
+  return { sqlite, env, values, storage, locks, calls, changes, fetcher, create };
+}
+
+describe('private analytics browser choices', () => {
+  it('does not contact the collector when unconfigured', async () => {
+    const h = harness();
+    try {
+      const client = h.create({ url: '' });
+      await client.start();
+      expect(h.calls).toEqual([]);
+      expect(client.state.status).toBe('disabled');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('requires an affirmative European choice and deletes linked records on withdrawal', async () => {
+    const h = harness();
+    try {
+      const client = h.create();
+      await client.start();
+      expect(client.state.status).toBe('choice');
+      expect(h.calls).toEqual(['/policy']);
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+      await client.chooseAllow();
+      expect(client.state.status).toBe('active');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+      await client.chooseOff();
+      expect(client.state.status).toBe('off');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+      expect(h.values.get(offKey)).toBe('1');
+      expect(JSON.parse(h.values.get(stateKey)).credential).toBeNull();
+      h.calls.length = 0;
+      await h.create().start();
+      expect(h.calls).toEqual([]);
+    } finally { h.sqlite.close(); }
+  });
+
+  it('shows a notice and collects by default outside the opt-in region', async () => {
+    const h = harness('US');
+    try {
+      const client = h.create();
+      await client.start();
+      expect(h.changes.map(state => state.status)).toContain('notice');
+      expect(client.state.status).toBe('active');
+      expect(h.sqlite.prepare('SELECT consent_basis FROM report_subjects').get().consent_basis).toBe('default');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('does not describe an existing European opt-in as collection by default', async () => {
+    const h = harness();
+    try {
+      const client = h.create();
+      await client.start(); await client.chooseAllow();
+      h.changes.length = 0;
+      await h.create().start();
+      expect(h.changes.map(state => state.status)).not.toContain('notice');
+      expect(h.changes.at(-1).status).toBe('active');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('retains failed deletion credentials and retries without collecting more events', async () => {
+    const h = harness();
+    try {
+      let fail = true;
+      const fetcher = async (url, options) => {
+        if (url.endsWith('/withdraw') && fail) { fail = false; return new Response(null, { status: 503 }); }
+        return h.fetcher(url, options);
+      };
+      const client = h.create({ fetcher });
+      await client.start(); await client.chooseAllow(); await client.chooseOff();
+      expect(client.state.status).toBe('error');
+      expect(JSON.parse(h.values.get(stateKey)).credential).not.toBeNull();
+      await client.start();
+      expect(client.state.status).toBe('off');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+      expect(JSON.parse(h.values.get(stateKey)).credential).toBeNull();
+    } finally { h.sqlite.close(); }
+  });
+
+  it('retries a lost registration response without counting the visit twice', async () => {
+    const h = harness();
+    try {
+      let lost = true;
+      const fetcher = async (url, options) => {
+        const response = await h.fetcher(url, options);
+        if (url.endsWith('/register') && lost) { lost = false; throw new Error('Connection lost'); }
+        return response;
+      };
+      const client = h.create({ fetcher });
+      await client.start(); await client.chooseAllow();
+      expect(client.state.status).toBe('error');
+      await client.start();
+      expect(client.state.status).toBe('active');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+    } finally { h.sqlite.close(); }
+  });
+
+  it('does not register after another tab opts out during preparation', async () => {
+    const h = harness('US');
+    try {
+      let resume, started;
+      const preparing = new Promise(resolve => { started = resolve; });
+      const fetcher = async (url, options) => {
+        if (url.endsWith('/prepare')) {
+          started();
+          await new Promise(resolve => { resume = resolve; });
+        }
+        return h.fetcher(url, options);
+      };
+      const first = h.create({ fetcher }), second = h.create();
+      const loading = first.start();
+      await preparing;
+      const withdrawal = second.chooseOff();
+      resume();
+      await Promise.all([loading, withdrawal]);
+      expect(second.state.status).toBe('off');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+      expect(h.calls).not.toContain('/register');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('asks again after the policy changes and fails closed without browser locks', async () => {
+    const h = harness();
+    try {
+      const client = h.create();
+      await client.start(); await client.chooseAllow();
+      h.env.POLICY_VERSION = 'v2';
+      await h.create().start();
+      expect(h.changes.at(-1).status).toBe('choice');
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+      const unsupported = h.create({ locks: null });
+      await unsupported.start();
+      expect(unsupported.state.status).toBe('error');
+    } finally { h.sqlite.close(); }
+  });
+});

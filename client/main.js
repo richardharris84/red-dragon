@@ -5,6 +5,7 @@ import { Connection } from './network.js';
 import { PointerInput, attackMoveOrder, edgePan } from './input.js';
 import { Soundscape } from './audio.js';
 import { askJosh, displayJoshReply } from './josh.js';
+import { OPT_OUT_KEY, PrivateAnalytics } from './private-analytics.js';
 import cinzelLicenseUrl from './assets/fonts/Cinzel-OFL.txt?url';
 import dmSansLicenseUrl from './assets/fonts/DM-Sans-OFL.txt?url';
 import joshPortraitUrl from './assets/josh-portrait.jpg?url';
@@ -39,6 +40,58 @@ function toast(message) {
 $('privacy-button').addEventListener('click', () => $('privacy').showModal());
 $('menu-privacy-button').addEventListener('click', () => { $('menu').close(); $('privacy').showModal(); });
 $('close-privacy').addEventListener('click', () => $('privacy').close());
+if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
+  const banner = $('private-analytics-banner'), settings = $('private-analytics-settings');
+  settings.hidden = false;
+  const renderAnalytics = state => {
+    const messages = {
+      disabled: 'Private analytics is unavailable.', loading: 'Checking analytics choices...',
+      choice: 'Allow private reporting of your IP address, visits, war rooms and game activity? Live records are kept for 90 days, with additional provider backups. Declining does not affect gameplay.',
+      notice: 'Private reporting of your IP address, visits, war rooms and game activity is enabled by default for your region. Live records are kept for 90 days, with additional provider backups. You can stop it and delete linked data.',
+      active: 'Private analytics is enabled for this browser.',
+      stopping: 'Stopping analytics and deleting linked data...',
+      off: 'Private analytics is off for this browser.',
+      error: `Private analytics could not complete the request: ${state.error}`,
+    };
+    $('private-analytics-status').textContent = messages[state.status];
+    $('private-analytics-retry').hidden = state.status !== 'error';
+    $('private-analytics-allow').hidden = state.status !== 'choice';
+    $('private-analytics-decline').textContent = state.status === 'choice' ? 'Decline' : 'Stop and delete linked data';
+    $('private-analytics-dismiss').hidden = state.status === 'choice';
+    for (const id of ['private-analytics-banner-notice', 'private-analytics-settings-notice']) {
+      $(id).hidden = !state.policy;
+      if (state.policy) $(id).href = state.policy.noticeUrl;
+    }
+    if (['choice', 'notice', 'error'].includes(state.status)) banner.hidden = false;
+    if (!banner.hidden) $('private-analytics-banner-message').textContent = messages[state.status];
+  };
+  try {
+    const analytics = new PrivateAnalytics({
+      url: import.meta.env.VITE_PRIVATE_ANALYTICS_URL, storage: localStorage, locks: navigator.locks,
+      fetcher: window.fetch.bind(window), randomUUID: () => crypto.randomUUID(), onChange: renderAnalytics,
+      afterNotice: () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    });
+    $('private-analytics-allow').addEventListener('click', async () => {
+      await analytics.chooseAllow();
+      if (analytics.state.status === 'active') banner.hidden = true;
+    });
+    $('private-analytics-decline').addEventListener('click', async () => {
+      await analytics.chooseOff();
+      if (analytics.state.status === 'off') banner.hidden = true;
+    });
+    $('private-analytics-dismiss').addEventListener('click', () => { banner.hidden = true; });
+    $('private-analytics-manage').addEventListener('click', () => { $('privacy').close(); void analytics.openChoices(); });
+    $('private-analytics-stop').addEventListener('click', () => { void analytics.chooseOff(); });
+    $('private-analytics-retry').addEventListener('click', () => { void analytics.start(); });
+    window.addEventListener('storage', event => {
+      if (event.key === OPT_OUT_KEY && event.newValue === '1') analytics.observeOptOut();
+    });
+    void analytics.start();
+  } catch (error) {
+    renderAnalytics({ status: 'error', policy: null, error: error.message });
+    $('private-analytics-retry').hidden = true;
+  }
+}
 const graphicsKey = 'red-dragon-graphics-v1';
 try {
   const saved = localStorage.getItem(graphicsKey);

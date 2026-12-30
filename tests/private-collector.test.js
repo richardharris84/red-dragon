@@ -91,7 +91,7 @@ describe('private analytics collector', () => {
         .toEqual({ consent_basis: 'allow', policy_version: 'v1' });
       const event = { id: uuid(2), schema_version: 1, occurred_at_ms: now,
         event_type: 'match_started', room_id: 'ROOM', match_id: 'MATCH', commander: 'Synthetic' };
-      const game = { subject_id: prepared.subject_id, secret: prepared.secret, event };
+      const game = { subject_id: prepared.subject_id, game_secret: prepared.game_secret, event };
       expect((await collector.fetch(request('/game', game), settings)).status).toBe(403);
       expect((await collector.fetch(request('/game', game, { authorization: `Bearer ${gameToken}` }), settings)).status).toBe(204);
       expect((await collector.fetch(request('/game', game, { authorization: `Bearer ${gameToken}` }), settings)).status).toBe(204);
@@ -120,7 +120,7 @@ describe('private analytics collector', () => {
       expect((await collector.fetch(request('/withdraw', prepared), settings)).status).toBe(204);
       expect((await collector.fetch(request('/withdraw', prepared), settings)).status).toBe(204);
       expect((await collector.fetch(request('/register', registration), settings)).status).toBe(403);
-      const game = { subject_id: prepared.subject_id, secret: prepared.secret, event: {
+      const game = { subject_id: prepared.subject_id, game_secret: prepared.game_secret, event: {
         id: uuid(4), schema_version: 1, occurred_at_ms: now, event_type: 'room_created', room_id: 'ROOM',
       } };
       expect((await collector.fetch(request('/game', game, { authorization: `Bearer ${gameToken}` }), settings)).status).toBe(403);

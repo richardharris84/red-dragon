@@ -1,8 +1,10 @@
 # Private analytics foundation
 
-This is an isolated, **synthetic-data-only** implementation in development.
-It is not deployed or integrated with the website or game and must not yet be
-used with real visitor or player information. It does not change the existing
+This is a **synthetic-data-only** implementation in development. It is not
+deployed or integrated with the game and must not yet be used with real
+visitor or player information. The website has experimental choice controls
+that are disabled unless `VITE_PRIVATE_ANALYTICS_URL` is configured; do not
+configure that variable for production. This work does not change the existing
 anonymous aggregate analytics service. The schema is not a migration for a
 live database.
 
@@ -15,9 +17,8 @@ The Worker requires both the expected Cloudflare Access application audience
 and owner email, and fails closed if the authenticated `ctx.access` context
 is missing or does not match. It ignores client-supplied identity headers.
 The SQL schema permits only the listed fields, with no free-form event payload.
-There is deliberately no deployment configuration, logging pipeline,
-production database or browser instrumentation. Tests create an in-memory
-database with synthetic records.
+There is deliberately no deployment configuration, logging pipeline or
+production database. Tests create an in-memory database with synthetic records.
 
 `collector.js` implements a separately hosted, fail-closed collector. It
 requires explicit enabling, an approved HTTPS privacy notice and version,
@@ -49,6 +50,14 @@ requirements change. A version change blocks game events until the browser has
 obtained the current notice and recorded the appropriate choice. The
 Cloudflare rate limiter is approximate and per-location; it is not a strict
 account-wide quota or a replacement for WAF and cost controls.
+
+The experimental browser client uses a separate game credential so the game
+server does not receive the deletion secret. Game event delivery is not
+implemented. In particular, do not connect it until previously issued game
+credentials and in-flight requests are blocked when a visitor moves from an
+opt-out region to an opt-in region without an affirmative choice. Browser-tab
+synchronization alone cannot enforce this at the collector. Any eventual
+integration must send credentials only to a verified trusted game server.
 
 Before any real data is collected or this report is deployed, complete the
 website consent and withdrawal controls, game integration, delivery and
