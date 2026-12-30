@@ -7,12 +7,16 @@ test('loads bot verification only on admission and retries without losing mobile
   let scripts = 0;
   let releaseScript;
   const scriptReady = new Promise(resolve => { releaseScript = resolve; });
+  let leaveRoom, confirmClosed;
+  const roomClosed = new Promise(resolve => { confirmClosed = resolve; });
   const admissions = [];
   await page.routeWebSocket('ws://127.0.0.1:3101/ws', socket => {
     const backend = socket.connectToServer();
+    leaveRoom = () => backend.send(JSON.stringify({ type: 'exit' }));
     backend.onMessage(raw => {
       const message = JSON.parse(String(raw));
       if (message.type === 'hello') message.features.push('turnstile-v1');
+      if (message.type === 'abandoned') confirmClosed();
       socket.send(JSON.stringify(message));
     });
     socket.onMessage(raw => {
@@ -62,9 +66,8 @@ test('loads bot verification only on admission and retries without losing mobile
   expect(admissions).toHaveLength(1);
   expect(admissions[0].verificationToken).toBe('browser-test-token-2');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  page.once('dialog', dialog => dialog.accept());
-  await page.locator('#top-abandon-lobby').click();
-  await expect(page.locator('#lobby')).toBeHidden();
+  leaveRoom();
+  await roomClosed;
 });
 
 test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
