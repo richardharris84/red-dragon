@@ -1,11 +1,11 @@
-// Isolated storage prototype: no endpoint or production caller imports this module.
+// The synthetic storage function is not used by the collector.
 import { RETENTION_MS } from './retention.js';
 
 const TYPES = new Set([
   'visit', 'room_created', 'room_joined', 'room_exited', 'disconnected',
   'match_started', 'match_ended',
 ]);
-const COLUMNS = [
+export const COLUMNS = [
   'id', 'schema_version', 'occurred_at_ms', 'event_type', 'ip', 'visit_id', 'room_id', 'match_id',
   'commander', 'map', 'mode', 'outcome', 'player_count', 'computer_count',
   'duration_ms', 'units_completed', 'buildings_completed',
@@ -20,33 +20,35 @@ const OPTIONAL_NUMBERS = {
   units_completed: 1_000_000_000, buildings_completed: 1_000_000_000,
 };
 
-function normalize(event, now) {
+export class ReportEventValidationError extends Error {}
+
+export function normalizeEvent(event, now) {
   if (!event || typeof event !== 'object' || Array.isArray(event) ||
       Object.keys(event).some(key => !COLUMNS.includes(key)) ||
       !Number.isSafeInteger(now) || now < 0 ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(event.id) ||
       event.schema_version !== 1 || !TYPES.has(event.event_type) ||
       !Number.isSafeInteger(event.occurred_at_ms) || event.occurred_at_ms < Math.max(0, now - RETENTION_MS) ||
-      event.occurred_at_ms > now) throw new Error('Invalid or expired report event');
+      event.occurred_at_ms > now) throw new ReportEventValidationError('Invalid or expired report event');
   for (const [key, limit] of Object.entries(OPTIONAL_TEXT)) {
     const value = event[key];
     if (value != null && (typeof value !== 'string' || value.length < 1 ||
         value.length > limit || Array.from(value).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)))
-      throw new Error(`Invalid report event field: ${key}`);
+      throw new ReportEventValidationError(`Invalid report event field: ${key}`);
   }
   for (const [key, limit] of Object.entries(OPTIONAL_NUMBERS)) {
     const value = event[key];
     if (value != null && (!Number.isSafeInteger(value) || value < 0 || value > limit))
-      throw new Error(`Invalid report event field: ${key}`);
+      throw new ReportEventValidationError(`Invalid report event field: ${key}`);
   }
-  if (event.event_type === 'visit' && !event.visit_id) throw new Error('Visit ID is required');
-  if (event.event_type !== 'visit' && !event.room_id) throw new Error('Room ID is required');
-  if (event.event_type.startsWith('match_') && !event.match_id) throw new Error('Match ID is required');
+  if (event.event_type === 'visit' && !event.visit_id) throw new ReportEventValidationError('Visit ID is required');
+  if (event.event_type !== 'visit' && !event.room_id) throw new ReportEventValidationError('Room ID is required');
+  if (event.event_type.startsWith('match_') && !event.match_id) throw new ReportEventValidationError('Match ID is required');
   return Object.fromEntries(COLUMNS.map(key => [key, event[key] ?? null]));
 }
 
 export async function storeSyntheticEvent(db, event, now = Date.now()) {
-  const record = normalize(event, now);
+  const record = normalizeEvent(event, now);
   const placeholders = COLUMNS.map(() => '?').join(', ');
   const result = await db.batch([
     db.prepare(`INSERT INTO report_events (${COLUMNS.join(', ')})
