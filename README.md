@@ -260,7 +260,7 @@ Without a configured server, Pages is only a static frontend and cannot run mult
 
 The Cloudflare long-lived asset cache is intended only for successful, public responses under `/assets/`. That namespace is reserved for Vite's content-hashed output: do not add `client/public/assets` or emit unhashed files there. The build rejects both, and tests verify that changed script and asset contents receive new URLs. HTML, root-level public files, errors, requests with queries or credentials, and responses with private cache directives must not be eligible for the 30-day policy.
 
-The page's favicon is built from `client/favicon-source.png` into a content-hashed asset. Keep it identical to the 32-pixel image in the legacy `client/public/favicon.ico`, which remains available at `/favicon.ico`; an asset-cache test checks both files.
+The page's favicon is inlined from `client/favicon-source.png` into the built HTML, eliminating its separate request without changing the image. Keep it identical to the 32-pixel image in the legacy `client/public/favicon.ico`, which remains available at `/favicon.ico`; an asset-cache test verifies the image and production inlining. Previously deployed hashed favicon URLs remain subject to normal asset retention.
 
 Pages deployments retain retired hashed assets for 31 days after replacement. The deployment reads the published retention manifest and verifies its workflow-run identity against the latest successful Pages deployment, then checks each retained asset's SHA-256 before republishing it. Deployments fail rather than discard retention state if the manifest or assets are unavailable, inconsistent, or altered. The one-time bootstrap uses the Pages artifact from run `51881674343`, which must still be available and must match the live site; if it has expired, bootstrap requires an independently verified copy of that deployment. Manually deployed versions and sessions older than the retention window are not guaranteed. Verify the Cloudflare rules and live responses separately before enabling a long-lived policy.
 
@@ -278,6 +278,150 @@ curl.exe -sSI https://dragonisles.app/assets/nonexistent-cache-check.js
 The public asset should show the 30-day policy and can show `cf-cache-status: HIT`; a credentialed request should bypass shared caching, and a missing asset should be `404` with `no-store`. Do not purge the entire zone to test a rule; use targeted URLs if a purge is necessary.
 
 `asset-expiry-worker` is an experimental, unrouted prototype; the response-header transform above handles production asset expiry instead. A staging test and a temporary favicon-only production route verified the prototype on a cache hit; cache misses and broader routing have not been validated. Conditional `304` responses are passed through unchanged. Do not deploy a production route until those cases, existing cache safeguards, fail-open behavior and the account-wide Worker quota shared with gameplay analytics have been reviewed and verified.
+
+#### Performance tuning runbook (proposed dashboard changes)
+
+The settings above describe the existing deployment, not changes automatically applied by a repository build. On 30 December 2026, live checks with `Accept-Encoding: br, gzip` observed:
+
+| Resource | Status / type | Delivery |
+| --- | --- | --- |
+| `/` | `200`, HTML | gzip, `Cache-Control: max-age=600` |
+| `/assets/index-Cy-cgORL.js` | `200`, JavaScript | gzip, `max-age=2592000, immutable` |
+| `/assets/index-UQ0tI_4U.css` | `200`, CSS | gzip, `max-age=2592000, immutable` |
+| `/assets/cinzel-latin-DMUuCU8H.woff2`, `/assets/dm-sans-latin-Xz1IZZA0.woff2` | `200`, `font/woff2` | Already internally compressed WOFF2, same 30-day cache policy |
+| `/assets/favicon-source-BM6G_nyX.png` | `200`, `image/png`, valid 32 x 32 PNG, 2,860 bytes | Same 30-day cache policy; the reported error was not reproducible |
+| `/assets/definitely-missing-12345678.js` | `404` | `no-store`, cache bypass |
+
+These are header checks, not a new Pingdom score or a load-time benchmark. The live homepage contained Cloudflare's email-decoding script, but no Web Analytics beacon. `/cdn-cgi/` alone does not establish that Web Analytics is enabled.
+
+**1. Keep the actual origin configuration in mind.** This frontend uses **GitHub Pages**, not Cloudflare Pages, Netlify, Vercel, or the Render game server. GitHub Pages does not honor `_headers`, `vercel.json`, or `netlify.toml`, and does not expose custom response-header or precompressed-sidecar configuration. Do not add those files expecting them to change this deployment. Apply browser-header changes at Cloudflare; leave DNS, TLS, the game service, and deployment gates unchanged.
+
+**2. Set one-year browser caching only for successful public hashed assets.**
+
+- In Cloudflare, select `dragonisles.app` and open **Caching > Configuration > Browser Cache TTL**. Choose **Respect Existing Headers**, not a zone-wide one-year override.
+- In **Rules > Cache Rules**, preserve the existing public-request marker and bypass safeguards described above. The asset namespace selector is:
+
+  ```text
+  (http.host eq "dragonisles.app" and starts_with(http.request.uri.path, "/assets/"))
+  ```
+
+  This selector alone is **not** a safe replacement for the existing conditions. Keep the query, method, credential, truncated-header, public-response and error safeguards. The Vite build enforces hashed names in this namespace; do not extend it to `/cdn-cgi/` or the separate asset hostname.
+- For qualifying public asset requests, use **Eligible for cache** and **Browser TTL: Respect origin**. Retain the existing guarded edge-cache configuration, or use **Edge TTL: Use cache-control header if present, bypass cache if not**. Do not force-cache private responses, redirects or errors with an unconditional status-code TTL. Edge TTL and browser TTL are independent: a response-header transform changes what browsers see, **not** the edge cache's TTL decision.
+- In **Rules > Transform Rules > Modify Response Header**, edit the existing successful-public-hashed-asset rule (retaining its complete eligibility expression). Set the **static** `Cache-Control` value to exactly:
+
+  ```http
+  Cache-Control: public, max-age=31536000, immutable
+  ```
+
+  Keep the unsafe-response `no-store` rule effective. Do not replace its conditions with the namespace selector alone.
+- For legacy clients/Pingdom, the existing eligible-asset transform can retain `Expires: Thu, 31 Dec 2037 23:59:59 GMT`. This is a fixed legacy fallback, **not** a rolling one-year expiry; standards-compliant clients prioritize `max-age`. Do not calculate a one-year expiry at build time or set a fake `Content-Encoding` header. For a rolling `Expires = Date + 31536000 seconds`, use an origin that supports dynamic expiry (Nginx example below); standard static header files cannot generate that date per response. The experimental Worker is not approved for this production change.
+
+**3. Revalidate every HTML entry point immediately.** Add a later Cache Rule with **Bypass cache** for:
+
+```text
+(http.host eq "dragonisles.app" and
+ (http.request.uri.path in {"/" "/index.html" "/story" "/story/" "/story/index.html"}
+  or ends_with(http.request.uri.path, ".html")))
+```
+
+In a response-header transform matching that same expression, **set** `Cache-Control: no-cache, max-age=0, must-revalidate` and **remove** `Expires`. Extend/replace the existing homepage-only Expires removal rule, so it covers the story too. Use **Set**, not **Add**, to avoid conflicting duplicate headers. Verify no later rule overrides this policy. Already-fresh browser copies cannot be recalled remotely; the old ten-minute HTML policy can persist until it expires. If stale HTML exists at the edge, purge only the affected HTML URLs after saving the rules, never the entire zone.
+
+Keep the 31-day retired-asset retention window: it supports old pages during normal deployments, but does not guarantee sessions kept open longer than 31 days. A year-long browser TTL is not a promise that an evicted asset remains downloadable forever.
+
+**4. Prefer Brotli with gzip fallback.** Open **Rules > Overview > Create rule > Compression Rule**. Replace or broaden **Prefer gzip for HTML** (avoid a later matching gzip-only rule) using:
+
+```text
+(http.host eq "dragonisles.app" and
+ http.response.content_type.media_type in {
+   "text/html" "text/css" "text/plain" "text/javascript"
+   "application/javascript" "application/json" "application/manifest+json"
+   "application/xml" "text/xml" "image/svg+xml"
+ })
+```
+
+Choose **Brotli**, then **Gzip** as the ordered algorithms (`brotli`, `gzip` in the API). Cloudflare negotiates with `Accept-Encoding`; no supported algorithm means an uncompressed response. Do not add `no-transform`, which prevents recompression. Test both a Brotli-capable and a gzip-only request, including a real GET. WOFF2 and PNG/JPEG/WebP are already compressed binary formats: a missing outer `Content-Encoding` is normal and does not justify recompressing them. If uncompressed TTF/OTF fonts are introduced later, include their media types in the compression rule.
+
+Vite's build size report estimates gzip size; it does not configure serving. A `vite-plugin-compression` build emitting `.gz`/`.br` files would **not** make GitHub Pages negotiate those files, and would also need coordinated changes to the hashed-asset guard and retention manifest. No compression dependency is needed here: HTML, JS and CSS are already gzip-compressed at the edge.
+
+**5. Remove the favicon request and review Cloudflare-owned scripts.** Build and publish the inline-favicon change through the existing validation/deploy workflow; the built `rel="icon"` should be a `data:image/png;base64,...` URL. The exact previously flagged URL currently works, so do not claim a confirmed 404/MIME root cause or disable cache protections to address it. If another favicon URL fails, capture the complete URL/status from Pingdom, compare it with freshly fetched HTML, and check deployment/retention history.
+
+In **Web Analytics > dragonisles.app > Automatic setup**, check the actual current setting. Disable automatic injection only if you accept losing browser page-view/performance analytics; remove any separately installed snippet as well if present. This does not disable server-to-Worker aggregate match metrics. Cloudflare's email-decoding script is separate: optionally turn off **Email Address Obfuscation** in the zone's Scrape Shield settings if eliminating that request is worth exposing the already-public contact email to scrapers. Neither is required for game functionality. Do not try to control `static.cloudflareinsights.com` headers from this zone, or blanket-disable `/cdn-cgi/` security features. Pingdom's legacy component grades can still flag provider-owned scripts; a 100/100 score cannot be guaranteed.
+
+**Alternative origin examples (not active on GitHub Pages).** If deliberately migrating later, a Netlify/Cloudflare Pages `_headers` file can express the browser policy below. The wildcard is safe only while `/assets/` contains exclusively immutable build output; verify the platform's error responses do not inherit immutable caching. Keep platform-native compression enabled. `Expires` is omitted here because the file cannot express a rolling date.
+
+```text
+/
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/index.html
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/story
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/story/
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/story/index.html
+  Cache-Control: no-cache, max-age=0, must-revalidate
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+```
+
+For Nginx, these locations belong inside the static site's `server` block, with the normal `mime.types` included and the document root set to the build output. `expires 1y` generates both rolling `Expires` and `Cache-Control: max-age=31536000`; the second Cache-Control field is combined with it by HTTP clients. Do not use `always` on the asset headers, or route missing assets to the HTML fallback.
+
+```nginx
+gzip on;
+gzip_vary on;
+gzip_min_length 256;
+gzip_types text/css application/javascript text/javascript application/json
+           application/manifest+json application/xml text/xml image/svg+xml;
+# text/html is compressed by gzip automatically.
+
+location ~* "^/assets/[^/]+-[a-z0-9_-]{8}\.[a-z0-9]+$" {
+    try_files $uri =404;
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+    error_page 404 = @missing_asset;
+}
+location /assets/ {
+    add_header Cache-Control "no-store" always;
+    return 404;
+}
+location @missing_asset {
+    add_header Cache-Control "no-store" always;
+    return 404;
+}
+location / {
+    try_files $uri $uri/ =404;
+    expires off;
+    add_header Cache-Control "no-cache, max-age=0, must-revalidate" always;
+}
+```
+
+Gzip is built into typical Nginx distributions. Brotli/static `.br` serving requires an installed Brotli module and negotiation configuration; do not enable unsupported directives or serve compressed bytes without the matching encoding. Cloudflare can supply Brotli independently of origin gzip.
+
+**6. Verify after deployment/dashboard changes.** On Windows use `curl.exe`; on macOS/Linux use `curl`. These `-I` checks explicitly advertise compression:
+
+```powershell
+curl.exe -sS -I -H "Accept-Encoding: br, gzip" https://dragonisles.app/
+curl.exe -sS -I -H "Accept-Encoding: br, gzip" https://dragonisles.app/story/
+curl.exe -sS -I -H "Accept-Encoding: br, gzip" https://dragonisles.app/assets/index-Cy-cgORL.js
+curl.exe -sS -I -H "Accept-Encoding: gzip" https://dragonisles.app/assets/index-UQ0tI_4U.css
+curl.exe -sS -I https://dragonisles.app/assets/cinzel-latin-DMUuCU8H.woff2
+curl.exe -sS -I https://dragonisles.app/assets/dm-sans-latin-Xz1IZZA0.woff2
+```
+
+Substitute current JS/CSS/font names from deployed HTML/CSS after each build. Also check actual GET headers (body discarded), favicon inlining, and negative cases:
+
+```powershell
+curl.exe -sS -D - -o NUL -H "Accept-Encoding: br, gzip" https://dragonisles.app/
+curl.exe -sS https://dragonisles.app/ | Select-String 'rel="icon"|beacon|cdn-cgi'
+curl.exe -sS -I -H "Cookie: cache_test=1" https://dragonisles.app/assets/index-Cy-cgORL.js
+curl.exe -sS -I -H "Authorization: Bearer cache-test" https://dragonisles.app/assets/index-Cy-cgORL.js
+curl.exe -sS -I "https://dragonisles.app/assets/index-Cy-cgORL.js?cache-test=1"
+curl.exe -sS -I https://dragonisles.app/assets/definitely-missing-12345678.js
+```
+
+Expect public successful assets to have the exact one-year Cache-Control policy and an eligible-asset Expires value; HTML should have the revalidation policy and no Expires. Text GETs should report `Content-Encoding: br` (or gzip when only gzip is offered) and `Vary: Accept-Encoding`. Unsafe requests must not get the public immutable policy; the missing asset must remain `404`/`no-store`. Repeat a public asset request to check a cache hit, but do not require a HIT from every point of presence.
+
+Finally rerun Pingdom from the same region and inspect its waterfall rather than comparing unlike runs. Keep CSS in the head, same-origin/self-hosted fonts, one reference per JS/CSS asset, no empty `src`/`href`, and no new cookies or external hosts. The inline favicon changes no visual design and removes one explicit network request, at the cost of roughly 3.8 KB of base64 in the uncompressed HTML. In the local production build, Node's default gzip produced 11,416-byte HTML, 3,379 bytes more than the same document with the old external icon URL: about 519 extra combined body bytes after subtracting the removed 2,860-byte PNG, before HTTP headers. This trades a small body-size increase for one fewer request; it is not a measured load-time improvement. Revert `?inline` to `?no-inline` to roll it back; dashboard rules must be rolled back separately.
 
 ### Search discovery
 

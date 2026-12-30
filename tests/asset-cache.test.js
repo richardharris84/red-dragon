@@ -11,7 +11,7 @@ import config, { protectCachedAssets } from '../vite.config.js';
 const errorContext = { error(message) { throw new Error(message); } };
 
 describe('long-lived asset cache safety', () => {
-  it('uses the 32-pixel image from the legacy favicon as the hashed favicon', async () => {
+  it('inlines the original 32-pixel favicon without a separate asset request', async () => {
     const source = await readFile(new URL('../client/favicon-source.png', import.meta.url));
     const legacy = await readFile(new URL('../client/public/favicon.ico', import.meta.url));
     const entries = Array.from({ length: legacy.readUInt16LE(4) }, (_, index) => 6 + index * 16);
@@ -19,6 +19,23 @@ describe('long-lived asset cache safety', () => {
     expect(entry).toBeDefined();
     const offset = legacy.readUInt32LE(entry + 12);
     expect(source).toEqual(legacy.subarray(offset, offset + legacy.readUInt32LE(entry + 8)));
+    const home = await readFile(new URL('../client/index.html', import.meta.url), 'utf8');
+    const icon = home.match(/<link rel="icon"[^>]+>/)[0];
+    const root = await mkdtemp(join(tmpdir(), 'favicon-build-test-'));
+    try {
+      await writeFile(join(root, 'index.html'), `<!doctype html><html><head>${icon}</head><body></body></html>`);
+      await writeFile(join(root, 'favicon-source.png'), source);
+      const result = await build({
+        configFile: false, root, publicDir: false, logLevel: 'silent', build: { write: false },
+      });
+      const html = result.output.find(item => item.fileName === 'index.html').source;
+      const data = html.match(/href="data:image\/png;base64,([^"]+)"/)?.[1];
+      expect(data).toBeDefined();
+      expect(Buffer.from(data, 'base64')).toEqual(source);
+      expect(result.output.some(item => item.fileName.endsWith('.png'))).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('rejects public files or unhashed output in the cached namespace', () => {
