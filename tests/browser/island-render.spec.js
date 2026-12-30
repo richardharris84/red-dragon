@@ -212,3 +212,45 @@ test('damaged buildings show bounded, noninteractive fire and release it', async
       removed: true, disposed: 2, replacedDisposed: 2, resetDisposed: 2,
     });
 });
+
+test('batches transient effects and reuses projectile instances across snapshots', async ({ page }) => {
+  const slots = Array.from({ length: 3 }, (_, i) => ({
+    name: `Player ${i}`, controller: i ? 'ai' : 'human', hero: 'warden', team: i,
+  }));
+  const state = createGame(slots, 42);
+  const view = snapshot(state, 0);
+  view.effects = Array.from({ length: 20 }, (_, i) => ({
+    x: 20 + i, z: 30, kind: i % 2 ? 'heal' : 'blast', radius: i % 4 < 2 ? 1 : 4.5,
+  }));
+  view.projectiles = Array.from({ length: 60 }, (_, i) => ({
+    id: i, x: 20 + i, z: 40, kind: 'ranger', color: 'red',
+  }));
+  await page.goto('/');
+  const result = await page.evaluate(async data => {
+    const { Battlefield } = await import('/scene.js');
+    const container = document.createElement('div');
+    Object.assign(container.style, { position: 'fixed', inset: '0' });
+    document.body.append(container);
+    const scene = new Battlefield(container, () => {}, { quality: 'low' });
+    scene.renderer.setAnimationLoop(null);
+    scene.setView(data);
+    const initial = [...scene.effectBatches.values()];
+    const initialGeometry = initial.map(batch => batch.geometry);
+    const initialMaterial = initial.map(batch => batch.material);
+    const initialCounts = initial.map(batch => batch.count).sort((a, b) => a - b);
+    scene.setView({
+      ...data,
+      tick: data.tick + 1,
+      effects: data.effects.map(effect => ({ ...effect, x: effect.x + 1 })),
+      projectiles: data.projectiles.map(projectile => ({ ...projectile, x: projectile.x + 1 })),
+    });
+    const reused = initial.every((batch, i) => batch === [...scene.effectBatches.values()][i] &&
+      batch.geometry === initialGeometry[i] && batch.material === initialMaterial[i]);
+    const empty = { ...data, effects: [], projectiles: [] };
+    scene.setView(empty);
+    const cleared = initial.every(batch => batch.count === 0);
+    scene.renderer.dispose(); container.remove();
+    return { batches: scene.effectRoot.children.length, counts: initialCounts, reused, cleared };
+  }, view);
+  expect(result).toEqual({ batches: 5, counts: [5, 5, 5, 5, 60], reused: true, cleared: true });
+});
