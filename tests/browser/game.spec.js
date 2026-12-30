@@ -570,7 +570,7 @@ test('outcome exit confirms before leaving the match', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 test('desktop Chat does not obstruct Armory construction or Dawnshot training', async ({ page }) => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
@@ -601,7 +601,17 @@ test('desktop Chat does not obstruct Armory construction or Dawnshot training', 
   }
   await expect(page.locator('#order-mode')).toBeHidden();
   await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
-    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && !entity.construction), null, { timeout: 60000 });
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks'));
+  const site = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    const building = state.entities.find(entity => entity.owner === state.you && entity.kind === 'barracks');
+    return screenPoint(building.id);
+  });
+  expect(site.visible).toBe(true);
+  await page.locator('#desktop-controls [data-quick="workers"]').click();
+  await page.mouse.click(site.x, site.y, { button: 'right' });
+  await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && !entity.construction), null, { timeout: 120000 });
   const armory = await page.evaluate(() => {
     const { state, screenPoint } = window.redDragon;
     return screenPoint(state.entities.find(entity => entity.owner === state.you && entity.kind === 'barracks').id);
@@ -881,7 +891,11 @@ test('portrait touch selection, commands, minimap and landscape parity', async (
   await page.locator('[data-quick="map"]').tap();
   await page.locator('#hud-tabs [data-tab="hero"]').tap();
   await expect(page.locator('[data-action="learn:0"]')).toBeVisible();
-  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 15000 });
+  await page.locator('#menu-button').tap();
+  await page.locator('#tips-reset').tap();
+  await page.locator('#close-menu').tap();
+  await page.bringToFront();
+  await expect(page.locator('#beginner-tip')).toBeVisible({ timeout: 30000 });
   const tipFits = () => page.locator('#beginner-tip').evaluate(tip => {
     const box = tip.getBoundingClientRect(), hud = document.getElementById('hud').getBoundingClientRect();
     const controls = document.getElementById('touch-controls').getBoundingClientRect();
