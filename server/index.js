@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import { MatchStore } from './store.js';
 import { GameService } from './service.js';
 import { MatchMetrics } from './match-metrics.js';
+import { PrivateGameDelivery } from './private-game-delivery.js';
 import { createJoshHandler } from './josh.js';
 import { VERSION } from '../shared/content.js';
 
@@ -27,9 +28,21 @@ export async function startServer(options = {}) {
     store.close();
     throw error;
   }
+  const privateOptions = options.privateAnalytics ?? {
+    url: process.env.PRIVATE_REPORT_GAME_URL, token: process.env.PRIVATE_REPORT_GAME_TOKEN,
+  };
+  let privateDelivery = options.privateDelivery, ownsPrivateDelivery = false;
+  if (!privateDelivery && (privateOptions.url || privateOptions.token)) {
+    try {
+      privateDelivery = new PrivateGameDelivery(privateOptions);
+      ownsPrivateDelivery = true;
+    } catch (error) {
+      console.error(`Private game analytics is disabled: ${error.message}`);
+    }
+  }
   let service;
-  try { service = new GameService(store, { ...options, matchMetrics }); }
-  catch (error) { await matchMetrics.close(); store.close(); throw error; }
+  try { service = new GameService(store, { ...options, matchMetrics, privateDelivery }); }
+  catch (error) { if (ownsPrivateDelivery) privateDelivery.close(); await matchMetrics.close(); store.close(); throw error; }
   const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
   const http = createServer((request, response) => {
     if (request.url === '/ask-josh') { void askJosh(request, response); return; }
@@ -56,13 +69,14 @@ export async function startServer(options = {}) {
       http.listen(port, host, resolveListen);
     });
   } catch (error) {
-    service.close(); await matchMetrics.close(); store.close();
+    service.close(); if (ownsPrivateDelivery) privateDelivery.close(); await matchMetrics.close(); store.close();
     throw error;
   }
   return {
     http, store, service, port: http.address().port,
     close: async () => {
       service.close();
+      if (ownsPrivateDelivery) privateDelivery.close();
       await new Promise(resolveClose => wss.close(resolveClose));
       await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
       await matchMetrics.close();

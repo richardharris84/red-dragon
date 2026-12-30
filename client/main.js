@@ -33,6 +33,7 @@ const sound = new Soundscape(toast);
 const guide = new Guidance(toast);
 const groups = new Map();
 const commanderNameKey = 'red-dragon-commander-name-v1';
+let connection, analytics;
 function toast(message) {
   $('toast').textContent = message; $('toast').hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6500);
@@ -64,9 +65,10 @@ if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
     }
     if (['choice', 'notice', 'error'].includes(state.status)) banner.hidden = false;
     if (!banner.hidden) $('private-analytics-banner-message').textContent = messages[state.status];
+    connection?.syncPrivateAnalytics();
   };
   try {
-    const analytics = new PrivateAnalytics({
+    analytics = new PrivateAnalytics({
       url: import.meta.env.VITE_PRIVATE_ANALYTICS_URL, storage: localStorage, locks: navigator.locks,
       fetcher: window.fetch.bind(window), randomUUID: () => crypto.randomUUID(), onChange: renderAnalytics,
       afterNotice: () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -180,7 +182,7 @@ $('player-name').addEventListener('change', () => {
   const name = $('player-name').value.trim();
   if (name) rememberCommanderName(name);
 });
-const connection = new Connection(receive, (status, live) => {
+connection = new Connection(receive, (status, live) => {
   if (!live) {
     guide.disconnect();
     if (mode?.action === 'build') delete mode.pending;
@@ -191,6 +193,13 @@ const connection = new Connection(receive, (status, live) => {
 }, message => {
   $('setup-error').textContent = message; toast(message);
 });
+if (analytics && import.meta.env.VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER) {
+  try {
+    connection.configurePrivateAnalytics(import.meta.env.VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER, () => analytics.gameSubject());
+  } catch (error) {
+    toast(`Private game analytics configuration error: ${error.message}`);
+  }
+}
 function appendChat(entry) {
   const line = document.createElement('p');
   line.textContent = `${entry.channel === 'allies' ? '[Allies] ' : ''}${entry.name}: ${entry.text}`;

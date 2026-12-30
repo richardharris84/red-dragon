@@ -53,8 +53,8 @@ function request(form, path = '/') {
 
 function insert(db, id, time, options = {}) {
   db.sqlite.prepare(`INSERT INTO report_events
-    (id, occurred_at_ms, event_type, ip, room_id, commander) VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(id, time, options.type ?? 'visit', options.ip ?? null, options.room ?? null, options.commander ?? null);
+    (id, occurred_at_ms, event_type, ip, visit_id, room_id, commander) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, time, options.type ?? 'visit', options.ip ?? null, options.visit ?? null, options.room ?? null, options.commander ?? null);
 }
 
 afterEach(() => vi.useRealTimers());
@@ -113,6 +113,29 @@ describe('private report prototype', () => {
       expect(second).toContain('Showing 1 event(s)');
       expect(second).toContain('name-0');
       expect(second).not.toContain('Next page');
+    } finally { db.sqlite.close(); }
+  });
+
+  it('links an IP filter to game events through visits in the requested period', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const db = database();
+    try {
+      insert(db, 'visit-a', now - day, { ip: '192.0.2.1', visit: 'subject-a', commander: 'matching-visit' });
+      insert(db, 'visit-b', now - day, { ip: '192.0.2.2', visit: 'subject-b', commander: 'other-visit' });
+      insert(db, 'visit-old', now - 4 * day, { ip: '192.0.2.1', visit: 'subject-old' });
+      insert(db, 'game-a', now, { type: 'match_started', visit: 'subject-a', room: 'ROOM', commander: 'matching-game' });
+      insert(db, 'game-b', now, { type: 'match_started', visit: 'subject-b', room: 'ROOM', commander: 'other-game' });
+      insert(db, 'game-old', now, { type: 'match_started', visit: 'subject-old', room: 'ROOM', commander: 'old-linked-game' });
+      const byIp = await (await worker.fetch(request({ window: '72h', ip: '192.0.2.1' }), env(db), context())).text();
+      expect(byIp).toContain('matching-visit');
+      expect(byIp).toContain('matching-game');
+      expect(byIp).not.toContain('other-visit');
+      expect(byIp).not.toContain('other-game');
+      expect(byIp).not.toContain('old-linked-game');
+      const byRoom = await (await worker.fetch(request({ window: '72h', ip: '192.0.2.1', room: 'ROOM' }), env(db), context())).text();
+      expect(byRoom).toContain('matching-game');
+      expect(byRoom).not.toContain('matching-visit');
+      expect(byRoom).toContain('Showing 1 event(s)');
     } finally { db.sqlite.close(); }
   });
 

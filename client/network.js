@@ -3,6 +3,8 @@ import { CELL } from '../shared/content.js';
 import { unpackFog } from '../shared/fog.js';
 
 const STORAGE = 'red-dragon-session-v1';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const SECRET = /^[0-9a-f]{64}$/;
 
 export class Connection {
   constructor(onMessage, onStatus, onError) {
@@ -23,6 +25,7 @@ export class Connection {
   }
   async open(url) {
     this.features = [];
+    this.privateSent = null;
     clearTimeout(this.retryTimer);
     let parsed;
     try { parsed = new URL(url); }
@@ -61,6 +64,7 @@ export class Connection {
         if (value.type === 'hello') {
           this.features = Array.isArray(value.features) ? value.features : [];
           if (this.features.includes('races-v1')) this.send({ type: 'clientFeatures', races: true, fantasyMap: this.features.includes('fantasy-map-v1') });
+          this.syncPrivateAnalytics();
           clearTimeout(timeout); greeted = true; this.retry = 0; this.onStatus('Connected', true); resolve();
         }
         if (value.type === 'session') {
@@ -90,6 +94,39 @@ export class Connection {
   send(message) {
     if (this.socket?.readyState !== WebSocket.OPEN) { this.onError('Not connected. Your match may have ended if everyone disconnected.'); return false; }
     this.socket.send(JSON.stringify(message)); return true;
+  }
+  configurePrivateAnalytics(trustedUrl, getSubject) {
+    if (!trustedUrl) return;
+    const parsed = new URL(trustedUrl);
+    if (parsed.protocol !== 'wss:' || parsed.username || parsed.password || parsed.search || parsed.hash ||
+        parsed.pathname !== '/ws' || typeof getSubject !== 'function')
+      throw new Error('Private game analytics needs an exact trusted WSS /ws server URL.');
+    this.privateServer = parsed.href;
+    this.getPrivateSubject = getSubject;
+    this.syncPrivateAnalytics();
+  }
+  syncPrivateAnalytics() {
+    if (!this.privateServer || this.url !== this.privateServer ||
+        !this.features?.includes('private-game-analytics-v1') || this.socket?.readyState !== WebSocket.OPEN) return;
+    let subject;
+    try {
+      const value = this.getPrivateSubject();
+      if (value && (!UUID.test(value.subject_id) || !SECRET.test(value.game_secret)))
+        throw new Error('Invalid private analytics credential.');
+      subject = value ? { subject_id: value.subject_id, game_secret: value.game_secret } : null;
+    } catch {
+      subject = null;
+      this.onError('Private game analytics choices could not be read; stopping reporting could not be confirmed.');
+    }
+    const serialized = subject ? JSON.stringify(subject) : null;
+    if (serialized === this.privateSent) return;
+    try {
+      this.socket.send(JSON.stringify({ type: 'privateAnalytics', subject }));
+      this.privateSent = serialized;
+    } catch {
+      if (!subject && this.privateSent) this.socket.close();
+      this.onError('Private game analytics could not update the game server.');
+    }
   }
   command(command) { return this.send({ type: 'command', seq: ++this.seq, command }); }
   scheduleRetry() {

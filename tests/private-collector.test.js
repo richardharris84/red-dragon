@@ -1,9 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import collector from '../private-report/collector.js';
 import report from '../private-report/index.js';
 import { PrivateGameDelivery } from '../server/private-game-delivery.js';
+import { GameService } from '../server/service.js';
+import { MatchStore } from '../server/store.js';
 
 const now = Date.parse('2026-12-30T12:00:00Z');
 const origin = 'https://game.example.test';
@@ -183,6 +186,49 @@ describe('private analytics collector', () => {
         expect(errors[0]).toContain('HTTP 403');
       } finally { delivery.close(); }
     } finally { db.sqlite.close(); }
+  });
+
+  it('records synthetic game lifecycle events and cancels pending delivery on withdrawal', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const db = database(), store = new MatchStore(':memory:'), errors = [];
+    const settings = env(db);
+    const delivery = new PrivateGameDelivery({
+      url: 'https://collector.example.test/game', token: gameToken,
+      fetcher: (url, options) => collector.fetch(new Request(url, options), settings),
+      reportError: message => errors.push(message),
+    });
+    const service = new GameService(store, { autoTick: false, privateDelivery: delivery });
+    const socket = new EventEmitter();
+    Object.assign(socket, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+    try {
+      const prepared = await prepare(settings, { country: 'DE' });
+      expect((await collector.fetch(request('/register', { ...prepared, decision: 'allow', event_id: uuid(40) }, { country: 'DE' }), settings)).status).toBe(204);
+      service.attach(socket);
+      const send = message => service.receive(socket, JSON.stringify(message));
+      await send({ type: 'privateAnalytics', subject: { subject_id: prepared.subject_id, game_secret: prepared.game_secret } });
+      await send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' });
+      for (const slot of [1, 2]) await send({ type: 'configure', slot, controller: 'ai', hero: 'mage', team: slot });
+      await send({ type: 'ready', ready: true });
+      await send({ type: 'start' });
+      const runtime = service.rooms.get(service.sessions.get(socket).code);
+      runtime.data.game.players[0].milestones = { train: 2, build: 1 };
+      runtime.data.game.players[1].eliminated = true;
+      runtime.data.game.players[2].eliminated = true;
+      service.tick();
+      for (let i = 0; i < 3; i++) await delivery.deliver();
+      expect(delivery.queue).toHaveLength(0);
+      expect(db.sqlite.prepare('SELECT event_type FROM report_events ORDER BY rowid').all().map(row => row.event_type))
+        .toEqual(['visit', 'room_created', 'match_started', 'match_ended']);
+      expect(db.sqlite.prepare("SELECT outcome, units_completed, buildings_completed FROM report_events WHERE event_type = 'match_ended'").get())
+        .toEqual({ outcome: 'victory', units_completed: 2, buildings_completed: 1 });
+      service.privateEvent(service.sessions.get(socket), 'room_exited', runtime.data);
+      expect(delivery.queue).toHaveLength(1);
+      expect((await collector.fetch(request('/withdraw', prepared), settings)).status).toBe(204);
+      await send({ type: 'privateAnalytics', subject: null });
+      expect(delivery.queue).toHaveLength(0);
+      expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+      expect(errors).toEqual([]);
+    } finally { service.close(); delivery.close(); store.close(); db.sqlite.close(); }
   });
 
   it('blocks registration even if withdrawal arrives before an in-flight registration', async () => {

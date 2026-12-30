@@ -64,6 +64,15 @@ export class PrivateAnalytics {
     this.storage.setItem(STORAGE_KEY, JSON.stringify(this.preference));
   }
 
+  gameSubject() {
+    if (this.state.status !== 'active' || this.pendingWithdrawal || this.storage.getItem(OPT_OUT_KEY) !== null)
+      return null;
+    const preference = this.read();
+    if (preference.choice !== 'allow' || !preference.registered ||
+        preference.policyVersion !== this.policy?.version) return null;
+    return { subject_id: preference.credential.subject_id, game_secret: preference.credential.game_secret };
+  }
+
   async request(path, body) {
     const response = await this.fetcher(`${this.url}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
@@ -155,6 +164,8 @@ export class PrivateAnalytics {
         this.storage.removeItem(OPT_OUT_KEY);
       }
       if (!explicit && this.preference.choice === 'off') { this.publish('off'); return; }
+      if (!explicit && this.preference.choice === 'allow' && this.preference.policyVersion === this.policy.version)
+        choice = 'allow';
       this.preference.choice = choice;
       this.preference.policyVersion = this.policy.version;
       if (this.preference.credential && !this.preference.registered &&

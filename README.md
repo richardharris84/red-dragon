@@ -188,7 +188,13 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `VITE_SERVER_URL` | Public `wss://…/ws` endpoint baked into the client build. Never put secrets in `VITE_` variables. |
 | `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
 | `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
+| `VITE_PRIVATE_ANALYTICS_URL`, `VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER` | Experimental private-report collector origin and exact trusted WSS server; **leave unset in production**. |
+| `PRIVATE_REPORT_GAME_URL`, `PRIVATE_REPORT_GAME_TOKEN` | Experimental game-event collector URL and secret server token; **leave unset in production**. |
 | `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
+
+Private reporting is incomplete and is not approved for real data. See the
+[private-report development notes](private-report/README.md) for its remaining
+privacy and operational prerequisites.
 
 ### Cloudflare Web Analytics
 

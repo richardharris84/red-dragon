@@ -1005,6 +1005,124 @@ describe('durable authoritative sessions', () => {
     await host.wait(m => m.type === 'state' && m.room.fault);
     app.store.save = save;
   });
+  it('records consented room and match lifecycle events without saving the game credential', async () => {
+    const store = new MatchStore(':memory:');
+    const delivery = { enqueue: vi.fn(), cancel: vi.fn() };
+    const service = new GameService(store, { autoTick: false, privateDelivery: delivery });
+    const socket = new EventEmitter();
+    Object.assign(socket, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+    const subject = { subject_id: '00000000-0000-4000-8000-000000000001', game_secret: 'a'.repeat(64) };
+    const send = message => service.receive(socket, JSON.stringify(message));
+    try {
+      service.attach(socket);
+      expect(JSON.parse(socket.send.mock.calls[0][0]).features).toContain('private-game-analytics-v1');
+      await send({ type: 'privateAnalytics', subject: { ...subject, secret: 'b'.repeat(64) } });
+      expect(service.sessions.get(socket).privateSubject).toBeUndefined();
+      await send({ type: 'privateAnalytics', subject });
+      await send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' });
+      const session = service.sessions.get(socket), room = service.rooms.get(session.code);
+      expect(JSON.stringify(store.load(session.code))).not.toContain(subject.subject_id);
+      expect(JSON.stringify(store.load(session.code))).not.toContain(subject.game_secret);
+      for (const slot of [1, 2]) await send({ type: 'configure', slot, controller: 'ai', hero: 'mage', team: slot });
+      await send({ type: 'ready', ready: true });
+      await send({ type: 'start' });
+      room.data.game.players[0].milestones = { train: 5, build: 3 };
+      room.data.game.players[1].eliminated = true;
+      room.data.game.players[2].eliminated = true;
+      service.tick();
+      await send({ type: 'exit' });
+      const events = delivery.enqueue.mock.calls.map(([, event]) => event);
+      expect(events.map(event => event.event_type)).toEqual(['room_created', 'match_started', 'match_ended', 'room_exited']);
+      expect(events[1]).toMatchObject({ player_count: 1, computer_count: 2, commander: 'Host', mode: 'ffa' });
+      expect(events[2]).toMatchObject({ match_id: events[1].match_id, outcome: 'victory', units_completed: 5, buildings_completed: 3 });
+      expect(delivery.enqueue.mock.calls.every(([credential]) => credential.game_secret === subject.game_secret)).toBe(true);
+    } finally { service.close(); store.close(); }
+  });
+  it('does not advertise or accept private game analytics when no delivery service is configured', async () => {
+    const app = await server(), socket = await client(app);
+    const hello = await socket.wait(message => message.type === 'hello');
+    expect(hello.features).not.toContain('private-game-analytics-v1');
+    socket.send({ type: 'privateAnalytics', subject: {
+      subject_id: '00000000-0000-4000-8000-000000000001', game_secret: 'a'.repeat(64),
+    } });
+    await socket.wait(message => message.type === 'error' && message.message.includes('unavailable'));
+    expect(app.service.sessions.values().next().value.privateSubject).toBeUndefined();
+  });
+  it('disables invalid private analytics configuration without blocking gameplay', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const app = await server({ privateAnalytics: { url: 'http://collector.example.test/game', token: 't'.repeat(40) } });
+      const { host } = await room(app);
+      expect((await host.wait(message => message.type === 'hello')).features).not.toContain('private-game-analytics-v1');
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('Private game analytics is disabled'));
+      expect(log.mock.calls.flat().join(' ')).not.toContain('t'.repeat(40));
+    } finally { log.mockRestore(); }
+  });
+  it('enables private game delivery only with explicit server configuration', async () => {
+    const fetcher = vi.fn().mockResolvedValue({ status: 204 });
+    const app = await server({ privateAnalytics: { url: 'https://collector.example.test/game', token: 't'.repeat(40), fetcher } });
+    const host = await client(app);
+    const subject = { subject_id: '00000000-0000-4000-8000-000000000001', game_secret: 'a'.repeat(64) };
+    expect((await host.wait(message => message.type === 'hello')).features).toContain('private-game-analytics-v1');
+    host.send({ type: 'privateAnalytics', subject });
+    host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' });
+    await host.wait(message => message.type === 'session');
+    await app.service.privateDelivery.deliver();
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).event.event_type).toBe('room_created');
+    app.service.stopPrivateSubject(subject);
+  });
+  it('cancels private events for matching credentials without affecting other subjects', async () => {
+    const store = new MatchStore(':memory:');
+    const delivery = { enqueue: vi.fn(), cancel: vi.fn() };
+    const service = new GameService(store, { autoTick: false, privateDelivery: delivery });
+    const peer = () => {
+      const socket = new EventEmitter();
+      Object.assign(socket, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(socket);
+      return socket;
+    };
+    const subject = { subject_id: '00000000-0000-4000-8000-000000000001', game_secret: 'a'.repeat(64) };
+    try {
+      const first = peer(), second = peer(), different = peer();
+      await service.receive(first, JSON.stringify({ type: 'privateAnalytics', subject }));
+      await service.receive(second, JSON.stringify({ type: 'privateAnalytics', subject }));
+      await service.receive(different, JSON.stringify({ type: 'privateAnalytics', subject: { ...subject, game_secret: 'b'.repeat(64) } }));
+      await service.receive(first, JSON.stringify({ type: 'privateAnalytics', subject: null }));
+      expect(delivery.cancel).toHaveBeenCalledWith(subject);
+      expect(service.sessions.get(first).privateSubject).toBeUndefined();
+      expect(service.sessions.get(second).privateSubject).toBeUndefined();
+      expect(service.sessions.get(different).privateSubject.game_secret).toBe('b'.repeat(64));
+    } finally { service.close(); store.close(); }
+  });
+  it('records joins and exits only for participating credentials and does not block rooms on delivery failure', async () => {
+    const store = new MatchStore(':memory:');
+    const delivery = { enqueue: vi.fn(), cancel: vi.fn() };
+    const service = new GameService(store, { autoTick: false, privateDelivery: delivery });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const peer = () => {
+      const socket = new EventEmitter();
+      Object.assign(socket, { readyState: 1, bufferedAmount: 0, send: vi.fn(), terminate: vi.fn(), ping: vi.fn() });
+      service.attach(socket);
+      return socket;
+    };
+    const subject = { subject_id: '00000000-0000-4000-8000-000000000001', game_secret: 'a'.repeat(64) };
+    try {
+      const host = peer(), guest = peer();
+      await service.receive(host, JSON.stringify({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' }));
+      const code = service.sessions.get(host).code;
+      expect(delivery.enqueue).not.toHaveBeenCalled();
+      await service.receive(guest, JSON.stringify({ type: 'privateAnalytics', subject }));
+      await service.receive(guest, JSON.stringify({ type: 'join', code, name: 'Guest', hero: 'mage' }));
+      await service.receive(guest, JSON.stringify({ type: 'leave' }));
+      const events = delivery.enqueue.mock.calls.map(([, event]) => event);
+      expect(events.map(event => event.event_type)).toEqual(['room_joined', 'room_exited']);
+      expect(events[1].commander).toBe('Guest');
+      delivery.enqueue.mockImplementation(() => { throw new Error('test delivery failure'); });
+      await service.receive(guest, JSON.stringify({ type: 'join', code, name: 'Guest', hero: 'mage' }));
+      expect(service.sessions.get(guest).code).toBe(code);
+      expect(log).toHaveBeenCalledWith('Private game analytics event could not be queued.');
+    } finally { service.close(); store.close(); log.mockRestore(); }
+  });
   it('rolls back room saves and deletions when recording an event fails', () => {
     const store = new MatchStore(':memory:');
     const service = new GameService(store, { autoTick: false, matchMetrics: { record: () => { throw new Error('outbox full'); } } });

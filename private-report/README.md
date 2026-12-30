@@ -4,14 +4,19 @@ This is a **synthetic-data-only** implementation in development. It is not
 deployed or integrated with the game and must not yet be used with real
 visitor or player information. The website has experimental choice controls
 that are disabled unless `VITE_PRIVATE_ANALYTICS_URL` is configured; do not
-configure that variable for production. This work does not change the existing
+configure that variable or `VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER` for
+production. Do not configure the server's `PRIVATE_REPORT_GAME_URL` or
+`PRIVATE_REPORT_GAME_TOKEN` either. This work does not change the existing
 anonymous aggregate analytics service. The schema is not a migration for a
 live database.
 
 The report illustrates event-level visits, rooms and matches, exact IP and
 room filters, the requested time windows and pagination. A missing value is
 not evidence that an event or link exists. Matching IP addresses are not proof
-of identity. Existing anonymous metrics cannot reconstruct these records.
+of identity. An IP filter also includes game events linked to the same browser
+when a matching visit falls within the selected period; this does not establish
+which IP was used for a game. Existing anonymous metrics cannot reconstruct
+these records.
 
 The Worker requires both the expected Cloudflare Access application audience
 and owner email, and fails closed if the authenticated `ctx.access` context
@@ -62,12 +67,23 @@ been addressed and verified. Browser-tab synchronization alone cannot enforce
 these requirements at the collector. Any eventual integration must send
 credentials only to a verified trusted game server.
 
-The experimental game delivery queue is not connected to the game. It is
-bounded and held only in server memory: queued events can be lost on a crash,
-restart or shutdown, and delivery and capacity failures must be monitored.
-Withdrawal integration must cancel queued work and notify every relevant
-game connection; collector-side revocation is still required for requests
-already in flight. These mechanisms do not delete provider logs or backups.
+The experimental game service can accept a delivery queue when explicitly
+configured or injected for synthetic tests; the settings must remain unset in
+production. The browser
+can send an affirmative-choice game credential only when a separately
+configured exact WSS server advertises the feature; that server must be
+verified before deployment. It records room and match lifecycle events for connected
+participants whose game credential has been attached; it cannot report a match
+end for a participant whose connection is absent at completion. Completed-unit
+counts include hero revivals; completed-building counts exclude starting
+buildings. A reconnect is recorded as another room join.
+
+The queue is bounded and held only in server memory: queued events can be lost
+on a crash, restart or shutdown, and delivery and capacity failures must be
+monitored. Browser withdrawal integration must cancel queued work and notify
+every relevant game connection; collector-side revocation is still required
+for requests already in flight. These mechanisms do not delete provider logs
+or backups.
 
 If browser storage fails during an opt-out, the current tab retries withdrawal
 before re-enabling collection, but it cannot reliably notify other tabs or

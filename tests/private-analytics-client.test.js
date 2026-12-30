@@ -86,13 +86,19 @@ describe('private analytics browser choices', () => {
       const client = h.create();
       await client.start();
       expect(client.state.status).toBe('choice');
+      expect(client.gameSubject()).toBeNull();
       expect(h.calls).toEqual(['/policy']);
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
       await client.chooseAllow();
       expect(client.state.status).toBe('active');
+      expect(client.gameSubject()).toEqual({
+        subject_id: JSON.parse(h.values.get(stateKey)).credential.subject_id,
+        game_secret: JSON.parse(h.values.get(stateKey)).credential.game_secret,
+      });
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
       await client.chooseOff();
       expect(client.state.status).toBe('off');
+      expect(client.gameSubject()).toBeNull();
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
       expect(h.values.get(offKey)).toBeTruthy();
       expect(JSON.parse(h.values.get(stateKey)).credential).toBeNull();
@@ -101,6 +107,7 @@ describe('private analytics browser choices', () => {
       expect(h.calls).toEqual([]);
       await client.openChoices(); await client.chooseAllow();
       expect(client.state.status).toBe('active');
+      expect(client.gameSubject()).not.toBeNull();
       expect(h.values.has(offKey)).toBe(false);
     } finally { h.sqlite.close(); }
   });
@@ -112,6 +119,7 @@ describe('private analytics browser choices', () => {
       await client.start();
       expect(h.changes.map(state => state.status)).toContain('notice');
       expect(client.state.status).toBe('active');
+      expect(client.gameSubject()).toBeNull();
       expect(h.sqlite.prepare('SELECT consent_basis FROM report_subjects').get().consent_basis).toBe('default');
     } finally { h.sqlite.close(); }
   });
@@ -125,6 +133,28 @@ describe('private analytics browser choices', () => {
       await h.create().start();
       expect(h.changes.map(state => state.status)).not.toContain('notice');
       expect(h.changes.at(-1).status).toBe('active');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('preserves an affirmative choice made in another tab while a default notice is open', async () => {
+    const h = harness('US');
+    let resume, shown;
+    const notice = new Promise(resolve => { shown = resolve; });
+    try {
+      const first = h.create({ afterNotice: async () => {
+        shown();
+        await new Promise(resolve => { resume = resolve; });
+      } });
+      const loading = first.start();
+      await notice;
+      const second = h.create();
+      await second.openChoices(); await second.chooseAllow();
+      expect(second.state.status).toBe('active');
+      resume();
+      await loading;
+      expect(JSON.parse(h.values.get(stateKey)).choice).toBe('allow');
+      expect(h.sqlite.prepare('SELECT consent_basis FROM report_subjects').get().consent_basis).toBe('allow');
+      expect(first.gameSubject()).not.toBeNull();
     } finally { h.sqlite.close(); }
   });
 

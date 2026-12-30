@@ -25,6 +25,10 @@ export const messageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('join'), code, name: z.string().trim().min(1).max(24), hero, password: password.optional() }),
   z.object({ type: z.literal('list') }),
   z.object({ type: z.literal('clientFeatures'), races: z.boolean(), fantasyMap: z.boolean().optional() }),
+  z.object({ type: z.literal('privateAnalytics'), subject: z.object({
+    subject_id: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+    game_secret: z.string().regex(/^[0-9a-f]{64}$/),
+  }).strict().nullable() }).strict(),
   z.object({ type: z.literal('resume'), code, token: z.string().min(32).max(128) }),
   z.object({ type: z.literal('configure'), slot: z.number().int().min(0).max(23), controller: z.enum(['open', 'closed', 'ai', 'human']), hero, team: z.number().int().min(0).max(23), difficulty: z.enum(['easy', 'normal']).optional() }),
   z.object({ type: z.literal('computerRatio'), computersPerHuman: z.number().int().min(1).max(2) }),

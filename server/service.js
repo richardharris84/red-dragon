@@ -1,4 +1,4 @@
-import { randomBytes, createHash, scrypt, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, createHash, scrypt, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { RegExpMatcher, englishDataset, englishRecommendedTransformers } from 'obscenity';
@@ -36,10 +36,11 @@ export function scheduleTicks(tick) {
 }
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics, privateDelivery } = {}) {
     if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
     this.matchMetrics = matchMetrics;
+    this.privateDelivery = privateDelivery;
     this.rooms = new Map();
     this.sessions = new Map();
     this.activeMatchLimit = activeMatchLimit; this.queue = [];
@@ -141,7 +142,28 @@ export class GameService {
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'races-v1', 'fantasy-map-v1'] });
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'races-v1', 'fantasy-map-v1',
+      ...(this.privateDelivery ? ['private-game-analytics-v1'] : [])] });
+  }
+  privateEvent(session, type, room, extra = {}) {
+    if (!this.privateDelivery || !session.privateSubject) return;
+    try {
+      this.privateDelivery.enqueue(session.privateSubject, {
+        id: randomUUID(), schema_version: 1, occurred_at_ms: Date.now(), event_type: type,
+        room_id: room.code, commander: room.slots[session.slot].name, mode: room.mode,
+        map: room.multi ? room.mapKind || 'islands' : 'classic', ...extra,
+      });
+    } catch {
+      console.error('Private game analytics event could not be queued.');
+    }
+  }
+  stopPrivateSubject(credential) {
+    for (const session of this.sessions.values()) {
+      if (session.privateSubject?.subject_id === credential.subject_id &&
+          session.privateSubject.game_secret === credential.game_secret) delete session.privateSubject;
+    }
+    try { this.privateDelivery.cancel(credential); }
+    catch { console.error('Private game analytics cancellation failed.'); }
   }
   load(code) {
     if (!this.rooms.has(code)) {
@@ -285,6 +307,14 @@ export class GameService {
     if (queuedAt !== undefined) metrics.push(['queueAdmissions'], ['queueWaitMs', Math.max(0, Math.floor(performance.now() - queuedAt))]);
     if (this.save(runtime, metrics)) {
       runtime.startedAt = performance.now();
+      if (this.privateDelivery) {
+        runtime.privateMatchId = randomUUID();
+        runtime.privateStartedAt = Date.now();
+        const player_count = room.slots.filter(slot => slot.controller === 'human').length;
+        const computer_count = room.slots.filter(slot => slot.controller === 'ai').length;
+        for (const [, session] of this.sockets(room.code))
+          this.privateEvent(session, 'match_started', room, { match_id: runtime.privateMatchId, player_count, computer_count });
+      }
     }
     this.announce(runtime);
   }
@@ -321,6 +351,7 @@ export class GameService {
     this.resetCountdown(runtime);
     this.removeFromQueue(code);
     for (const [peer, session] of this.sockets(code)) {
+      this.privateEvent(session, 'room_exited', runtime.data);
       send(peer, { type: 'abandoned', message });
       session.code = null; session.slot = -1; session.synced = false;
     }
@@ -392,6 +423,16 @@ export class GameService {
     if (!parsed.success) { refuse(socket, 'Invalid message or unsupported command.'); return; }
     const message = parsed.data;
     if (message.type === 'clientFeatures') { session.races = message.races; session.fantasyMap = message.fantasyMap === true; return; }
+    if (message.type === 'privateAnalytics') {
+      if (!this.privateDelivery) { refuse(socket, 'Private game analytics is unavailable.'); return; }
+      if (message.subject) {
+        if (session.privateSubject && (session.privateSubject.subject_id !== message.subject.subject_id ||
+            session.privateSubject.game_secret !== message.subject.game_secret)) this.stopPrivateSubject(session.privateSubject);
+        session.privateSubject = message.subject;
+      }
+      else if (session.privateSubject) this.stopPrivateSubject(session.privateSubject);
+      return;
+    }
     if (['create', 'join', 'profile'].includes(message.type) &&
       (hasProfanity(message.name) || (message.type === 'create' && message.roomName && hasProfanity(message.roomName)))) {
       refuse(socket, 'Commander and war room names must not contain profanity.', 'INVALID_NAME'); return;
@@ -459,6 +500,7 @@ export class GameService {
         }
         this.resetCountdown(runtime);
         this.removeFromQueue(room.code);
+        this.privateEvent(session, 'room_exited', room, { commander: slot.name });
         session.code = null; session.slot = -1; session.synced = false;
         send(socket, { type: 'left' }); this.announce(runtime);
         if (room.game && !this.sockets(room.code).length) this.endRoom(runtime, 'All players left the match.');
@@ -630,6 +672,7 @@ export class GameService {
       session.code = null; session.slot = -1;
       refuse(socket, runtime.fault); this.announce(runtime); return;
     }
+    this.privateEvent(session, message.type === 'create' ? 'room_created' : 'room_joined', room);
     send(socket, { type: 'session', code: room.code, token: token || message.token, slot: index, seq: room.slots[index].lastSeq, recovered: runtime.recovered });
     send(socket, { type: 'chat-history', entries: runtime.chatHistories.get(room.slots[index].tokenHash) || [] });
     this.announce(runtime);
@@ -641,6 +684,7 @@ export class GameService {
     if (!session.code) return;
     const runtime = this.rooms.get(session.code);
     if (!runtime) return;
+    this.privateEvent(session, 'disconnected', runtime.data);
     this.resetCountdown(runtime);
     this.removeFromQueue(session.code);
     if (!runtime.data.game) runtime.data.slots[session.slot].ready = false;
@@ -676,6 +720,20 @@ export class GameService {
           ? [['completions'], ['matchDurationMs', Math.max(0, Math.floor(performance.now() - runtime.startedAt))]] : [];
         if (checkpoint || room.status === 'finished') this.save(runtime, completionMetrics);
         if (room.status === 'finished' && !runtime.fault && runtime.startedAt !== undefined) {
+          if (runtime.privateMatchId) {
+            for (const [, session] of this.sockets(room.code)) {
+              const player = room.game.players[session.slot];
+              this.privateEvent(session, 'match_ended', room, {
+                match_id: runtime.privateMatchId,
+                outcome: room.game.winner === -1 ? 'draw' : room.game.winner === player.team ? 'victory' : 'defeat',
+                duration_ms: Math.max(0, Date.now() - runtime.privateStartedAt),
+                units_completed: player.milestones?.train || 0,
+                buildings_completed: player.milestones?.build || 0,
+              });
+            }
+            delete runtime.privateMatchId;
+            delete runtime.privateStartedAt;
+          }
           delete runtime.startedAt;
         }
         if (runtime.fault || room.status === 'finished') this.announce(runtime);
