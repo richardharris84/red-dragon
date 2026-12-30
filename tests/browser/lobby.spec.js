@@ -1,5 +1,70 @@
 import { expect, test } from '@playwright/test';
 
+test('loads bot verification only on admission and retries without losing mobile form input', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let scripts = 0;
+  let releaseScript;
+  const scriptReady = new Promise(resolve => { releaseScript = resolve; });
+  const admissions = [];
+  await page.routeWebSocket('ws://127.0.0.1:3101/ws', socket => {
+    const backend = socket.connectToServer();
+    backend.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (message.type === 'hello') message.features.push('turnstile-v1');
+      socket.send(JSON.stringify(message));
+    });
+    socket.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (['create', 'join'].includes(message.type)) admissions.push(message);
+      backend.send(raw);
+    });
+  });
+  await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', async route => {
+    scripts++;
+    await scriptReady;
+    return route.fulfill({ contentType: 'application/javascript', body: `
+      let options, attempts = 0;
+      window.turnstile = {
+        render(container, value) { options = value; return 'widget'; },
+        execute() {
+          attempts++;
+          if (attempts === 1) options['expired-callback']();
+          else options.callback('browser-test-token-' + attempts);
+        },
+        remove() {}
+      };
+    ` });
+  });
+  await page.goto('/');
+  await page.locator('#setup-toggle').click();
+  await page.locator('#refresh-rooms').click();
+  await expect(page.locator('#connection')).toHaveClass(/live/);
+  expect(scripts).toBe(0);
+  await page.locator('#player-name').fill('Verified Commander');
+  await page.locator('#room-name').fill('Verified war room');
+  await page.locator('#create-button').click();
+  await expect(page.locator('#bot-check')).toBeVisible();
+  await expect.poll(() => scripts).toBe(1);
+  await page.locator('#cancel-bot-check').click();
+  await expect(page.locator('#setup-error')).toContainText('cancelled');
+  await expect(page.locator('#create-button')).toBeEnabled();
+  releaseScript();
+  await page.locator('#create-button').click();
+  await expect(page.locator('#setup-error')).toContainText('expired');
+  await expect(page.locator('#room-name')).toHaveValue('Verified war room');
+  await expect(page.locator('#create-button')).toBeEnabled();
+  expect(admissions).toHaveLength(0);
+  await page.locator('#create-button').click();
+  await expect(page.locator('#lobby')).toBeVisible();
+  expect(scripts).toBe(1);
+  expect(admissions).toHaveLength(1);
+  expect(admissions[0].verificationToken).toBe('browser-test-token-2');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#top-abandon-lobby').click();
+});
+
 test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

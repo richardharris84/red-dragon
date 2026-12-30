@@ -73,6 +73,67 @@ async function startSolo(app, mode = 'ffa') {
   await host.wait(m => m.type === 'state' && !m.room.paused);
   return setup;
 }
+describe('verified room admission', () => {
+  const turnstile = fetcher => ({
+    enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'], fetcher,
+  });
+  const verified = action => new Response(JSON.stringify({ success: true, hostname: 'dragonisles.app', action }));
+  const create = { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' };
+
+  it('rejects direct unverified creation and joining while keeping listing and resume independent', async () => {
+    const fetcher = vi.fn(async (_url, request) => verified(JSON.parse(request.body).response.startsWith('join') ? 'join' : 'create'));
+    const app = await server({ turnstile: turnstile(fetcher) }), host = await client(app);
+    expect((await host.wait(m => m.type === 'hello')).features).toContain('turnstile-v1');
+    host.send(create);
+    await host.wait(m => m.code === 'VERIFICATION_REQUIRED');
+    expect(app.service.rooms.size).toBe(0);
+    host.send({ ...create, verificationToken: 'create-token' });
+    const session = await host.wait(m => m.type === 'session');
+    const guest = await client(app);
+    guest.send({ type: 'list' });
+    expect((await guest.wait(m => m.type === 'rooms')).rooms).toHaveLength(1);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(m => m.code === 'VERIFICATION_REQUIRED');
+    expect(app.service.rooms.get(session.code).data.slots.filter(s => s.controller === 'human')).toHaveLength(1);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage', verificationToken: 'join-token' });
+    await guest.wait(m => m.type === 'session');
+    host.socket.terminate();
+    await vi.waitFor(() => expect([...app.service.sessions.values()].some(s => s.slot === 0)).toBe(false));
+    const resumed = await client(app);
+    resumed.send({ type: 'resume', code: session.code, token: session.token });
+    await resumed.wait(m => m.type === 'session');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not create rooms for sockets that disconnect during verification', async () => {
+    let complete;
+    const fetcher = vi.fn(() => new Promise(resolve => { complete = resolve; }));
+    const app = await server({ turnstile: turnstile(fetcher) }), host = await client(app);
+    host.send({ ...create, verificationToken: 'pending-token' });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    expect(app.service.rooms.size).toBe(0);
+    host.send({ ...create, verificationToken: 'another-token' });
+    await host.wait(m => m.type === 'error' && m.message.includes('already in progress'));
+    host.socket.terminate();
+    await vi.waitFor(() => expect(app.service.sessions.size).toBe(0));
+    complete(verified('create'));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(app.service.rooms.size).toBe(0);
+  });
+
+  it('allows provider-outage admission with a visible warning but retains normal room validation', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const app = await server({ turnstile: turnstile(async () => new Response('', { status: 503 })) });
+    const host = await client(app);
+    host.send({ ...create, verificationToken: 'outage-token' });
+    await host.wait(m => m.type === 'warning' && m.code === 'VERIFICATION_DEGRADED');
+    const session = await host.wait(m => m.type === 'session');
+    const guest = await client(app);
+    guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage', verificationToken: 'different-token' });
+    await guest.wait(m => m.type === 'session');
+    vi.restoreAllMocks();
+  });
+});
 describe('durable authoritative sessions', () => {
   it('persists race choices and prevents older clients from joining Elf rooms', async () => {
     const app = await server(), { host, session, runtime } = await room(app);

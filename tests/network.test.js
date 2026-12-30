@@ -5,6 +5,37 @@ import { packFog } from '../shared/fog.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('sends fresh admission tokens only to the configured server and rejects a connection changed during verification', async () => {
+  const sent = [], socket = { readyState: 1, send: value => sent.push(JSON.parse(value)) };
+  vi.stubGlobal('localStorage', { getItem: () => null });
+  vi.stubGlobal('WebSocket', { OPEN: 1 });
+  const connection = new Connection(() => {}, () => {}, () => {});
+  connection.socket = socket; connection.url = 'wss://game.example/ws'; connection.features = ['turnstile-v1'];
+  const message = { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' };
+  const getToken = vi.fn(async () => 'fresh-token');
+  await expect(connection.enterRoom(message, { trustedServer: 'wss://other.example/ws', getToken })).rejects.toThrow('configured');
+  expect(getToken).not.toHaveBeenCalled();
+  await connection.enterRoom(message, { trustedServer: connection.url, getToken });
+  expect(sent).toEqual([{ ...message, verificationToken: 'fresh-token' }]);
+  await expect(connection.enterRoom(message, { trustedServer: connection.url, getToken: async () => {
+    connection.generation++; return 'stale-token';
+  } })).rejects.toThrow('connection changed');
+  expect(sent).toHaveLength(1);
+});
+
+it('leaves unprotected local server admission independent of Turnstile', async () => {
+  const sent = [];
+  vi.stubGlobal('localStorage', { getItem: () => null });
+  vi.stubGlobal('WebSocket', { OPEN: 1 });
+  const connection = new Connection(() => {}, () => {}, () => {});
+  connection.socket = { readyState: 1, send: value => sent.push(JSON.parse(value)) };
+  connection.features = [];
+  const getToken = vi.fn(), message = { type: 'join', code: 'ABC123', name: 'Guest', hero: 'mage' };
+  await connection.enterRoom(message, { getToken });
+  expect(getToken).not.toHaveBeenCalled();
+  expect(sent).toEqual([message]);
+});
+
 it.each([false, true])('negotiates fog compression only when the server supports it: %s', async supported => {
   const sent = [], received = [];
   let socket;

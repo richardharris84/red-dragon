@@ -235,7 +235,7 @@ if (!$('server-url').value) {
 }
 $('resume-button').hidden = !connection.session;
 $('forget-button').hidden = !connection.session;
-let selectedRoom = null, rooms = [], opening = null;
+let selectedRoom = null, rooms = [], opening = null, admission = null;
 let countdownUntil = null;
 function renderCountdown() {
   const seconds = countdownUntil === null ? 0 : Math.max(0, Math.ceil((countdownUntil - performance.now()) / 1000));
@@ -255,12 +255,13 @@ function renderRooms() {
     <button class="room-choice" data-room="${safe(entry.code)}" aria-pressed="${entry.code === selectedRoom?.code}" ${entry.humans >= entry.capacity ? 'disabled' : ''}>
       <strong>${safe(entry.name)}</strong><small>Host: ${safe(entry.host)} · ${entry.humans}/${entry.capacity} humans${entry.protected ? ' · Password' : ''}</small>
     </button>`).join('') : '<p class="muted">No open war rooms found.</p>';
-  $('join-button').disabled = !selectedRoom;
+  $('join-button').disabled = Boolean(admission) || !selectedRoom;
   $('join-password-label').hidden = !selectedRoom?.protected;
 }
 $('room-list').addEventListener('click', event => {
   const button = event.target.closest('[data-room]');
   if (!button) return;
+  admission?.abort();
   selectedRoom = rooms.find(entry => entry.code === button.dataset.room) || null;
   $('join-password').value = '';
   renderRooms();
@@ -273,7 +274,9 @@ $('refresh-rooms').addEventListener('click', async () => {
 function describeHero() { $('hero-description').textContent = HEROES[$('hero-select').value].title; }
 describeHero(); $('hero-select').addEventListener('change', describeHero);
 async function enter(type) {
+  if (admission) return;
   $('setup-error').textContent = '';
+  let attempt;
   try {
     if (type === 'resume') { await connection.reconnect(); return; }
     const name = $('player-name').value.trim(), hero = $('hero-select').value;
@@ -285,22 +288,46 @@ async function enter(type) {
       toast('You already have a saved room. Reconnect and explicitly abandon or leave it before creating another.');
       return;
     }
-    await ensureRoomConnection();
+    let message;
     if (type === 'create') {
       const roomName = $('room-name').value.trim(), password = $('host-password').value;
       if (!roomName) { toast('Enter a war room name.'); $('room-name').focus(); return; }
-      connection.send({ type, name, hero, mode: 'ffa', multi: true, roomName, ...(password ? { password } : {}) });
-      $('host-password').value = '';
+      message = { type, name, hero, mode: 'ffa', multi: true, roomName, ...(password ? { password } : {}) };
     }
     else {
       if (!selectedRoom) { toast('Select a war room first.'); return; }
       const password = $('join-password').value;
       if (selectedRoom.protected && !password) { toast('Enter the room password.'); $('join-password').focus(); return; }
-      connection.send({ type, code: selectedRoom.code, name, hero, ...(password ? { password } : {}) });
-      $('join-password').value = '';
+      message = { type, code: selectedRoom.code, name, hero, ...(password ? { password } : {}) };
     }
+    attempt = new AbortController(); admission = attempt;
+    const targetUrl = $('server-url').value.trim();
+    $('create-button').disabled = true; $('join-button').disabled = true;
+    await ensureRoomConnection();
+    const sent = await connection.enterRoom(message, {
+      trustedServer: configured, signal: attempt.signal,
+      getToken: async action => {
+        $('bot-check').hidden = false;
+        const { getTurnstileToken } = await import('./turnstile.js');
+        const token = await getTurnstileToken(import.meta.env.VITE_TURNSTILE_SITE_KEY, action, $('bot-widget'), attempt.signal);
+        if ($('server-url').value.trim() !== targetUrl || (type === 'join' && selectedRoom?.code !== message.code)) {
+          throw new Error('The selected room or server changed. Please try again.');
+        }
+        return token;
+      },
+    });
+    if (sent) $(type === 'create' ? 'host-password' : 'join-password').value = '';
   } catch (error) { $('setup-error').textContent = error.message; toast(error.message); }
+  finally {
+    if (attempt) {
+      admission = null; $('bot-check').hidden = true;
+      $('create-button').disabled = false;
+      $('join-button').disabled = !selectedRoom || selectedRoom.humans >= selectedRoom.capacity;
+    }
+  }
 }
+$('cancel-bot-check').addEventListener('click', () => admission?.abort());
+$('server-url').addEventListener('change', () => admission?.abort());
 $('create-button').addEventListener('click', () => enter('create'));
 $('join-button').addEventListener('click', () => enter('join'));
 $('resume-button').addEventListener('click', () => enter('resume'));
@@ -309,6 +336,7 @@ $('forget-button').addEventListener('click', () => {
   connection.forget(); $('resume-button').hidden = true; $('forget-button').hidden = true;
 });
 function receive(message) {
+  if (message.type === 'warning') { toast(message.message); return; }
   if (message.type === 'ack') {
     guide.ack(message.seq, message.ok);
     if (mode?.action === 'build' && mode.pending === message.seq) {

@@ -6,6 +6,7 @@ import { VERSION, STEP, MAX_HUMANS, HUMAN_LOBBY_SLOTS } from '../shared/content.
 import { messageSchema } from '../shared/protocol.js';
 import { createGame, stepGame, snapshot, applyCommand } from './simulation.js';
 import { RetiredMatchError } from './store.js';
+import { VerificationError } from './turnstile.js';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const derivePassword = promisify(scrypt);
@@ -36,11 +37,12 @@ export function scheduleTicks(tick) {
 }
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics, privateDelivery } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics, privateDelivery, verifyAdmission = null } = {}) {
     if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
     this.matchMetrics = matchMetrics;
     this.privateDelivery = privateDelivery;
+    this.verifyAdmission = verifyAdmission;
     this.rooms = new Map();
     this.sessions = new Map();
     this.activeMatchLimit = activeMatchLimit; this.queue = [];
@@ -143,6 +145,7 @@ export class GameService {
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
     send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'races-v1', 'fantasy-map-v1',
+      ...(this.verifyAdmission ? ['turnstile-v1'] : []),
       ...(this.privateDelivery ? ['private-game-analytics-v1'] : [])] });
   }
   privateEvent(session, type, room, extra = {}) {
@@ -444,7 +447,15 @@ export class GameService {
         if (session.code) { refuse(socket, 'Already in a room. Leave before changing rooms.'); return; }
         if (session.entering) { refuse(socket, 'A room request is already in progress.'); return; }
         session.entering = true;
-        try { await this.enter(socket, session, message); }
+        try {
+          if (message.type !== 'resume' && this.verifyAdmission) {
+            const result = await this.verifyAdmission(message.verificationToken, message.type);
+            if (this.sessions.get(socket) !== session) return;
+            if (result.degraded) send(socket, { type: 'warning', code: 'VERIFICATION_DEGRADED',
+              message: 'Bot verification is temporarily unavailable. You may continue; normal room checks still apply.' });
+          }
+          await this.enter(socket, session, message);
+        }
         finally { session.entering = false; }
         return;
       }
@@ -585,6 +596,7 @@ export class GameService {
       }
         this.save(runtime); this.announce(runtime);
     } catch (error) {
+      if (error instanceof VerificationError) { refuse(socket, error.message, error.code); return; }
       if (error instanceof RetiredMatchError) { refuse(socket, error.message, 'RETIRED_MATCH'); return; }
       if (error instanceof InterruptedMatchError) { refuse(socket, error.message, 'INTERRUPTED_MATCH'); return; }
       if (error instanceof PasswordBusyError) { refuse(socket, error.message, 'PASSWORD_BUSY'); return; }

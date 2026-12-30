@@ -7,6 +7,7 @@ import { GameService } from './service.js';
 import { MatchMetrics } from './match-metrics.js';
 import { PrivateGameDelivery } from './private-game-delivery.js';
 import { createJoshHandler } from './josh.js';
+import { createTurnstileVerifier } from './turnstile.js';
 import { VERSION } from '../shared/content.js';
 
 export async function startServer(options = {}) {
@@ -17,6 +18,7 @@ export async function startServer(options = {}) {
   if (process.env.NODE_ENV === 'production' && !process.env.ALLOWED_ORIGINS && !options.origins) throw new Error('Set ALLOWED_ORIGINS to your exact Pages origin.');
   const maxRooms = options.maxRooms ?? Number(process.env.MAX_ROOMS || 100);
   if (!Number.isInteger(maxRooms) || maxRooms < 1) throw new Error('MAX_ROOMS must be a positive integer.');
+  const verifyAdmission = createTurnstileVerifier(options.turnstile);
   const store = new MatchStore(options.database ?? process.env.DATABASE_PATH ?? './data/matches.sqlite', maxRooms);
   let matchMetrics;
   try {
@@ -41,7 +43,7 @@ export async function startServer(options = {}) {
     }
   }
   let service;
-  try { service = new GameService(store, { ...options, matchMetrics, privateDelivery }); }
+  try { service = new GameService(store, { ...options, matchMetrics, privateDelivery, verifyAdmission }); }
   catch (error) { if (ownsPrivateDelivery) privateDelivery.close(); await matchMetrics.close(); store.close(); throw error; }
   const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
   const http = createServer((request, response) => {

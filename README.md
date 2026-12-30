@@ -17,6 +17,7 @@ An original, browser-based island RTS built with JavaScript and Three.js. Comman
 - [Match capacity and reconnect](#match-capacity-and-reconnect)
 - [Configuration](#configuration)
   - [Cloudflare Web Analytics](#cloudflare-web-analytics)
+  - [Automatic bot protection](#automatic-bot-protection)
   - [Optional aggregate match analytics](#optional-aggregate-match-analytics)
 - [Production infrastructure](#production-infrastructure)
   - [Cloudflare: DNS, proxy and analytics](#cloudflare-dns-proxy-and-analytics)
@@ -189,6 +190,9 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `MAX_ROOMS` | Durable saved-room capacity; default 100. Not a performance guarantee. |
 | `PERL_BIN` | Perl executable for Josh's cowsay command; defaults to `perl` on PATH. |
 | `VITE_SERVER_URL` | Public `wss://…/ws` endpoint baked into the client build. Never put secrets in `VITE_` variables. |
+| `VITE_TURNSTILE_SITE_KEY` | Public Turnstile widget site key, used only for the exact configured game server. GitHub Actions reads repository variable `TURNSTILE_SITE_KEY`. |
+| `TURNSTILE_ENABLED` | Explicit `true`/`false` admission-verification switch; defaults to `false` for local development and staged rollout. Invalid values stop startup. |
+| `TURNSTILE_SECRET_KEY`, `TURNSTILE_ALLOWED_HOSTNAMES` | Protected server-only widget secret and comma-separated exact page hostnames (for production, `dragonisles.app`, without scheme/path). Required when verification is enabled. |
 | `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
 | `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
 | `VITE_PRIVATE_ANALYTICS_URL`, `VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER` | Experimental private-report collector origin and exact trusted WSS server; **leave unset in production**. |
@@ -208,6 +212,34 @@ Two entries named `dragonisles.app` exist in the [Web Analytics site list](https
 Web Analytics browser-beacon measurements are collected only while the beacon is enabled and loads successfully. Cloudflare's zone/edge analytics counts traffic observed at the proxy, potentially including bots, and is not equivalent to unique human visitors. A page view is not a unique player, and unrecorded past traffic cannot be recovered.
 
 See [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) and its [RUM data documentation](https://developers.cloudflare.com/speed/observatory/rum-beacon/) for the data flow. The separate aggregate match analytics service does not use the website beacon.
+
+### Automatic bot protection
+
+The application supports optional, server-validated Cloudflare Turnstile for **creating and joining** rooms. It is disabled until explicitly configured and enabled; adding this code does not configure Cloudflare or Render. The game connects directly to Render, so website-only Cloudflare rules cannot inspect its WebSocket room messages.
+
+The client loads the official Turnstile script and its local helper chunk only when submitting a valid create/join form to the exact `VITE_SERVER_URL`, and only when that server advertises `turnstile-v1`. It does not load on the initial page, room listing, active gameplay or reconnect. Turnstile normally completes automatically but can require interaction. Widget tokens stay in memory and go only to the configured game server; never put the secret in a frontend variable.
+
+When enabled, the server verifies each create/join token with Siteverify before room/password work. It checks success, exact hostname and action (`create` or `join`), reserves in-flight tokens, and retains bounded replay tracking for the provider's five-minute token lifetime. Existing exact-origin, password, room-capacity, message-rate and reconnect-credential checks remain effective. Older clients without a token must reload/update; they do not bypass enforcement.
+
+**Approved availability policy:** a server-observed verification transport failure/timeout or provider `5xx` temporarily permits that attempt through normal room checks, with a client warning and rate-limited operator warning. This intentionally weakens bot protection during provider outages. Missing/invalid/replayed tokens, wrong hostname/action, malformed responses, HTTP `4xx`, local work limits and broken configuration do **not** trigger this exception. A browser claiming that its script failed is not sufficient. In particular, blocked client scripts do not guarantee admission when Siteverify is healthy. Verification allows four concurrent provider requests, times out after five seconds, and retains at most 4,096 pending/used token digests; excess work is refused with a retry message, not treated as an outage.
+
+**Staged production setup (requires separate release/settings approval):**
+
+1. In Cloudflare **Turnstile**, create a **Managed** widget restricted to `dragonisles.app`. Keep local development/test configuration separate. The Playwright configuration uses Cloudflare's public test site key and a stubbed widget; it must not be used as the production widget.
+2. Set repository Actions variable `TURNSTILE_SITE_KEY` to the widget's **public** site key. The frontend build passes it as `VITE_TURNSTILE_SITE_KEY`.
+3. Enter the widget's **secret** directly into Render's protected `TURNSTILE_SECRET_KEY` setting. Set `TURNSTILE_ALLOWED_HOSTNAMES=dragonisles.app`. Do not paste the secret into chat, commit it, expose it in browser tools, or put it in `VITE_*`.
+4. Deploy compatible frontend and backend code while `TURNSTILE_ENABLED=false`. Coordinate Render releases: restarting the service ends active matches. Once the public key, server secret and both releases are ready, set `TURNSTILE_ENABLED=true` and deploy the server. Missing configuration then stops startup instead of silently disabling protection.
+5. Verify real create/join, rejection of an unverified direct-backend attempt, explicit outage warnings in a controlled test, and reconnect without a new widget. Test configurations and mocked verification must never become production bypasses.
+
+For automatic website bot detection on the current Free plan, the selected option is **Security > Settings > Bot traffic > Bot fight mode**. Enable it only with explicit dashboard-change approval and a rollback available. It is domain-wide, injects JavaScript detections, and cannot be bypassed with custom WAF Skip rules or restricted to selected endpoints. It is **not** a configurable Managed Challenge rule. Do not use the retired threat score or assume paid bot-score fields are available.
+
+Allow legitimate Google and Cloudflare-operated crawlers through Cloudflare's verified-bot handling, never by trusting a user-agent string alone. Free Bot Fight Mode has no custom verified-crawler exception: confirm actual access through verified-bot Security Events and/or an authentic Search Console live inspection. If legitimate crawlers are challenged, disable Bot Fight Mode and investigate; paid Super Bot Fight Mode with finer controls is a separate purchase decision. Do not blanket-skip WAF security, challenge every visitor with Under Attack mode, or exempt speed-test user agents.
+
+Keep Web Analytics enabled, email obfuscation off, and the existing cache/compression safeguards unchanged. Bot detection can add scripts or challenge cookies and affect Pingdom grades; verify the actual result rather than promising the previous score. The privacy dialog discloses bot verification separately from analytics.
+
+**Rollback:** turn Bot Fight Mode off if it disrupts crawlers or visitors. To disable game verification intentionally, set `TURNSTILE_ENABLED=false` and redeploy the server before rolling back compatible client code. Do not delete the secret or break hostname configuration as a rollback mechanism. Active matches must be considered before any server restart.
+
+References: [Bot Fight Mode limitations](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/), [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/), and [Security Level / retired threat score](https://developers.cloudflare.com/waf/tools/security-level/).
 
 ### Optional aggregate match analytics
 

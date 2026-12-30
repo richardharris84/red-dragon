@@ -95,6 +95,22 @@ export class Connection {
     if (this.socket?.readyState !== WebSocket.OPEN) { this.onError('Not connected. Your match may have ended if everyone disconnected.'); return false; }
     this.socket.send(JSON.stringify(message)); return true;
   }
+  async enterRoom(message, { trustedServer, getToken, signal } = {}) {
+    if (!['create', 'join'].includes(message.type)) throw new Error('Unsupported room admission request.');
+    const socket = this.socket, generation = this.generation;
+    if (this.features?.includes('turnstile-v1')) {
+      if (!trustedServer || this.url !== new URL(trustedServer).href) {
+        throw new Error('Bot verification is not configured for this game server. Use the configured server.');
+      }
+      const verificationToken = await getToken(message.type);
+      message = { ...message, verificationToken };
+    }
+    if (signal?.aborted) throw new Error('Bot verification cancelled.');
+    if (socket !== this.socket || generation !== this.generation || socket?.readyState !== WebSocket.OPEN) {
+      throw new Error('The connection changed. Please try creating or joining the room again.');
+    }
+    return this.send(message);
+  }
   configurePrivateAnalytics(trustedUrl, getSubject) {
     if (!trustedUrl) return;
     const parsed = new URL(trustedUrl);

@@ -21,6 +21,12 @@ services:
         sync: false
       - key: MAX_ROOMS
         value: '100'
+      - key: TURNSTILE_ENABLED
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: TURNSTILE_ALLOWED_HOSTNAMES
+        sync: false
     disk:
       name: red-dragon-saves
       mountPath: /var/data

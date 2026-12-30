@@ -133,6 +133,11 @@
       <button id="resume-button" class="quiet wide" hidden>Reconnect to saved match</button>
       <button id="forget-button" class="quiet wide" hidden>Forget saved connection</button>
       <details class="server-settings"><summary>Connection settings</summary><label>Game server (WebSocket URL)<input id="server-url" spellcheck="false" aria-label="Game server URL"></label><p class="muted">The Pages site needs a running game server. All matches, including AI practice, use it.</p></details>
+      <section id="bot-check" aria-label="Bot verification" hidden>
+        <p role="status">Checking your browser before entering a war room...</p>
+        <div id="bot-widget"></div>
+        <button id="cancel-bot-check" type="button" class="quiet wide">Cancel verification</button>
+      </section>
       <p id="setup-error" role="alert"></p>
       <button id="ask-josh-button" class="quiet wide">Ask Josh the Dragon</button>
       <button id="privacy-button" class="quiet wide" type="button">Privacy &amp; analytics</button>
@@ -166,6 +171,7 @@
     <p>Josh stores unique replies, including a word from your question. Do not send personal or sensitive information to Josh or in chat.</p>
     <p>On dragonisles.app, Cloudflare may automatically collect website usage and performance data, including a page-load identifier, page and referring URLs, and measurements, depending on its settings and your location. Cloudflare says its analytics beacon does not read or write browser storage such as cookies.</p>
     <p>The game does not offer a switch to disable Cloudflare website analytics. Earlier analytics preferences in the game do not control Cloudflare's automatic collection.</p>
+    <p>Cloudflare bot protection may check browser and network signals and use challenge cookies. When enabled for game admission, Turnstile loads only when creating or joining a room; the game server validates its token with Cloudflare. Active games and reconnects do not require a new check. During a verification-provider outage, the operator may temporarily allow admission with a warning.</p>
     <p>If the operator enables separate match metrics, the server sends aggregated counts and durations to Cloudflare. Those metrics do not include chat, names, room codes, passwords or reconnect keys.</p>
     <section id="private-analytics-settings" hidden aria-labelledby="private-analytics-settings-title">
       <h3 id="private-analytics-settings-title">Private visitor and match analytics</h3>
