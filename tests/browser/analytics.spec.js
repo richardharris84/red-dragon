@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { VERSION } from '../../shared/content.js';
 
 for (const { preference, injected } of [
   { preference: null, injected: true },
@@ -138,4 +139,67 @@ test('shares an opt-out across browser tabs', async ({ context, page }) => {
   await page.reload();
   await expect(page.locator('#private-analytics-banner')).toBeHidden();
   expect(calls).toHaveLength(count);
+});
+
+test('sends and clears a game credential only after consent', async ({ page }) => {
+  const calls = [];
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(version => {
+    localStorage.setItem('red-dragon-graphics-v1', 'low');
+    window.testGameMessages = [];
+    window.WebSocket = class {
+      static OPEN = 1;
+      constructor() {
+        this.readyState = 1;
+        queueMicrotask(() => {
+          this.onopen?.();
+          this.onmessage?.({ data: JSON.stringify({ type: 'hello', version, features: ['private-game-analytics-v1'] }) });
+        });
+      }
+      send(data) { window.testGameMessages.push(JSON.parse(data)); }
+      close() { this.readyState = 3; }
+    };
+  }, VERSION);
+  await page.route('**/main.js', async route => {
+    const response = await route.fetch();
+    const source = (await response.text()).replace('import.meta.env = {',
+      'import.meta.env = {"VITE_PRIVATE_ANALYTICS_URL":"https://collector.example.test","VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER":"wss://trusted.example.test/ws",');
+    await route.fulfill({ response, body: source });
+  });
+  await page.route('https://collector.example.test/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    const headers = {
+      'access-control-allow-origin': 'http://127.0.0.1:5178',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    calls.push(path);
+    if (path === '/policy') return route.fulfill({ status: 200, headers, json: {
+      requires_opt_in: true, notice_url: 'https://example.test/privacy', policy_version: 'v1',
+    } });
+    if (path === '/prepare') return route.fulfill({ status: 200, headers, json: {
+      subject_id: '00000000-0000-4000-8000-000000000001', secret: 'a'.repeat(64),
+      game_secret: 'b'.repeat(64), proof: 'c'.repeat(64), issued_at_ms: Date.now(), policy_version: 'v1',
+    } });
+    return route.fulfill({ status: 204, headers });
+  });
+  await page.goto('/');
+  await expect(page.locator('#private-analytics-banner')).toBeVisible();
+  await page.evaluate(() => {
+    document.getElementById('server-url').value = 'wss://trusted.example.test/ws';
+    document.getElementById('refresh-rooms').click();
+  });
+  await expect.poll(() => page.evaluate(() => window.testGameMessages.some(message => message.type === 'list'))).toBe(true);
+  expect(await page.evaluate(() => window.testGameMessages.filter(message => message.type === 'privateAnalytics'))).toEqual([]);
+  await page.locator('#private-analytics-allow').click();
+  await expect.poll(() => page.evaluate(() => window.testGameMessages.filter(message => message.type === 'privateAnalytics'))).toEqual([{
+    type: 'privateAnalytics', subject: {
+      subject_id: '00000000-0000-4000-8000-000000000001', game_secret: 'b'.repeat(64),
+    },
+  }]);
+  await page.locator('#private-analytics-stop').evaluate(button => button.click());
+  await expect.poll(() => page.evaluate(() => window.testGameMessages.filter(message => message.type === 'privateAnalytics').at(-1)))
+    .toEqual({ type: 'privateAnalytics', subject: null });
+  await expect.poll(() => calls.filter(path => path === '/withdraw').length).toBe(1);
 });
