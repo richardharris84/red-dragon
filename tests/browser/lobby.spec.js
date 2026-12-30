@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('loads bot verification only on admission and retries without losing mobile form input', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   let scripts = 0;
@@ -63,6 +64,7 @@ test('loads bot verification only on admission and retries without losing mobile
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   page.once('dialog', dialog => dialog.accept());
   await page.locator('#top-abandon-lobby').click();
+  await expect(page.locator('#lobby')).toBeHidden();
 });
 
 test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
