@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createGame, applyCommand, stepGame, snapshot, stats, placement, updateVision, spawnUnit, spawnBuilding } from '../server/simulation.js';
-import { STARTS, cellIndex, distance } from '../shared/content.js';
+import { BUILDINGS, STARTS, cellIndex, distance } from '../shared/content.js';
 import { findPath, blockedCells } from '../server/navigation.js';
 import { placementPreview } from '../shared/placement.js';
 import { unpackFog } from '../shared/fog.js';
@@ -223,6 +223,25 @@ describe('authoritative RTS', () => {
     expect(placementPreview('barracks', point, view)).toBe('unknown');
     view.fog[cellIndex(point.x, point.z)] = 0;
     expect(placementPreview('barracks', point, view)).toBe('invalid');
+  });
+  it('rejects a building when a unit is outside the footprint but within its clearance', () => {
+    const s = createGame(slots()), point = { x: 42, z: 30 };
+    const unit = spawnUnit(s, 0, 'worker', { x: point.x + 6, z: point.z });
+    unit.x = point.x + BUILDINGS.barracks.radius + unit.radius + 0.24;
+    const view = { fog: Array(48 * 48).fill(2), entities: [unit] };
+    expect(placement(s, 'barracks', point)).toBe(false);
+    expect(placementPreview('barracks', point, view)).toBe('invalid');
+    unit.x += 0.02;
+    expect(placement(s, 'barracks', point)).toBe(true);
+    expect(placementPreview('barracks', point, view)).toBe('valid');
+  });
+  it('marks a site uncertain when fog can hide a large blocking building', () => {
+    const s = createGame(slots()), point = { x: 42, z: 30 };
+    const hidden = spawnBuilding(s, 1, 'keep', { x: point.x + 11.5, z: point.z });
+    const view = { fog: Array(48 * 48).fill(2), entities: [] };
+    view.fog[cellIndex(hidden.x, hidden.z)] = 1;
+    expect(placement(s, 'barracks', point)).toBe(false);
+    expect(placementPreview('barracks', point, view)).toBe('unknown');
   });
   it('accepts a building order with more than ten selected workers', () => {
     const s = createGame(slots()), worker = own(s, 'worker');

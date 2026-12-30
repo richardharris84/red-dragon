@@ -1,5 +1,8 @@
-import { BUILDINGS, CELL, GRID, TRADER, cellIndex, distance, land } from './content.js';
+import { BUILDINGS, UNITS, RESOURCE_RADII, CELL, GRID, TRADER, cellIndex, distance, land } from './content.js';
 import { mapLand } from './islands.js';
+
+const maxBlockerRadius = Math.max(...Object.values(BUILDINGS).map(building => building.radius),
+  ...Object.values(UNITS).map(unit => unit.radius), ...Object.values(RESOURCE_RADII));
 
 export function clearPlacement(kind, point, entities, map = null, traders = [TRADER]) {
   const radius = BUILDINGS[kind].radius;
@@ -16,7 +19,7 @@ export function placementPreview(kind, point, view) {
   if (x < 0 || z < 0 || x >= width || z >= height ||
       view.fog[view.map ? z * width + x : cellIndex(point.x, point.z)] !== 2 ||
       !clearPlacement(kind, point, view.entities.filter(e => !e.remembered), view.map, view.traders)) return 'invalid';
-  const reach = BUILDINGS[kind].radius + 4;
+  const reach = BUILDINGS[kind].radius + maxBlockerRadius + 1;
   for (let z = Math.max(0, Math.floor((point.z - reach) / CELL)); z <= Math.min(height - 1, Math.floor((point.z + reach) / CELL)); z++)
     for (let x = Math.max(0, Math.floor((point.x - reach) / CELL)); x <= Math.min(width - 1, Math.floor((point.x + reach) / CELL)); x++)
       if (view.fog[z * width + x] !== 2) return 'unknown';

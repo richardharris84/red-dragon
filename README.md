@@ -27,6 +27,7 @@ An original, browser-based island RTS built with JavaScript and Three.js. Comman
   - [Search discovery](#search-discovery)
   - [Alternative frontend hosting](#alternative-frontend-hosting)
   - [Backups and operations](#backups-and-operations)
+- [Codebase audit prompt](#codebase-audit-prompt)
 - [Validation](#validation)
 - [Original work and references](#original-work-and-references)
 
@@ -71,7 +72,9 @@ Hover or select a gold deposit or tree to see its resource type, remaining amoun
 
 When a tree is exhausted, a Peasant delivers any remaining lumber and continues to the nearest reachable known tree. If no known tree is reachable, the worker stops.
 
-Select a Peasant and choose **Move** for Command and movement orders or **Build** for buildings. Construction requires an explored site and a footprint on dry ground clear of units, resources, structures and the trader. The placement footprint is green for a clear visible site, red for an invalid site, and amber when nearby fog makes the result uncertain. On mobile, tap once to place; if the server rejects the site, the building remains selected so you can try another location. Buildings fade when they obscure a visible unit. To resume an interrupted building, select workers and right-click it (or use **Command** then tap on touch).
+Select a Peasant and choose **Move** for Command and movement orders or **Build** for buildings. Construction requires a currently visible site and a footprint on dry ground clear of units, resources, structures and the trader. The placement footprint is green for a clear visible site, red for an invalid site, and amber when nearby fog makes the result uncertain. On mobile, tap once to place; if the server rejects the site, the building remains selected so you can try another location. Buildings fade when they obscure a visible unit. To resume an interrupted building, select workers and right-click it (or use **Command** then tap on touch).
+
+Placement checks the footprint's center and four corners for dry ground. It also checks circular entity clearances: the building and entity radii plus 0.25 world units for units or 1 world unit for other entities. A unit just outside the visible footprint can therefore block construction; move it farther away and try again. A trader requires an additional 4 world units from the building's center beyond its radius. The preview uses the latest visible snapshot, so moving or hidden obstacles can make the server's final check differ.
 
 Heroes learn skills with the `+` buttons and cast learned active skills using **Q/W/E/R** and a target click. Equipment is passive; click consumables to use, Shift-click items to drop. The neutral trader sells items when your hero is nearby.
 
@@ -306,6 +309,28 @@ On an isolated machine matching the intended server tier, run `node scripts/capa
 The island redesign deletes version 1 match records in its transactional schema migration; the complete `josh_messages` archive is retained. Before upgrading, stop the service and make an independently stored, verified backup of the persistent database, then test restoring it in isolation. Deploy matching client and server versions together. The old server cannot open the migrated schema. For rollback, stop the service and preserve a separate copy of the migrated database before restoring the pre-upgrade backup; reconcile any newer Josh replies from that copy before returning to service. Never reset or discard either database as a rollback shortcut.
 
 Server authority limits forged commands and hidden-information leaks, but cannot prevent collusion or all cheating. This release has no ranked matchmaking, accounts, naval gameplay, campaigns, native app package, or offline mode.
+
+## Codebase audit prompt
+
+The repository includes [`.github/prompts/full-codebase-refactor.prompt.md`](.github/prompts/full-codebase-refactor.prompt.md), a reusable Copilot prompt for auditing and refactoring Red Dragon Isles.
+
+In VS Code, open Copilot Chat and choose Agent mode. Enter `/full-codebase-refactor` in the chat, then add the request after the prompt name. For example:
+
+```text
+/full-codebase-refactor
+Audit the entire repository and report the highest-risk correctness, security, privacy,
+performance, test, and deployment findings. Do not edit files or run deployment commands.
+```
+
+For implementation, state the approved scope explicitly and identify the findings or areas to change:
+
+```text
+/full-codebase-refactor
+Implement findings RD-001 and RD-003 with focused regression tests. Do not commit,
+push, deploy, or change external services.
+```
+
+The prompt preserves unrelated working-tree changes and requires evidence, a prioritized report, small reversible edits, focused validation, and an implementation/rollback plan. Analysis-only requests stop after findings and recommendations; implementation begins only after the chat request clearly authorizes code changes. It never commits, deploys, publishes, rotates secrets, or modifies production data unless separately authorized.
 
 ## Validation
 

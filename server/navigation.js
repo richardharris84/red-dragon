@@ -3,6 +3,7 @@ import { islandLand, mapLand } from '../shared/islands.js';
 
 // Match terrain is immutable; dynamic obstacles are tracked separately.
 const terrainByMap = new WeakMap();
+const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export function blockedCells(state, ignore = 0) {
   const blocked = new Set();
@@ -127,13 +128,13 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
     if (current === target || Math.hypot(x * CELL + 1 - end.x, z * CELL + 1 - end.z) <= stop || (stop === 0 && blocked.has(target) && h < 1.5)) break;
     // No traversable cell can be closer, so an exhaustive search cannot improve the fallback.
     if (closestPossible !== null && (x - ex) ** 2 + (z - ez) ** 2 === closestPossible) break;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    for (const [dx, dz] of neighbors) {
       const nx = x + dx, nz = z + dz, next = nz * width + nx;
       if (nx < 0 || nz < 0 || nx >= width || nz >= height || closed.has(next) || blocked.has(next) ||
         !walkableCell(nx, nz)) continue;
       if (dx && dz && (blocked.has(z * width + nx) || blocked.has(nz * width + x) ||
           (map && (!walkableCell(nx, z) || !walkableCell(x, nz))))) continue;
-      const value = cost.get(current) + Math.hypot(dx, dz);
+      const value = cost.get(current) + (dx && dz ? Math.SQRT2 : 1);
       if (value >= (cost.get(next) ?? Infinity)) continue;
       previous.set(next, current); cost.set(next, value);
       enqueue(next, value + Math.hypot(nx - ex, nz - ez));

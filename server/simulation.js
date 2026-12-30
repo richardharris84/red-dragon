@@ -1,4 +1,4 @@
-import { VERSION, STEP, SIZE, CELL, GRID, STARTS, TRADER, BUILDINGS, UNITS, HEROES, ITEMS, distance, land, cellIndex } from '../shared/content.js';
+import { VERSION, STEP, SIZE, CELL, GRID, STARTS, TRADER, RESOURCE_RADII, BUILDINGS, UNITS, HEROES, ITEMS, distance, land, cellIndex } from '../shared/content.js';
 import { blockedCells, findPath, spatialIndex } from './navigation.js';
 import { clearPlacement } from '../shared/placement.js';
 import { createIslandLayout, mapLand } from '../shared/islands.js';
@@ -97,10 +97,10 @@ export function createGame(slots, seed = 16427, options = {}) {
     spawnBuilding(s, i, 'sanctuary', p(0, 13));
     spawnUnit(s, i, 'hero', p(8, 6));
     for (let j = 0; j < 4; j++) spawnUnit(s, i, 'worker', p(9, (j - 1.5) * 2));
-    add(s, { type: 'resource', kind: 'gold', ...p(13, -12), hp: 1, amount: 14000, radius: 1.4, owner: -1, team: -1 });
+    add(s, { type: 'resource', kind: 'gold', ...p(13, -12), hp: 1, amount: 14000, radius: RESOURCE_RADII.gold, owner: -1, team: -1 });
     for (let j = 0; j < 16; j++) {
       const point = p(12 + Math.floor(j / 4) * 2.5, 13 + j % 4 * 2.5);
-      if (worldLand(s, point.x, point.z)) add(s, { type: 'resource', kind: 'lumber', ...point, hp: 1, amount: 350, radius: 0.8, owner: -1, team: -1 });
+      if (worldLand(s, point.x, point.z)) add(s, { type: 'resource', kind: 'lumber', ...point, hp: 1, amount: 350, radius: RESOURCE_RADII.lumber, owner: -1, team: -1 });
     }
   });
   const camps = map ? map.islands.map(island => ({ x: island.x, z: island.z - 10 })) : [{ x: 30, z: 39 }, { x: 66, z: 39 }, { x: 48, z: 73 }];
@@ -111,7 +111,7 @@ export function createGame(slots, seed = 16427, options = {}) {
       const at = { x: point.x + (j - (count - 1) / 2) * 2, z: point.z };
       spawnUnit(s, -1, fantasy ? 'campguard' : 'prowler', at, { home: { ...at }, ...(fantasy ? { camp: index } : {}) });
     }
-    add(s, { type: 'resource', kind: 'gold', x: point.x, z: point.z + 4, hp: 1, amount: 7000, radius: 1.4, owner: -1, team: -1 });
+    add(s, { type: 'resource', kind: 'gold', x: point.x, z: point.z + 4, hp: 1, amount: 7000, radius: RESOURCE_RADII.gold, owner: -1, team: -1 });
   }
   const dragons = map?.kind === 'fantasy' ? map.islands.map(island => ({ x: island.x + 48, z: island.z - 48 })) :
     map ? map.islands.map(island => ({ x: island.x, z: island.z })) : [{ x: 33, z: 49 }, { x: 63, z: 49 }];

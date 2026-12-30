@@ -182,6 +182,41 @@ describe('private analytics browser choices', () => {
     } finally { h.sqlite.close(); }
   });
 
+  it('does not hide a pending or failed withdrawal when another tab opts out', async () => {
+    const h = harness();
+    let started, resume, fail = true;
+    const withdrawing = new Promise(resolve => { started = resolve; });
+    try {
+      const fetcher = async (url, options) => {
+        if (url.endsWith('/withdraw') && fail) {
+          started();
+          await new Promise(resolve => { resume = resolve; });
+          fail = false;
+          return new Response(null, { status: 503 });
+        }
+        return h.fetcher(url, options);
+      };
+      const client = h.create({ fetcher });
+      await client.start(); await client.chooseAllow();
+      const withdrawal = client.chooseOff();
+      await withdrawing;
+      client.observeOptOut();
+      const statusWhilePending = client.state.status;
+      resume();
+      await withdrawal;
+      expect(statusWhilePending).toBe('stopping');
+      expect(client.state.status).toBe('error');
+      expect(client.state.error).toContain('Could not confirm analytics stopped');
+      expect(JSON.parse(h.values.get(stateKey)).credential).not.toBeNull();
+      client.observeOptOut();
+      expect(client.state.status).toBe('error');
+      await client.start();
+      expect(client.state.status).toBe('off');
+      expect(JSON.parse(h.values.get(stateKey)).credential).toBeNull();
+      expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+    } finally { h.sqlite.close(); }
+  });
+
   it('does not claim analytics stopped when the opt-out preference cannot be stored', async () => {
     const h = harness();
     try {
