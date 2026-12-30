@@ -112,9 +112,13 @@ function onlyKeys(body, keys) {
   return Object.keys(body).every(key => keys.includes(key));
 }
 
+function compareEventField(record, key) {
+  // A retried visit retains the IP and timestamp from its first successful write.
+  return record.event_type !== 'visit' || !['occurred_at_ms', 'ip'].includes(key);
+}
+
 function matches(record, saved) {
-  return saved && COLUMNS.every(key =>
-    (record.event_type === 'visit' && key === 'occurred_at_ms') || saved[key] === record[key]);
+  return saved && COLUMNS.every(key => !compareEventField(record, key) || saved[key] === record[key]);
 }
 
 function checkBatch(results, count) {
@@ -124,7 +128,7 @@ function checkBatch(results, count) {
 
 async function storeEvent(db, record, subjectId, secretHash, now, registration, consent, policyVersion, isGame) {
   const cutoff = Math.max(0, now - RETENTION_MS);
-  const compared = COLUMNS.filter(key => record.event_type !== 'visit' || key !== 'occurred_at_ms');
+  const compared = COLUMNS.filter(key => compareEventField(record, key));
   const hashColumn = isGame ? 'game_hash' : 'secret_hash';
   const statements = [];
   if (registration) statements.push(db.prepare(`INSERT INTO report_subjects

@@ -97,3 +97,45 @@ for (const requiresOptIn of [true, false]) {
     });
   });
 }
+
+test('shares an opt-out across browser tabs', async ({ context, page }) => {
+  const calls = [];
+  await context.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+  await context.route('**/main.js', async route => {
+    const response = await route.fetch();
+    const source = (await response.text()).replace('import.meta.env = {',
+      'import.meta.env = {"VITE_PRIVATE_ANALYTICS_URL":"https://collector.example.test",');
+    await route.fulfill({ response, body: source });
+  });
+  await context.route('https://collector.example.test/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    const headers = {
+      'access-control-allow-origin': 'http://127.0.0.1:5178',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type',
+    };
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    calls.push(path);
+    if (path === '/policy') return route.fulfill({ status: 200, headers, json: {
+      requires_opt_in: false, notice_url: 'https://example.test/privacy', policy_version: 'v1',
+    } });
+    if (path === '/prepare') return route.fulfill({ status: 200, headers, json: {
+      subject_id: '00000000-0000-4000-8000-000000000001', secret: 'a'.repeat(64),
+      game_secret: 'b'.repeat(64), proof: 'c'.repeat(64), issued_at_ms: Date.now(), policy_version: 'v1',
+    } });
+    return route.fulfill({ status: 204, headers });
+  });
+  await page.goto('/');
+  await expect.poll(() => calls.includes('/register')).toBe(true);
+  const second = await context.newPage();
+  await second.goto('/');
+  await expect.poll(() => calls.includes('/visit')).toBe(true);
+  await second.locator('#private-analytics-decline').click();
+  await expect(second.locator('#private-analytics-banner')).toBeHidden();
+  await expect(page.locator('#private-analytics-status')).toHaveText('Private analytics is off for this browser.');
+  expect(calls.filter(path => path === '/withdraw')).toHaveLength(1);
+  const count = calls.length;
+  await page.reload();
+  await expect(page.locator('#private-analytics-banner')).toBeHidden();
+  expect(calls).toHaveLength(count);
+});

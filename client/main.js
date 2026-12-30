@@ -84,7 +84,7 @@ if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
     $('private-analytics-stop').addEventListener('click', () => { void analytics.chooseOff(); });
     $('private-analytics-retry').addEventListener('click', () => { void analytics.start(); });
     window.addEventListener('storage', event => {
-      if (event.key === OPT_OUT_KEY && event.newValue === '1') analytics.observeOptOut();
+      if (event.key === OPT_OUT_KEY && event.newValue !== null) analytics.observeOptOut();
     });
     void analytics.start();
   } catch (error) {

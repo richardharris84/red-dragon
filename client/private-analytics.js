@@ -90,7 +90,7 @@ export class PrivateAnalytics {
     const generation = ++this.generation;
     try {
       this.preference = this.read();
-      if (this.preference.choice === 'off' || this.storage.getItem(OPT_OUT_KEY) === '1') {
+      if (this.preference.choice === 'off' || this.storage.getItem(OPT_OUT_KEY) !== null) {
         this.publish('off');
         if (this.preference.credential) await this.chooseOff();
         return;
@@ -121,8 +121,9 @@ export class PrivateAnalytics {
       if (this.preference.choice === 'off' && this.preference.credential)
         throw new Error('Delete previously linked data before enabling analytics.');
       if (!this.policy) throw new Error('Open the current analytics notice before enabling collection.');
+      const observedOptOut = this.storage.getItem(OPT_OUT_KEY);
       if (generation !== this.generation) return;
-      await this.activate('allow', generation, true);
+      await this.activate('allow', generation, true, observedOptOut);
     } catch (error) {
       if (generation === this.generation) this.publish('error', error.message);
     }
@@ -142,13 +143,14 @@ export class PrivateAnalytics {
     }
   }
 
-  async activate(choice, generation, explicit) {
+  async activate(choice, generation, explicit, observedOptOut = null) {
     if (typeof this.locks?.request !== 'function') throw new Error('This browser cannot safely synchronize analytics preferences.');
     await this.locks.request(STORAGE_KEY, async () => {
       if (generation !== this.generation) return;
       this.preference = this.read();
-      if (this.storage.getItem(OPT_OUT_KEY) === '1') {
-        if (!explicit) { this.publish('off'); return; }
+      const currentOptOut = this.storage.getItem(OPT_OUT_KEY);
+      if (currentOptOut !== null) {
+        if (!explicit || observedOptOut !== currentOptOut) { this.publish('off'); return; }
         if (this.preference.credential) throw new Error('Delete previously linked data before enabling analytics.');
         this.storage.removeItem(OPT_OUT_KEY);
       }
@@ -166,7 +168,7 @@ export class PrivateAnalytics {
       if (!this.preference.credential) {
         const credential = await (await this.request('/prepare', {})).json();
         if (generation !== this.generation) return;
-        if (this.storage.getItem(OPT_OUT_KEY) === '1') { this.publish('off'); return; }
+        if (this.storage.getItem(OPT_OUT_KEY) !== null) { this.publish('off'); return; }
         if (!validCredential(credential) || credential.policy_version !== this.policy.version)
           throw new Error('The analytics registration response is invalid.');
         this.preference.credential = credential;
@@ -180,14 +182,14 @@ export class PrivateAnalytics {
         ? { subject_id: credential.subject_id, secret: credential.secret, decision: choice,
           event_id: this.visitEvent, policy_version: this.policy.version }
         : { ...credential, decision: choice, event_id: this.preference.registrationEvent };
-      if (this.storage.getItem(OPT_OUT_KEY) === '1') { this.publish('off'); return; }
+      if (this.storage.getItem(OPT_OUT_KEY) !== null) { this.publish('off'); return; }
       if (this.preference.registered) await this.request('/visit', body);
       else {
         try { await this.request('/register', body); }
         catch (error) {
           if (!(error instanceof AnalyticsRequestError) || error.status !== 403) throw error;
           if (generation !== this.generation) return;
-          if (this.storage.getItem(OPT_OUT_KEY) === '1') { this.publish('off'); return; }
+          if (this.storage.getItem(OPT_OUT_KEY) !== null) { this.publish('off'); return; }
           try {
             await this.request('/visit', {
               subject_id: credential.subject_id, secret: credential.secret, decision: choice,
@@ -218,7 +220,7 @@ export class PrivateAnalytics {
     const generation = ++this.generation;
     this.pendingWithdrawal = true;
     try {
-      this.storage.setItem(OPT_OUT_KEY, '1');
+      this.storage.setItem(OPT_OUT_KEY, this.randomUUID());
       this.publish('stopping');
       if (typeof this.locks?.request !== 'function') throw new Error('This browser cannot safely synchronize analytics preferences.');
       await this.locks.request(STORAGE_KEY, async () => {

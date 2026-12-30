@@ -44,8 +44,9 @@ function harness(country = 'DE') {
       return current;
     },
   };
+  let ip = '192.0.2.1';
   const fetcher = async (url, options) => {
-    const request = new Request(url, { ...options, headers: { ...options.headers, origin, 'cf-connecting-ip': '192.0.2.1' } });
+    const request = new Request(url, { ...options, headers: { ...options.headers, origin, 'cf-connecting-ip': ip } });
     Object.defineProperty(request, 'cf', { value: { country } });
     calls.push(new URL(url).pathname);
     return collector.fetch(request, env);
@@ -54,7 +55,7 @@ function harness(country = 'DE') {
     url: collectorUrl, storage, locks, fetcher, randomUUID: () => webcrypto.randomUUID(),
     onChange: state => changes.push(state), ...override,
   });
-  return { sqlite, env, values, storage, locks, calls, changes, fetcher, create };
+  return { sqlite, env, values, storage, locks, calls, changes, fetcher, create, setIp: value => { ip = value; } };
 }
 
 describe('private analytics browser choices', () => {
@@ -65,6 +66,17 @@ describe('private analytics browser choices', () => {
       await client.start();
       expect(h.calls).toEqual([]);
       expect(client.state.status).toBe('disabled');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('continues to honor the previous opt-out marker', async () => {
+    const h = harness();
+    try {
+      h.values.set(offKey, '1');
+      const client = h.create();
+      await client.start();
+      expect(client.state.status).toBe('off');
+      expect(h.calls).toEqual([]);
     } finally { h.sqlite.close(); }
   });
 
@@ -82,11 +94,14 @@ describe('private analytics browser choices', () => {
       await client.chooseOff();
       expect(client.state.status).toBe('off');
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
-      expect(h.values.get(offKey)).toBe('1');
+      expect(h.values.get(offKey)).toBeTruthy();
       expect(JSON.parse(h.values.get(stateKey)).credential).toBeNull();
       h.calls.length = 0;
       await h.create().start();
       expect(h.calls).toEqual([]);
+      await client.openChoices(); await client.chooseAllow();
+      expect(client.state.status).toBe('active');
+      expect(h.values.has(offKey)).toBe(false);
     } finally { h.sqlite.close(); }
   });
 
@@ -186,10 +201,12 @@ describe('private analytics browser choices', () => {
       await client.start(); await client.chooseAllow();
       expect(client.state.status).toBe('error');
       time += 10 * 60 * 1000;
+      h.setIp('192.0.2.2');
       await client.start();
       expect(client.state.status).toBe('active');
       expect(h.calls.slice(-2)).toEqual(['/register', '/visit']);
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(1);
+      expect(h.sqlite.prepare('SELECT ip FROM report_events').get().ip).toBe('192.0.2.1');
     } finally { clock.mockRestore(); h.sqlite.close(); }
   });
 
@@ -271,6 +288,54 @@ describe('private analytics browser choices', () => {
       expect(second.state.status).toBe('off');
       expect(h.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
       expect(h.calls).not.toContain('/register');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('does not override a newer opt-out while an explicit choice waits for the lock', async () => {
+    const h = harness();
+    let release, locked;
+    const held = new Promise(resolve => { locked = resolve; });
+    const blocker = h.locks.request(stateKey, async () => {
+      locked();
+      await new Promise(resolve => { release = resolve; });
+    });
+    try {
+      await held;
+      const first = h.create(), second = h.create();
+      await first.start();
+      const allowing = first.chooseAllow();
+      const withdrawal = second.chooseOff();
+      release();
+      await Promise.all([blocker, allowing, withdrawal]);
+      expect(h.calls).not.toContain('/prepare');
+      expect(h.calls).not.toContain('/register');
+      expect(h.values.get(offKey)).toBeTruthy();
+      expect(second.state.status).toBe('off');
+    } finally { h.sqlite.close(); }
+  });
+
+  it('does not override a repeated opt-out while re-enabling waits for the lock', async () => {
+    const h = harness();
+    let release, locked;
+    try {
+      const first = h.create(), second = h.create();
+      await first.chooseOff(); await first.openChoices();
+      const previousMarker = h.values.get(offKey);
+      const held = new Promise(resolve => { locked = resolve; });
+      const blocker = h.locks.request(stateKey, async () => {
+        locked();
+        await new Promise(resolve => { release = resolve; });
+      });
+      await held;
+      const allowing = first.chooseAllow();
+      const withdrawal = second.chooseOff();
+      expect(h.values.get(offKey)).not.toBe(previousMarker);
+      release();
+      await Promise.all([blocker, allowing, withdrawal]);
+      expect(h.calls).not.toContain('/prepare');
+      expect(h.calls).not.toContain('/register');
+      expect(h.values.get(offKey)).toBeTruthy();
+      expect(second.state.status).toBe('off');
     } finally { h.sqlite.close(); }
   });
 
