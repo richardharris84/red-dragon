@@ -62,6 +62,13 @@ been addressed and verified. Browser-tab synchronization alone cannot enforce
 these requirements at the collector. Any eventual integration must send
 credentials only to a verified trusted game server.
 
+The experimental game delivery queue is not connected to the game. It is
+bounded and held only in server memory: queued events can be lost on a crash,
+restart or shutdown, and delivery and capacity failures must be monitored.
+Withdrawal integration must cancel queued work and notify every relevant
+game connection; collector-side revocation is still required for requests
+already in flight. These mechanisms do not delete provider logs or backups.
+
 If browser storage fails during an opt-out, the current tab retries withdrawal
 before re-enabling collection, but it cannot reliably notify other tabs or
 preserve that pending choice across a reload. The interface reports this

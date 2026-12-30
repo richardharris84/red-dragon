@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import collector from '../private-report/collector.js';
 import report from '../private-report/index.js';
+import { PrivateGameDelivery } from '../server/private-game-delivery.js';
 
 const now = Date.parse('2026-12-30T12:00:00Z');
 const origin = 'https://game.example.test';
@@ -154,6 +155,33 @@ describe('private analytics collector', () => {
       expect((await collector.fetch(request('/visit', { ...visit, decision: 'default', event_id: uuid(23) }), settings)).status).toBe(204);
       expect((await collector.fetch(request('/game', game, auth), settings)).status).toBe(403);
       expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(4);
+    } finally { db.sqlite.close(); }
+  });
+
+  it('delivers synthetic queued game events and rejects them after withdrawal', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(now);
+    const db = database(), errors = [];
+    try {
+      const settings = env(db), prepared = await prepare(settings, { country: 'DE' });
+      expect((await collector.fetch(request('/register', { ...prepared, decision: 'allow', event_id: uuid(30) }, { country: 'DE' }), settings)).status).toBe(204);
+      const delivery = new PrivateGameDelivery({
+        url: 'https://collector.example.test/game', token: gameToken,
+        fetcher: (url, options) => collector.fetch(new Request(url, options), settings),
+        reportError: message => errors.push(message),
+      });
+      try {
+        const credential = { subject_id: prepared.subject_id, game_secret: prepared.game_secret };
+        const event = { id: uuid(31), schema_version: 1, occurred_at_ms: now, event_type: 'room_created', room_id: 'ROOM' };
+        delivery.enqueue(credential, event);
+        await delivery.deliver();
+        expect(db.sqlite.prepare("SELECT COUNT(*) AS count FROM report_events WHERE event_type = 'room_created'").get().count).toBe(1);
+        expect((await collector.fetch(request('/withdraw', prepared), settings)).status).toBe(204);
+        delivery.enqueue(credential, { ...event, id: uuid(32) });
+        await delivery.deliver();
+        expect(db.sqlite.prepare('SELECT COUNT(*) AS count FROM report_events').get().count).toBe(0);
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain('HTTP 403');
+      } finally { delivery.close(); }
     } finally { db.sqlite.close(); }
   });
 
