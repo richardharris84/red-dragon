@@ -51,6 +51,18 @@ function material(color, options = {}) {
   return materials.get(key);
 }
 function geometry(key, make) { if (!geometries.has(key)) geometries.set(key, make()); return geometries.get(key); }
+function geometryForTransientRing(radius) {
+  return geometry(`transient:ring:${radius}`, () =>
+    new THREE.RingGeometry(Math.max(0.1, radius - 0.2), radius, 36));
+}
+function geometryForTransientRam() { return geometry('transient:ram', () => new THREE.IcosahedronGeometry(1, 0)); }
+function geometryForTransientSphere() { return geometry('transient:sphere', () => new THREE.SphereGeometry(1, 6, 4)); }
+function transientMaterial(color, options = {}) {
+  const key = `${color}:${JSON.stringify(options)}`;
+  if (!materials.has(`transient:${key}`))
+    materials.set(`transient:${key}`, new THREE.MeshBasicMaterial({ color, ...options }));
+  return materials.get(`transient:${key}`);
+}
 function batchStaticMeshes(group, key) {
   const batches = new Map();
   for (const mesh of group.children) {
@@ -404,6 +416,7 @@ export class Battlefield {
     this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
+    this.effectBatches = new Map(); this.effectTransform = new THREE.Object3D();
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
     this.scene.fog = new THREE.Fog('#24494f', 100, 230);
@@ -739,20 +752,65 @@ export class Battlefield {
       this.fogData[index + 3] = !this.landCells[z * gridWidth + x] || fog === 2 ? 0 : fog === 1 ? 155 : 245;
     }
     this.fogTexture.needsUpdate = true;
-    while (this.effectRoot.children.length) {
-      const child = this.effectRoot.children[0]; this.effectRoot.remove(child);
-      child.geometry.dispose(); child.material.dispose();
+    this.updateTransientEffects(view);
+  }
+  updateTransientEffects(view) {
+    const groups = new Map();
+    const add = (key, shape, color, options, item) => {
+      let group = groups.get(key);
+      if (!group) {
+        group = { shape, material: transientMaterial(color, options), items: [] };
+        groups.set(key, group);
+      }
+      group.items.push(item);
+    };
+    for (const effect of view.effects) {
+      const color = effect.kind === 'heal' ? '#89e4ba' : '#ffae65';
+      add(`effect:${color}:${effect.radius}`, 'ring', color,
+        { side: THREE.DoubleSide, transparent: true, opacity: 0.7, depthWrite: false }, effect);
     }
-    for (const e of view.effects) {
-      const mesh = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.1, e.radius - 0.2), e.radius, 36), new THREE.MeshBasicMaterial({ color: e.kind === 'heal' ? '#89e4ba' : '#ffae65', side: THREE.DoubleSide, transparent: true, opacity: 0.7 }));
-      mesh.rotation.x = -Math.PI / 2; mesh.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.35, e.z); this.effectRoot.add(mesh);
+    for (const projectile of view.projectiles) {
+      const color = projectile.color === 'red' ? '#ff7950' : projectile.kind === 'ram' ? '#747b76' :
+        projectile.kind === 'tower' ? '#f6d487' : '#ffe0a2';
+      add(`projectile:${projectile.kind}:${color}`, projectile.kind === 'ram' ? 'ram' : 'sphere', color, {}, projectile);
     }
-    for (const p of view.projectiles) {
-      const geometry = p.kind === 'ram' ? new THREE.IcosahedronGeometry(0.36, 0) : new THREE.SphereGeometry(p.kind === 'tower' ? 0.14 : 0.18, 6, 4);
-      const color = p.color === 'red' ? '#ff7950' : p.kind === 'ram' ? '#747b76' : p.kind === 'tower' ? '#f6d487' : '#ffe0a2';
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
-      mesh.position.set(p.x, surfaceHeight(p.x, p.z, this.map) + 1.65, p.z); this.effectRoot.add(mesh);
+    const active = new Set();
+    for (const [key, group] of groups) {
+      const { shape, material, items } = group;
+      let batch = this.effectBatches.get(key);
+      if (!batch || batch.instanceMatrix.count < items.length) {
+        const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, items.length)));
+        const geometry = shape === 'ring' ? geometryForTransientRing(items[0].radius) :
+          shape === 'ram' ? geometryForTransientRam() : geometryForTransientSphere();
+        const replacement = new THREE.InstancedMesh(geometry, material, capacity);
+        if (batch) {
+          this.effectRoot.remove(batch);
+          batch.dispose();
+        }
+        batch = replacement;
+        this.effectBatches.set(key, batch);
+        this.effectRoot.add(batch);
+      }
+      batch.count = items.length;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i], transform = this.effectTransform;
+        if (shape === 'ring') {
+          transform.position.set(item.x, surfaceHeight(item.x, item.z, this.map) + 0.35, item.z);
+          transform.rotation.set(-Math.PI / 2, 0, 0);
+          transform.scale.setScalar(1);
+        } else {
+          transform.position.set(item.x, surfaceHeight(item.x, item.z, this.map) + 1.65, item.z);
+          transform.rotation.set(0, 0, 0);
+          transform.scale.setScalar(shape === 'ram' ? 0.36 : item.kind === 'tower' ? 0.14 : 0.18);
+        }
+        transform.updateMatrix();
+        batch.setMatrixAt(i, transform.matrix);
+      }
+      batch.instanceMatrix.needsUpdate = true;
+      batch.computeBoundingSphere();
+      active.add(key);
     }
+    for (const [key, batch] of this.effectBatches) if (!active.has(key)) batch.count = 0;
   }
   setSelection(ids) {
     this.selected = new Set(ids);
