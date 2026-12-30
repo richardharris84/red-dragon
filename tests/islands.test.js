@@ -78,6 +78,17 @@ describe('island layouts', () => {
     expect(Math.hypot(path.at(-1).x - end.x, path.at(-1).z - end.z)).toBeLessThanOrEqual(2);
     expect(path.every(point => mapLand(map, point.x, point.z))).toBe(true);
   });
+  it('routes around a blocked corner before moving diagonally', () => {
+    const map = createIslandLayout(1, 1), island = map.islands[0], width = map.width / CELL;
+    const start = { x: Math.floor(island.x / CELL) * CELL + 1, z: Math.floor(island.z / CELL) * CELL + 1 };
+    const end = { x: start.x + 4, z: start.z + 4 };
+    const blocked = new Set([Math.floor(start.z / CELL) * width + Math.floor(start.x / CELL) + 1]);
+    expect(findPath(start, end, blocked, 0, map)).toEqual([
+      { x: start.x, z: start.z + 2 },
+      { x: start.x + 2, z: start.z + 2 },
+      end,
+    ]);
+  });
   it('routes across multiple bridges without gaps', () => {
     const map = createIslandLayout(8, 1), start = map.islands[0], end = map.islands[8];
     const path = findPath(start, end, new Set(), 2, map);

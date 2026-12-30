@@ -14,6 +14,7 @@ export const COLORS = [
 ];
 export const STARTS = [{ x: 48, z: 13 }, { x: 18, z: 67 }, { x: 78, z: 67 }];
 export const TRADER = { x: 48, z: 63 };
+export const RESOURCE_RADII = { gold: 1.4, lumber: 0.8 };
 export const BUILDINGS = {
   keep: { name: 'Hearthhold', gold: 320, lumber: 100, hp: 1700, radius: 6, time: 30, sight: 17, supply: 12, trains: ['worker'], description: 'Resource drop-off. Trains workers and researches army upgrades.' },
   lodge: { name: 'House', gold: 80, lumber: 40, hp: 550, radius: 2, time: 12, sight: 11, supply: 12, trains: [], description: 'Provides 12 supply, up to 60 total.' },
