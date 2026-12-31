@@ -15,6 +15,10 @@ describe('search and sharing metadata', () => {
     expect(robots).toContain(`Sitemap: ${new URL('sitemap.xml', canonical)}`);
     expect(data['@graph'].map(item => item['@type'])).toEqual(['WebSite', 'VideoGame']);
     expect(data['@graph'].every(item => item.url === canonical)).toBe(true);
+    expect(html).toContain('<title>Red Dragon Isles | Free Online Real-Time Strategy Game</title>');
+    expect(html).toContain('Play Red Dragon Isles, a free online RTS.');
+    expect(html).toContain('free browser real-time strategy game');
+    expect(data['@graph'].find(item => item['@type'] === 'VideoGame').description).toContain('real-time strategy game');
     expect(html).toContain(`<meta property="og:url" content="${canonical}">`);
     expect(html).toContain(`<meta name="twitter:image" content="${image}">`);
     expect(new URL(image).origin).toBe(new URL(canonical).origin);
