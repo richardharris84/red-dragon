@@ -123,6 +123,21 @@ body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
 #beginner-tip div { display: flex; justify-content: flex-end; gap: 6px; }
 #beginner-tip button { pointer-events: auto; min-height: 44px; padding: 5px 10px; }
 .touch-layout #beginner-tip { top: calc(var(--header) + 8px); right: max(8px, env(safe-area-inset-right)); width: min(280px, calc(100vw - 16px)); font-size: 11px; }
+#getting-started { position: fixed; z-index: 4; top: calc(var(--header) + 10px); right: 12px; width: min(340px, calc(100vw - 24px)); max-height: min(65dvh, calc(100dvh - var(--header) - var(--battle-panel) - env(safe-area-inset-bottom) - 72px)); overflow: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: #142a30f7; box-shadow: 0 8px 24px #0009; }
+#getting-started h2 { font-size: 19px; margin: 6px 0; }
+#getting-started p { font-size: 12px; }
+#getting-started-list { list-style: none; padding: 0; margin: 18px 0; display: grid; gap: 8px; }
+.getting-started-task { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #10202780; }
+.getting-started-task.done { border-color: #76b89588; background: #1b3b3380; }
+.getting-started-check { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #91aaa0; border-radius: 50%; color: #91aaa0; font-weight: 700; }
+.getting-started-task.done .getting-started-check { border-color: #76b895; background: #76b895; color: #102027; }
+.getting-started-task strong { display: block; color: #ead8b1; font-size: 14px; }
+.getting-started-task small { display: block; margin-top: 3px; color: #aabcb5; font-size: 11px; line-height: 1.35; }
+.getting-started-progress { min-width: 72px; text-align: right; color: var(--gold); font-size: 12px; }
+.getting-started-summary { color: #d8c99f; font-weight: 700; }
+.getting-started-actions { display: flex; justify-content: space-between; gap: 10px; }
+.getting-started-actions button { min-height: 44px; }
+.touch-layout #getting-started { top: calc(var(--header) + var(--touch-bar-offset) + 8px); max-height: max(44px, calc(100dvh - var(--header) - var(--touch-bar-offset) - var(--battle-panel) - env(safe-area-inset-bottom) - 72px)); }
 .touch-layout { --header: calc(52px + env(safe-area-inset-top)); --battle-panel: min(42dvh, 330px); --touch-bar-offset: 64px; }
 .touch-layout #topbar { height: var(--header); padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left)); gap: 8px; }
 .touch-layout .brand { font-size: 10px; }
@@ -182,6 +197,7 @@ body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
 .touch-layout.hud-collapsed #hud .selection-panel, .touch-layout.hud-collapsed #hud .command-panel { display: none; }
 .touch-layout.hud-collapsed #hud-collapse { transform: rotate(180deg); }
 @media (orientation: landscape) {
+  .touch-layout #getting-started { right: calc(var(--side-panel) + env(safe-area-inset-right) + 8px); width: min(340px, calc(100vw - var(--side-panel) - 24px)); max-height: max(44px, calc(100dvh - var(--header) - var(--touch-bar-offset) - env(safe-area-inset-bottom) - 72px)); }
   .touch-layout #beginner-tip { right: calc(var(--side-panel) + env(safe-area-inset-right) + 8px); max-width: calc(100vw - var(--side-panel) - 24px); }
   .touch-layout { --side-panel: min(34vw, 320px); }
   .touch-layout.in-match #world { bottom: 0; right: calc(var(--side-panel) + env(safe-area-inset-right)); }

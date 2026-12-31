@@ -12,6 +12,60 @@ afterEach(() => vi.unstubAllGlobals());
 const state = () => snapshot(createGame([0, 1, 2].map(team => ({ team, name: 'Commander', hero: 'warden', controller: 'human' }))), 0);
 
 describe('contextual beginner guidance', () => {
+  it('tracks exact trial thresholds, persists across reconnect and matches, and resets without recounting', () => {
+    const guide = new Guidance(error), view = state();
+    guide.observe(view, 'TRIAL1');
+    expect(guide.walkthroughProgress().map(task => [task.id, task.value, task.done])).toEqual([
+      ['gold', 0, false], ['lumber', 0, false], ['peasants', 0, false],
+      ['armory', 0, false], ['house', 0, false], ['army', 0, false],
+    ]);
+    view.players[0].milestones = {
+      walkthroughGold: 999.75, walkthroughLumber: 499,
+      walkthroughPeasant: 2, walkthroughArmory: 0,
+      walkthroughHouse: 0, walkthroughArmy: 1,
+    };
+    guide.observe(view, 'TRIAL1');
+    expect(guide.walkthroughProgress().every(task => !task.done)).toBe(true);
+    const restored = new Guidance(error);
+    restored.observe(view, 'TRIAL1');
+    expect(restored.walkthroughProgress()[0].value).toBe(999);
+    view.players[0].milestones = {
+      walkthroughGold: 1000, walkthroughLumber: 500,
+      walkthroughPeasant: 3, walkthroughArmory: 1, walkthroughHouse: 1, walkthroughArmy: 2,
+    };
+    restored.observe(view, 'TRIAL1');
+    expect(restored.walkthroughProgress().every(task => task.done)).toBe(true);
+    const next = new Guidance(error);
+    view.players[0].milestones = {};
+    next.observe(view, 'TRIAL2');
+    expect(next.walkthroughProgress().every(task => task.done)).toBe(true);
+    next.resetWalkthrough();
+    next.observe(view, 'TRIAL2');
+    expect(next.walkthroughProgress().every(task => !task.done)).toBe(true);
+    view.players[0].milestones.walkthroughPeasant = 1;
+    next.observe(view, 'TRIAL2');
+    expect(next.walkthroughProgress()[2].value).toBe(1);
+    next.reset();
+    expect(new Guidance(error).walkthroughProgress()[2].value).toBe(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+  it('does not count old server snapshots or recount server rollback, and reports malformed storage', () => {
+    const guide = new Guidance(error), view = state();
+    delete view.players[0].walkthroughVersion;
+    view.players[0].milestones = { walkthroughGold: 100 };
+    guide.observe(view, 'TRIAL1');
+    expect(guide.walkthroughProgress()[0].value).toBe(0);
+    view.players[0].walkthroughVersion = 1;
+    guide.observe(view, 'TRIAL1');
+    view.players[0].milestones.walkthroughGold = 80;
+    guide.observe(view, 'TRIAL1');
+    view.players[0].milestones.walkthroughGold = 110;
+    guide.observe(view, 'TRIAL1');
+    expect(guide.walkthroughProgress()[0].value).toBe(110);
+    localStorage.setItem('red-dragon-getting-started-v1', JSON.stringify({ totals: { walkthroughGold: -1 } }));
+    expect(new Guidance(error).walkthroughProgress()[0].value).toBe(0);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Getting Started progress could not be read'));
+  });
   it('shows after 10 active seconds, fades, rotates no sooner than 30 seconds, and suspends in inactive play', () => {
     const guide = new Guidance(error), available = ['select', 'camera'];
     expect(guide.advance(9, true, available)).toBeNull();
@@ -71,6 +125,6 @@ describe('contextual beginner guidance', () => {
     localStorage.setItem = () => { throw new Error('Blocked'); };
     guide.mark('select'); guide.mark('camera');
     expect(guide.done.size).toBe(2);
-    expect(error).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(3);
   });
 });

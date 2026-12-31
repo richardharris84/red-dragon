@@ -229,7 +229,7 @@
   <aside id="resource-info" aria-label="Resource information" hidden></aside>
   <aside id="beginner-tip" aria-label="Beginner tip" hidden>
     <p id="tip-text" role="status" aria-live="polite"></p>
-    <div><button id="tip-dismiss" class="quiet">Dismiss</button><button id="tip-hide" class="quiet">Hide tips</button></div>
+    <div><button id="tip-dismiss" class="quiet">Dismiss</button><button id="getting-started-open" class="quiet" type="button">Getting Started</button><button id="tip-hide" class="quiet">Hide tips</button></div>
   </aside>
   <button id="idle-worker" type="button" aria-label="Select idle peasant" hidden>Idle Peasant <span>0</span></button>
   <nav id="desktop-controls" aria-label="Battlefield shortcuts" hidden>
@@ -286,6 +286,7 @@
     <button id="resign-button">Resign (during active play)</button>
     <button id="sound-button">Mute music, sound and ambience</button>
     <p id="tips-progress"></p>
+    <button id="getting-started-menu">Getting Started</button>
     <button id="tips-button">Hide beginner tips</button>
     <button id="tips-reset">Reset beginner tips and progress</button>
     <button id="menu-privacy-button" class="quiet" type="button">Privacy &amp; analytics</button>
@@ -293,6 +294,17 @@
     <button id="abandon-button" class="danger">Exit match</button>
     <button id="close-menu" class="primary">Return</button>
   </dialog>
+  <aside id="getting-started" aria-labelledby="getting-started-title" hidden>
+    <div class="eyebrow">YOUR FIRST COMMAND</div>
+    <h2 id="getting-started-title">Getting Started</h2>
+    <p class="muted">Complete the six trial tasks to establish your island economy and army.</p>
+    <ol id="getting-started-list" aria-live="polite"></ol>
+    <p id="getting-started-summary" class="getting-started-summary" role="status"></p>
+    <div class="getting-started-actions">
+      <button id="getting-started-reset" class="quiet" type="button">Reset trial progress</button>
+      <button id="getting-started-close" class="primary" type="button">Return</button>
+    </div>
+  </aside>
   <script type="module" src="/main.js"></script>
 </body>
 </html>

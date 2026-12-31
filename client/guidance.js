@@ -1,9 +1,21 @@
 import { BUILDINGS, UNITS, HEROES, ITEMS, TRADER, distance } from '../shared/content.js';
 
 const STORAGE = 'red-dragon-guide-v1';
+const WALKTHROUGH_STORAGE = 'red-dragon-getting-started-v1';
 const immediate = new Set(['move', 'construct', 'attack', 'attackMove', 'stop', 'learn', 'cast', 'buy', 'use', 'drop']);
 const completed = new Set(['gold', 'lumber', 'build', 'train', 'upgrade', 'pickup']);
 export const TOPICS = ['select', 'camera', 'gold', 'lumber', 'move', 'build', 'construct', 'train', 'attack', 'attackMove', 'stop', 'upgrade', 'learn', 'cast', 'pickup', 'buy', 'use', 'drop'];
+export const WALKTHROUGH_TASKS = [
+  { id: 'gold', title: 'Collect 1000 Gold', target: 1000, key: 'walkthroughGold', instruction: 'Select Peasants and right-click a gold deposit, or use Command and tap on touch. Gold counts when delivered to your Hearthhold.' },
+  { id: 'lumber', title: 'Collect 500 Lumber', target: 500, key: 'walkthroughLumber', instruction: 'Select Peasants and right-click a timber grove, or use Command and tap on touch. Lumber counts when delivered.' },
+  { id: 'peasants', title: 'Create 3 Peasants', target: 3, key: 'walkthroughPeasant', instruction: 'Select your Hearthhold and train three Peasants.' },
+  { id: 'armory', title: 'Build an Armory', target: 1, key: 'walkthroughArmory', instruction: 'Select a Peasant, choose Build and Armory, then place it on clear explored ground. Wait for construction to finish.' },
+  { id: 'house', title: 'Build a House', target: 1, key: 'walkthroughHouse', instruction: 'Select a Peasant, choose Build and House, then place it on clear explored ground. Wait for construction to finish.' },
+  { id: 'army', title: 'Add 2 units to your Army', target: 2, key: 'walkthroughArmy', instruction: 'Select a completed Armory and train two combat units. A House provides more supply.' },
+];
+const walkthroughValues = values => Object.fromEntries(WALKTHROUGH_TASKS.map(task => [task.key, values[task.key] ?? 0]));
+const validWalkthroughValues = values => values && typeof values === 'object' && !Array.isArray(values) &&
+  Object.entries(values).every(([key, value]) => WALKTHROUGH_TASKS.some(task => task.key === key) && Number.isFinite(value) && value >= 0);
 
 export class Guidance {
   constructor(onError) {
@@ -27,6 +39,17 @@ export class Guidance {
         this.done = new Set(saved.done); this.hidden = saved.hidden;
       }
     } catch { onError('Your beginner guide progress could not be read. Progress starts fresh in this visit.'); }
+    this.walkthroughTotals = walkthroughValues({});
+    try {
+      const saved = JSON.parse(localStorage.getItem(WALKTHROUGH_STORAGE) || 'null');
+      if (saved !== null) {
+        if (!validWalkthroughValues(saved.totals) ||
+          (saved.baseline !== undefined && (typeof saved.baseline?.room !== 'string' || !validWalkthroughValues(saved.baseline.values))))
+          throw new Error('Invalid Getting Started progress.');
+        this.walkthroughTotals = walkthroughValues(saved.totals);
+        this.walkthroughBaseline = saved.baseline;
+      }
+    } catch { onError('Your Getting Started progress could not be read. Progress starts fresh in this visit.'); }
   }
   save() {
     try { localStorage.setItem(STORAGE, JSON.stringify({ done: [...this.done], hidden: this.hidden, baseline: this.baseline })); }
@@ -52,6 +75,7 @@ export class Guidance {
   observe(view, room) {
     const values = view.players[view.you].milestones || {};
     this.latest = { room, values };
+    if (view.players[view.you].walkthroughVersion === 1) this.observeWalkthrough(values, room);
     for (const key of completed) {
       const before = this.baseline?.room === room ? this.baseline.values[key] || 0 : 0;
       if (values[key] > before) this.mark(key);
@@ -59,12 +83,55 @@ export class Guidance {
   }
   disconnect() { this.pending.clear(); this.current = null; }
   reset() {
-    this.baseline = this.latest ? { room: this.latest.room, values: { ...this.latest.values } } : undefined;
+    this.baseline = this.latest ? { room: this.latest.room, values: Object.fromEntries([...completed].map(key => [key, this.latest.values[key] || 0])) } : undefined;
     this.done.clear(); this.hidden = false; this.current = null; this.pending.clear();
     this.elapsed = 0; this.next = 10; this.cursor = -1; this.save();
   }
   hide(value = true) { this.hidden = value; this.dismiss(); this.save(); }
   dismiss() { this.current = null; this.next = this.elapsed + 30; }
+  saveWalkthrough() {
+    try {
+      localStorage.setItem(WALKTHROUGH_STORAGE, JSON.stringify({
+        totals: this.walkthroughTotals,
+        baseline: this.walkthroughBaseline,
+      }));
+    } catch {
+      if (!this.walkthroughStorageFailed) this.onError('Getting Started progress could not be remembered. You can still play.');
+      this.walkthroughStorageFailed = true;
+    }
+  }
+  observeWalkthrough(values, room) {
+    const current = walkthroughValues(values);
+    if (!validWalkthroughValues(current)) {
+      if (!this.walkthroughInvalid) this.onError('Getting Started progress could not be read from the server.');
+      this.walkthroughInvalid = true;
+      return;
+    }
+    this.walkthroughInvalid = false;
+    const previous = this.walkthroughBaseline?.room === room ? this.walkthroughBaseline.values : walkthroughValues({});
+    let changed = this.walkthroughBaseline?.room !== room;
+    for (const task of WALKTHROUGH_TASKS) {
+      const before = previous[task.key] || 0;
+      if (current[task.key] > before) {
+        this.walkthroughTotals[task.key] = Math.min(task.target, this.walkthroughTotals[task.key] + current[task.key] - before);
+        changed = true;
+      }
+      current[task.key] = Math.max(before, current[task.key]);
+    }
+    this.walkthroughBaseline = { room, values: current };
+    if (changed) this.saveWalkthrough();
+  }
+  resetWalkthrough() {
+    this.walkthroughBaseline = this.latest ? { room: this.latest.room, values: walkthroughValues(this.latest.values) } : undefined;
+    this.walkthroughTotals = walkthroughValues({});
+    this.saveWalkthrough();
+  }
+  walkthroughProgress() {
+    return WALKTHROUGH_TASKS.map(task => {
+      const value = this.walkthroughTotals[task.key];
+      return { ...task, value: Math.floor(value), done: value >= task.target };
+    });
+  }
   advance(seconds, active, available) {
     if (!active || this.hidden || this.done.size === TOPICS.length) return null;
     this.elapsed += seconds;
