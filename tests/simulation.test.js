@@ -260,6 +260,7 @@ describe('authoritative RTS', () => {
     expect(applyCommand(s, 0, { action: 'gather', ids: [worker.id], target: mine.id }).ok).toBe(true);
     run(s, 700);
     expect(s.players[0].gold).toBeGreaterThan(before);
+    expect(s.players[0].milestones.walkthroughGold).toBeCloseTo(s.players[0].gold - before);
     expect(applyCommand(s, 0, { action: 'build', ids: [worker.id], kind: 'barracks', point: { x: 42, z: 30 } }).ok).toBe(true);
     const site = own(s, 'barracks');
     applyCommand(s, 0, { action: 'stop', ids: [worker.id] });
@@ -270,7 +271,9 @@ describe('authoritative RTS', () => {
     expect(applyCommand(s, 0, { action: 'train', building: barracks.id, kind: 'ranger' }).ok).toBe(true);
     run(s, 260);
     expect(own(s, 'ranger')).toBeDefined();
-    expect(s.players[0].milestones).toMatchObject({ build: 1, train: 1 });
+    expect(s.players[0].milestones).toMatchObject({
+      build: 1, train: 1, walkthroughArmory: 1, walkthroughArmy: 1,
+    });
     expect(s.players[0].milestones.gold).toBeGreaterThan(0);
     expect(snapshot(s, 0).players[1].milestones).toBeUndefined();
   });
@@ -286,7 +289,28 @@ describe('authoritative RTS', () => {
     worker.x = keep.x; worker.z = keep.z + 6;
     run(s, 2);
     expect(s.players[0].lumber).toBeGreaterThan(before);
+    expect(s.players[0].milestones.walkthroughLumber).toBeCloseTo(s.players[0].lumber - before);
     expect(worker.order).toMatchObject({ action: 'gather', target: next.id });
+  });
+  it('counts completed new Houses and Peasants, not starting buildings, queues, or AI milestones', () => {
+    const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep');
+    expect(s.players[0].milestones).toBeUndefined();
+    expect(applyCommand(s, 0, { action: 'train', building: keep.id, kind: 'worker' }).ok).toBe(true);
+    const house = spawnBuilding(s, 0, 'lodge', { x: worker.x, z: worker.z }, false);
+    house.construction = 0.1;
+    worker.order = { action: 'construct', target: house.id };
+    expect(s.players[0].milestones).toBeUndefined();
+    run(s, 3);
+    expect(s.players[0].milestones).toMatchObject({ walkthroughHouse: 1 });
+    expect(s.players[0].milestones.walkthroughPeasant).toBeUndefined();
+    run(s, 130);
+    expect(s.players[0].milestones).toMatchObject({ walkthroughPeasant: 1, walkthroughHouse: 1 });
+    expect(s.players[0].milestones.walkthroughArmy).toBeUndefined();
+    expect(snapshot(s, 0).players[1].walkthroughVersion).toBeUndefined();
+    const ai = createGame(slots('ffa', true)), aiKeep = own(ai, 'keep');
+    expect(applyCommand(ai, 0, { action: 'train', building: aiKeep.id, kind: 'worker' }).ok).toBe(true);
+    run(ai, 130);
+    expect(ai.players[0].milestones).toBeUndefined();
   });
   it('stops gathering after depletion if no other tree is known', () => {
     const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep'), tree = s.entities.find(e => e.kind === 'lumber');

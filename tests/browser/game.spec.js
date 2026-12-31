@@ -61,6 +61,45 @@ async function createSolo(page, mode = 'ffa', twoComputers = false, beforeCreate
   await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
   await page.waitForFunction(() => window.redDragon?.state?.tick > 0 && !window.redDragon.room.paused);
 }
+test('tracks a Peasant while playing with the Getting Started walkthrough open', async ({ page }) => {
+  test.setTimeout(90000);
+  const errors = watchErrors(page);
+  await createSolo(page);
+  await page.locator('#menu-button').click();
+  await page.locator('#getting-started-menu').click();
+  await expect(page.locator('#getting-started')).toBeVisible();
+  await expect(page.locator('#getting-started-list > li')).toHaveCount(6);
+  await expect(page.locator('#getting-started-summary')).toContainText('0 of 6');
+  await expect(page.locator('#getting-started-list')).toContainText('Collect 1000 Gold');
+  await expect(page.locator('#getting-started-list')).toContainText('Create 3 Peasants');
+  await expect(page.locator('#getting-started-list')).toContainText('Build an Armory');
+  await expect(page.locator('#getting-started-list')).toContainText('Build a House');
+  await expect(page.locator('#getting-started-list')).toContainText('Add 2 units to your Army');
+  const keep = await page.evaluate(() => {
+    const { state, screenPoint } = window.redDragon;
+    return screenPoint(state.entities.find(e => e.owner === state.you && e.kind === 'keep').id);
+  });
+  await page.mouse.click(keep.x, keep.y);
+  await expect(page.locator('#selection-summary h3')).toContainText('Hearthhold');
+  await page.locator('[data-action="train:worker"]').click();
+  await expect(page.locator('#getting-started-list > li').nth(2)).toContainText('1/3', { timeout: 30000 });
+  for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    await expect.poll(() => page.locator('#getting-started').evaluate(element => {
+      const box = element.getBoundingClientRect();
+      const obstacles = ['#hud', '#touch-controls', '#chat-toggle'].map(selector => document.querySelector(selector).getBoundingClientRect());
+      const overlaps = other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top;
+      return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && obstacles.every(other => !overlaps(other));
+    })).toBe(true);
+  }
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.locator('#getting-started-reset').click();
+  await expect(page.locator('#getting-started-summary')).toContainText('0 of 6');
+  await expect(page.locator('#getting-started-list > li').nth(2)).toContainText('0/3');
+  await page.locator('#getting-started-close').click();
+  await expect(page.locator('#getting-started')).toBeHidden();
+  expect(errors).toEqual([]);
+});
 test('starts Heartlands with a selectable Elf race', async ({ page }) => {
   const errors = watchErrors(page);
   await openGame(page);

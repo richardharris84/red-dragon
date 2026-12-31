@@ -32,6 +32,13 @@ function milestone(s, owner, action) {
   player.milestones[action] = (player.milestones[action] || 0) + 1;
 }
 
+function milestoneAmount(s, owner, action, amount) {
+  const player = s.players[owner];
+  if (!player || player.controller !== 'human' || !Number.isFinite(amount) || amount <= 0) return;
+  player.milestones ??= {};
+  player.milestones[action] = (player.milestones[action] || 0) + amount;
+}
+
 function random(s) {
   s.seed = (Math.imul(s.seed, 1664525) + 1013904223) >>> 0;
   return s.seed / 4294967296;
@@ -264,7 +271,7 @@ export function snapshot(s, player, compactFog = false) {
     ...(s.map ? { map: publicMap(s.map), traders: s.traders } : {}),
     players: s.players.map(p => ({
       id: p.id, name: p.name, team: p.team, controller: p.controller, hero: p.hero, race: p.race || 'human', eliminated: p.eliminated,
-      ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
+      ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, walkthroughVersion: 1, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),
     })),
     entities, items: s.items.filter(seen),
     projectiles: s.projectiles.filter(p => seen(p) && seen(p.targetPoint)).map(p => ({ id: p.id, x: p.x, z: p.z, targetPoint: p.targetPoint, color: p.color, kind: p.kind })),
@@ -489,6 +496,7 @@ function gathering(s, e, target, blocked) {
     if (!keep) return;
     if (walk(s, e, keep, keep.radius + 3.5, blocked)) {
       s.players[e.owner][e.carry.kind] += e.carry.amount;
+      milestoneAmount(s, e.owner, e.carry.kind === 'gold' ? 'walkthroughGold' : 'walkthroughLumber', e.carry.amount);
       e.carry = null; e.pathAge = 0;
     }
     return;
@@ -644,6 +652,8 @@ export function stepGame(s) {
             unit.hp = stats(s, unit).hp;
             if (e.rally) resetOrder(unit, { action: 'move', point: { ...e.rally } });
             milestone(s, e.owner, 'train');
+            if (q.kind === 'worker') milestone(s, e.owner, 'walkthroughPeasant');
+            else if (['guard', 'ranger', 'ram', 'mender'].includes(q.kind)) milestone(s, e.owner, 'walkthroughArmy');
             if (q.kind === 'hero') s.players[e.owner].heroDead = null;
           }
         }
@@ -673,7 +683,11 @@ export function stepGame(s) {
           const progress = Math.min(STEP, b.construction);
           b.construction = Math.max(0, b.construction - progress);
           b.hp = Math.min(BUILDINGS[b.kind].hp, b.hp + progress / BUILDINGS[b.kind].time * BUILDINGS[b.kind].hp * 0.9);
-          if (!b.construction) milestone(s, e.owner, 'build');
+          if (!b.construction) {
+            milestone(s, e.owner, 'build');
+            if (b.kind === 'barracks') milestone(s, e.owner, 'walkthroughArmory');
+            if (b.kind === 'lodge') milestone(s, e.owner, 'walkthroughHouse');
+          }
         }
         continue;
       }

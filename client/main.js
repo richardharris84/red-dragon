@@ -360,6 +360,7 @@ function receive(message) {
     }
     guide.disconnect();
     room = null; view = null; selected = [];
+    $('getting-started').hidden = true;
     outcomeSeen = null; $('outcome').hidden = true; document.body.classList.remove('show-outcome');
     hoverPosition = null; hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
@@ -414,6 +415,7 @@ function receive(message) {
     $('idle-worker').setAttribute('aria-label', `Select idle peasant (${idle.length} idle)`);
     refreshPlacement();
     guide.observe(view, room.code);
+    if (!$('getting-started').hidden) renderGettingStarted();
     select(selected.filter(id => view.entities.some(e => e.id === id)), false);
     $('resources').hidden = false; $('match-title').hidden = true;
     const player = view.players[view.you];
@@ -602,6 +604,33 @@ $('tip-dismiss').addEventListener('click', () => { guide.dismiss(); renderGuide(
 $('tip-hide').addEventListener('click', () => { guide.hide(); renderGuide(0); });
 $('tips-button').addEventListener('click', () => { guide.hide(!guide.hidden); renderGuide(0); });
 $('tips-reset').addEventListener('click', () => { guide.reset(); renderGuide(0); toast('Beginner tips and action progress reset.'); });
+function renderGettingStarted() {
+  const tasks = guide.walkthroughProgress();
+  setMarkup('getting-started-list', tasks.map(task => `
+    <li class="getting-started-task${task.done ? ' done' : ''}">
+      <span class="getting-started-check" aria-hidden="true">${task.done ? '✓' : ''}</span>
+      <div><strong>${safe(task.title)}</strong><small>${safe(task.instruction)}</small></div>
+      <span class="getting-started-progress">${task.done ? 'Complete' : `${task.value}/${task.target}`}</span>
+    </li>`).join(''));
+  const complete = tasks.filter(task => task.done).length;
+  const summary = view && view.players[view.you].walkthroughVersion !== 1 ?
+    'This game server must be updated before trial progress can be tracked.' : complete === tasks.length ?
+    'All trial tasks complete. Your company is ready.' :
+    `${complete} of ${tasks.length} trials complete.`;
+  if ($('getting-started-summary').textContent !== summary) $('getting-started-summary').textContent = summary;
+}
+function openGettingStarted() {
+  renderGettingStarted();
+  $('getting-started').hidden = false;
+}
+$('getting-started-open').addEventListener('click', openGettingStarted);
+$('getting-started-menu').addEventListener('click', () => { $('menu').close(); openGettingStarted(); });
+$('getting-started-close').addEventListener('click', () => { $('getting-started').hidden = true; });
+$('getting-started-reset').addEventListener('click', () => {
+  guide.resetWalkthrough();
+  renderGettingStarted();
+  toast('Getting Started trial progress reset.');
+});
 function activePlay() {
   return Boolean(view && room?.status === 'running' && !room.paused && view.winner === null && !view.players[view.you].eliminated &&
     connection.socket?.readyState === WebSocket.OPEN && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]'));
@@ -908,7 +937,7 @@ function clearResourceHover() {
 }
 function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
 window.addEventListener('pointermove', event => {
-  const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('#hud, button, input, select, textarea, a'));
+  const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('#hud, #getting-started, button, input, select, textarea, a'));
   const rect = canvas.getBoundingClientRect();
   const x = event.clientX - rect.left, y = Math.max(0, event.clientY - rect.top);
   scene.edge = active && event.clientY >= 0 ? edgePan({
@@ -924,7 +953,7 @@ canvas.addEventListener('pointercancel', cancelGesture);
 canvas.addEventListener('lostpointercapture', event => { if (input.pointers.has(event.pointerId)) cancelGesture(); });
 window.addEventListener('keydown', event => {
   stopEdgePan(); clearResourceHover();
-  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName) || document.querySelector('dialog[open]')) return;
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName) || event.target.closest?.('#getting-started') || document.querySelector('dialog[open]')) return;
   if (!view || !$('welcome').hidden || !$('lobby').hidden) return;
   const key = event.key.toLowerCase(), units = selectedUnits(), first = selectedEntities()[0];
   if (event.key === 'Escape') { setMode(null); return; }
