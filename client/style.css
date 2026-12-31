@@ -145,6 +145,7 @@ body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
 .touch-layout #author-credit { font-size: 9px; }
 .touch-layout .brand-mark, .touch-layout #match-title, .touch-layout #connection { display: none; }
 .touch-layout .top-actions { gap: 3px; }
+.touch-layout #help-button { display: none; }
 .touch-layout .top-actions button { min-width: 44px; min-height: 44px; padding: 5px 7px; font-size: 10px; }
 .touch-layout .top-actions select { display: none; }
 .touch-layout #resources { gap: 8px; font-size: 11px; white-space: nowrap; }

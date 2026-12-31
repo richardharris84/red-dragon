@@ -571,6 +571,7 @@ $('resign-button').addEventListener('click', () => {
   $('menu').close();
 });
 $('help-button').addEventListener('click', () => $('help').showModal());
+$('menu-help-button').addEventListener('click', () => { $('menu').close(); $('help').showModal(); });
 $('close-help').addEventListener('click', () => $('help').close());
 $('story-button').addEventListener('click', () => {
   if (!$('story-content').firstElementChild) {

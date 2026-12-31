@@ -53,6 +53,12 @@ test('opens Getting Started from the top navigation before Story', async ({ page
     await page.setViewportSize(viewport);
     await expectHeaderFits(page);
   }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#help-button')).toBeHidden();
+  await page.locator('#menu-button').click();
+  await page.locator('#menu-help-button').click();
+  await expect(page.locator('#help')).toBeVisible();
+  await page.locator('#close-help').click();
   await page.locator('#getting-started-button').click();
   await expect(page.locator('#getting-started')).toBeVisible();
   await expect(page.locator('#getting-started-list > li')).toHaveCount(6);
