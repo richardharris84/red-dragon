@@ -7,11 +7,14 @@ const success = (extra = {}) => new Response(JSON.stringify({ success: true, hos
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('browser bot check failures', () => {
-  const run = codes => {
-    const turnstile = {
-      render: (container, options) => { queueMicrotask(() => { codes.forEach(code => options['error-callback'](code)); options.callback('token'); }); return 'widget'; },
-      execute() {}, remove() {},
-    };
+  // The script loader caches window.turnstile, so one fake reads the current case's codes.
+  let codes;
+  const turnstile = {
+    render: (container, options) => { queueMicrotask(() => { codes.forEach(code => options['error-callback'](code)); options.callback('token'); }); return 'widget'; },
+    execute() {}, remove() {},
+  };
+  const run = next => {
+    codes = next;
     vi.stubGlobal('window', { turnstile });
     vi.stubGlobal('document', { createElement: () => ({ remove() {} }), head: { append: script => queueMicrotask(() => script.onload()) } });
     return getTurnstileToken('sitekey', 'create', {}, new AbortController().signal);
