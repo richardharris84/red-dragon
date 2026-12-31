@@ -1,9 +1,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTurnstileVerifier } from '../server/turnstile.js';
+import { getTurnstileToken } from '../client/turnstile.js';
 
 const config = { enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'] };
 const success = (extra = {}) => new Response(JSON.stringify({ success: true, hostname: 'dragonisles.app', action: 'create', ...extra }));
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('browser bot check failures', () => {
+  // The script loader caches window.turnstile, so one fake reads the current case's codes.
+  let codes;
+  const turnstile = {
+    render: (container, options) => { queueMicrotask(() => { codes.forEach(code => options['error-callback'](code)); options.callback('token'); }); return 'widget'; },
+    execute() {}, remove() {},
+  };
+  const run = next => {
+    codes = next;
+    vi.stubGlobal('window', { turnstile });
+    vi.stubGlobal('document', { createElement: () => ({ remove() {} }), head: { append: script => queueMicrotask(() => script.onload()) } });
+    return getTurnstileToken('sitekey', 'create', {}, new AbortController().signal);
+  };
+
+  it('lets transient errors retry and reports the code when it gives up', async () => {
+    await expect(run(['600010', '300030'])).resolves.toBe('token');
+    await expect(run(['600010', '600010', '600010'])).rejects.toThrow('code 600010');
+    await expect(run(['110200'])).rejects.toThrow('code 110200');
+  });
+});
 
 describe('server-authoritative bot checks', () => {
   it('requires explicit valid configuration when enabled', () => {
