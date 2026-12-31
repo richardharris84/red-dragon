@@ -73,6 +73,25 @@ async function startSolo(app, mode = 'ffa') {
   await host.wait(m => m.type === 'state' && !m.room.paused);
   return setup;
 }
+it('sends one War Room email after creation and keeps room creation successful if delivery fails', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const roomCreated = vi.fn(async () => { throw new Error('SMTP unavailable'); });
+    const app = await server({ warRoomNotifier: { roomCreated } });
+    const created = await room(app);
+    expect(roomCreated).toHaveBeenCalledWith({ code: created.session.code, roomName: "Host's room" });
+    await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(
+      `War Room email notification failed for ${created.session.code}: SMTP unavailable`,
+    ));
+
+    const guest = await client(app);
+    guest.send({ type: 'join', code: created.session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(message => message.type === 'session');
+    expect(roomCreated).toHaveBeenCalledTimes(1);
+  } finally {
+    logged.mockRestore();
+  }
+});
 describe('verified room admission', () => {
   const turnstile = fetcher => ({
     enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'], fetcher,
