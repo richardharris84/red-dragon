@@ -8,10 +8,14 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(
 
 describe('browser bot check failures', () => {
   // The script loader caches window.turnstile, so one fake reads the current case's codes.
-  let codes;
+  let codes, widgetOptions;
   const turnstile = {
-    render: (container, options) => { queueMicrotask(() => { codes.forEach(code => options['error-callback'](code)); options.callback('token'); }); return 'widget'; },
-    execute() {}, remove() {},
+    render: (container, options) => {
+      widgetOptions = options;
+      if (codes) queueMicrotask(() => { codes.forEach(code => options['error-callback'](code)); options.callback('token'); });
+      return 'widget';
+    },
+    execute() {}, remove: vi.fn(),
   };
   const run = next => {
     codes = next;
@@ -24,6 +28,42 @@ describe('browser bot check failures', () => {
     await expect(run(['600010', '300030'])).resolves.toBe('token');
     await expect(run(['600010', '600010', '600010'])).rejects.toThrow('code 600010');
     await expect(run(['110200'])).rejects.toThrow('code 110200');
+  });
+
+  it('shows the widget and releases a stalled check after 30 seconds', async () => {
+    vi.useFakeTimers();
+    turnstile.remove.mockClear();
+    const pending = run(null);
+    const rejected = expect(pending).rejects.toThrow('did not respond');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(widgetOptions.appearance).toBe('always');
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(turnstile.remove).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await rejected;
+    expect(turnstile.remove).toHaveBeenCalledWith('widget');
+  });
+
+  it('allows extra time for an interactive challenge', async () => {
+    vi.useFakeTimers();
+    const pending = run(null);
+    await vi.advanceTimersByTimeAsync(0);
+    widgetOptions['before-interactive-callback']();
+    await vi.advanceTimersByTimeAsync(30000);
+    widgetOptions.callback('token');
+    await expect(pending).resolves.toBe('token');
+  });
+
+  it('bounds interactive checks even if the interaction callback repeats', async () => {
+    vi.useFakeTimers();
+    const pending = run(null);
+    const rejected = expect(pending).rejects.toThrow('did not respond');
+    await vi.advanceTimersByTimeAsync(0);
+    widgetOptions['before-interactive-callback']();
+    await vi.advanceTimersByTimeAsync(60000);
+    widgetOptions['before-interactive-callback']();
+    await vi.advanceTimersByTimeAsync(60000);
+    await rejected;
   });
 });
 

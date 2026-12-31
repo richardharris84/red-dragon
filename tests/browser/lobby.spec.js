@@ -76,6 +76,54 @@ test('loads bot verification only on admission and retries without losing mobile
   await roomClosed;
 });
 
+test('recovers from a stalled bot check without sending an unverified admission', async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let admissions = 0, leaveRoom, confirmClosed;
+  const roomClosed = new Promise(resolve => { confirmClosed = resolve; });
+  await page.routeWebSocket('ws://127.0.0.1:3101/ws', socket => {
+    const backend = socket.connectToServer();
+    leaveRoom = () => backend.send(JSON.stringify({ type: 'exit' }));
+    backend.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (message.type === 'hello') message.features.push('turnstile-v1');
+      if (message.type === 'abandoned') confirmClosed();
+      socket.send(JSON.stringify(message));
+    });
+    socket.onMessage(raw => {
+      if (JSON.parse(String(raw)).type === 'create') admissions++;
+      backend.send(raw);
+    });
+  });
+  await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route =>
+    route.fulfill({ contentType: 'application/javascript', body: `
+      let options, attempts = 0, container;
+      window.turnstile = {
+        render(element, value) {
+          options = value; container = element;
+          if (options.appearance === 'always') container.textContent = 'Verification widget';
+          return 'widget';
+        },
+        execute() { if (++attempts > 1) options.callback('browser-test-token'); },
+        remove() { container.textContent = ''; }
+      };
+    ` }));
+  await page.goto('/');
+  await page.locator('#player-name').fill('Verified Commander');
+  await page.locator('#room-name').fill('Verified war room');
+  await page.locator('#create-button').click();
+  await expect(page.locator('#bot-widget')).toHaveText('Verification widget');
+  await page.clock.fastForward(30000);
+  await expect(page.locator('#setup-error')).toContainText('did not respond');
+  await expect(page.locator('#create-button')).toBeEnabled();
+  expect(admissions).toBe(0);
+  await page.locator('#create-button').click();
+  await expect(page.locator('#lobby')).toBeVisible();
+  expect(admissions).toBe(1);
+  leaveRoom();
+  await roomClosed;
+});
+
 test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

@@ -313,7 +313,7 @@ async function enter(type) {
           $('bot-check').hidden = false;
           $('bot-check').scrollIntoView({ block: 'center' });
         };
-        show('Checking your browser before entering a war room. This can take up to 30 seconds...');
+        show('Checking your browser before entering a war room. Follow any instructions in the box below.');
         const { getTurnstileToken } = await import('./turnstile.js');
         const token = await getTurnstileToken(import.meta.env.VITE_TURNSTILE_SITE_KEY, action, $('bot-widget'), attempt.signal,
           () => show('Tick the box below to confirm you are human.'));
