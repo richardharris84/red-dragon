@@ -27,6 +27,8 @@ services:
         sync: false
       - key: TURNSTILE_ALLOWED_HOSTNAMES
         sync: false
+      - key: WAR_ROOM_EMAIL_APP_PASSWORD
+        sync: false
     disk:
       name: red-dragon-saves
       mountPath: /var/data
