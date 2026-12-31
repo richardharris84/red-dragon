@@ -20,7 +20,7 @@ export const BUILDINGS = {
   lodge: { name: 'House', gold: 80, lumber: 40, hp: 550, radius: 2, time: 12, sight: 11, supply: 12, trains: [], description: 'Provides 12 supply, up to 60 total.' },
   barracks: { name: 'Armory', gold: 150, lumber: 70, hp: 950, radius: 5, time: 18, sight: 13, supply: 0, trains: ['guard', 'ranger', 'ram', 'mender'], description: 'Trains frontline, ranged, siege and support units.' },
   sanctuary: { name: 'Oath Sanctuary', gold: 160, lumber: 80, hp: 850, radius: 5, time: 20, sight: 13, supply: 0, trains: ['hero'], description: 'Revives your fallen hero.' },
-  tower: { name: 'Beacon Tower', gold: 120, lumber: 70, hp: 900, armor: 6, radius: 1.5, time: 15, sight: 18, supply: 0, range: 14, damage: 25, cooldown: 1.2, description: 'An armored stone defense that reveals and strikes nearby enemies.' },
+  tower: { name: 'Beacon Tower', gold: 120, lumber: 70, hp: 900, armor: 6, radius: 1.5, time: 15, sight: 18, supply: 0, range: 14, damage: 25, cooldown: 1.2, trains: [], description: 'An armored stone defense that reveals and strikes nearby enemies.' },
 };
 export const UNITS = {
   worker: { name: 'Peasant', gold: 50, lumber: 0, hp: 110, speed: 5, range: 1.8, damage: 5, cooldown: 1.2, sight: 12, supply: 1, time: 6, radius: 0.55 },
