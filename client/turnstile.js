@@ -21,7 +21,7 @@ function loadTurnstile() {
   return loading;
 }
 
-export async function getTurnstileToken(sitekey, action, container, signal) {
+export async function getTurnstileToken(sitekey, action, container, signal, onInteractive) {
   if (!sitekey) throw new Error('Bot verification is not configured for this website. Contact the operator.');
   if (signal.aborted) throw new Error('Bot verification cancelled.');
   let widget, timer, cancel, turnstile;
@@ -47,6 +47,7 @@ export async function getTurnstileToken(sitekey, action, container, signal) {
           reject(new Error(`The bot check failed (Cloudflare code ${code || 'unknown'}). Turn off ad blockers or VPN, or try another browser.`));
           return true;
         },
+        'before-interactive-callback': () => onInteractive?.(),
         'expired-callback': () => reject(new Error('The bot check expired. Please try again.')),
         'timeout-callback': () => reject(new Error('The bot check timed out. Please try again.')),
       });

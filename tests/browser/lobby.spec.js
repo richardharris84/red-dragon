@@ -34,7 +34,8 @@ test('loads bot verification only on admission and retries without losing mobile
         render(container, value) { options = value; return 'widget'; },
         execute() {
           attempts++;
-          if (attempts === 1) options['expired-callback']();
+          if (attempts === 1) options['before-interactive-callback']();
+          else if (attempts === 2) options['expired-callback']();
           else options.callback('browser-test-token-' + attempts);
         },
         remove() {}
@@ -56,6 +57,11 @@ test('loads bot verification only on admission and retries without losing mobile
   await expect(page.locator('#create-button')).toBeEnabled();
   releaseScript();
   await page.locator('#create-button').click();
+  await expect(page.locator('#bot-check-status')).toHaveText('Tick the box below to confirm you are human.');
+  await expect(page.locator('#bot-check-status')).toBeInViewport();
+  await page.locator('#cancel-bot-check').click();
+  await expect(page.locator('#create-button')).toBeEnabled();
+  await page.locator('#create-button').click();
   await expect(page.locator('#setup-error')).toContainText('expired');
   await expect(page.locator('#room-name')).toHaveValue('Verified war room');
   await expect(page.locator('#create-button')).toBeEnabled();
@@ -64,7 +70,7 @@ test('loads bot verification only on admission and retries without losing mobile
   await expect(page.locator('#lobby')).toBeVisible();
   expect(scripts).toBe(1);
   expect(admissions).toHaveLength(1);
-  expect(admissions[0].verificationToken).toBe('browser-test-token-2');
+  expect(admissions[0].verificationToken).toBe('browser-test-token-3');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   leaveRoom();
   await roomClosed;

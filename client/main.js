@@ -307,9 +307,16 @@ async function enter(type) {
     const sent = await connection.enterRoom(message, {
       trustedServer: configured, signal: attempt.signal,
       getToken: async action => {
-        $('bot-check').hidden = false;
+        // The check sits below the fold on short screens, where a required checkbox would go unnoticed.
+        const show = text => {
+          $('bot-check-status').textContent = text;
+          $('bot-check').hidden = false;
+          $('bot-check').scrollIntoView({ block: 'center' });
+        };
+        show('Checking your browser before entering a war room. This can take up to 30 seconds...');
         const { getTurnstileToken } = await import('./turnstile.js');
-        const token = await getTurnstileToken(import.meta.env.VITE_TURNSTILE_SITE_KEY, action, $('bot-widget'), attempt.signal);
+        const token = await getTurnstileToken(import.meta.env.VITE_TURNSTILE_SITE_KEY, action, $('bot-widget'), attempt.signal,
+          () => show('Tick the box below to confirm you are human.'));
         if ($('server-url').value.trim() !== targetUrl || (type === 'join' && selectedRoom?.code !== message.code)) {
           throw new Error('The selected room or server changed. Please try again.');
         }
