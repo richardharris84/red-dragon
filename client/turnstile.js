@@ -32,10 +32,11 @@ export async function getTurnstileToken(sitekey, action, container, signal, onIn
   try {
     turnstile = await Promise.race([loadTurnstile(), cancelled]);
     return await Promise.race([new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('The bot check timed out. Please try again.')), 120000);
-      let failures = 0;
+      const timeout = () => reject(new Error('The bot check did not respond. Check your connection, allow Cloudflare challenges, and try again.'));
+      timer = setTimeout(timeout, 30000);
+      let failures = 0, interactive = false;
       widget = turnstile.render(container, {
-        sitekey, action, execution: 'execute', appearance: 'interaction-only', size: 'compact',
+        sitekey, action, execution: 'execute', appearance: 'always', size: 'compact',
         retry: 'auto', 'retry-interval': 2000,
         callback: token => {
           if (typeof token !== 'string' || !token || token.length > 2048) reject(new Error('The bot check returned an invalid token.'));
@@ -47,7 +48,14 @@ export async function getTurnstileToken(sitekey, action, container, signal, onIn
           reject(new Error(`The bot check failed (Cloudflare code ${code || 'unknown'}). Turn off ad blockers or VPN, or try another browser.`));
           return true;
         },
-        'before-interactive-callback': () => onInteractive?.(),
+        'before-interactive-callback': () => {
+          if (!interactive) {
+            interactive = true;
+            clearTimeout(timer);
+            timer = setTimeout(timeout, 120000);
+          }
+          onInteractive?.();
+        },
         'expired-callback': () => reject(new Error('The bot check expired. Please try again.')),
         'timeout-callback': () => reject(new Error('The bot check timed out. Please try again.')),
       });
