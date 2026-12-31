@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -74,7 +75,11 @@ export async function startServer(options = {}) {
     if (request.url !== '/ws' || !origins.includes(request.headers.origin)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); return;
     }
-    wss.handleUpgrade(request, socket, head, client => service.attach(client));
+    // Behind Render's proxy the socket address is the proxy's, so prefer the edge headers.
+    const ip = [request.headers['cf-connecting-ip'], request.headers['true-client-ip'],
+      request.headers['x-forwarded-for']?.split(',')[0], request.socket.remoteAddress]
+      .map(value => String(value || '').trim()).find(isIP);
+    wss.handleUpgrade(request, socket, head, client => service.attach(client, ip));
   });
   try {
     await new Promise((resolveListen, reject) => {

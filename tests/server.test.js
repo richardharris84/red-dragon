@@ -79,7 +79,7 @@ it('sends one War Room email after creation and keeps room creation successful i
     const roomCreated = vi.fn(async () => { throw new Error('SMTP unavailable'); });
     const app = await server({ warRoomNotifier: { roomCreated } });
     const created = await room(app);
-    expect(roomCreated).toHaveBeenCalledWith({ code: created.session.code, roomName: "Host's room" });
+    expect(roomCreated).toHaveBeenCalledWith({ code: created.session.code, roomName: "Host's room", commanderName: 'Host', ip: '127.0.0.1' });
     await vi.waitFor(() => expect(logged).toHaveBeenCalledWith(
       `War Room email notification failed for ${created.session.code}: SMTP unavailable`,
     ));
