@@ -292,6 +292,12 @@ describe('authoritative RTS', () => {
     expect(s.players[0].milestones.walkthroughLumber).toBeCloseTo(s.players[0].lumber - before);
     expect(worker.order).toMatchObject({ action: 'gather', target: next.id });
   });
+  it('rejects rally and training orders for a Beacon Tower', () => {
+    const s = createGame(slots()), tower = own(s, 'keep');
+    tower.kind = 'tower';
+    expect(applyCommand(s, 0, { action: 'rally', building: tower.id, point: { x: tower.x, z: tower.z } }).ok).toBe(false);
+    expect(applyCommand(s, 0, { action: 'train', building: tower.id, kind: 'worker' }).ok).toBe(false);
+  });
   it('counts completed new Houses and Peasants, not starting buildings, queues, or AI milestones', () => {
     const s = createGame(slots()), worker = own(s, 'worker'), keep = own(s, 'keep');
     expect(s.players[0].milestones).toBeUndefined();
