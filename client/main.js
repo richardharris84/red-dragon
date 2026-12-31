@@ -571,6 +571,7 @@ $('resign-button').addEventListener('click', () => {
   $('menu').close();
 });
 $('help-button').addEventListener('click', () => $('help').showModal());
+$('menu-help-button').addEventListener('click', () => { $('menu').close(); $('help').showModal(); });
 $('close-help').addEventListener('click', () => $('help').close());
 $('story-button').addEventListener('click', () => {
   if (!$('story-content').firstElementChild) {
@@ -623,6 +624,7 @@ function openGettingStarted() {
   renderGettingStarted();
   $('getting-started').hidden = false;
 }
+$('getting-started-button').addEventListener('click', openGettingStarted);
 $('getting-started-open').addEventListener('click', openGettingStarted);
 $('getting-started-menu').addEventListener('click', () => { $('menu').close(); openGettingStarted(); });
 $('getting-started-close').addEventListener('click', () => { $('getting-started').hidden = true; });

@@ -44,6 +44,25 @@ async function expectLowGraphicsBudget(page) {
   expect(sample.pixelRatio).toBeLessThanOrEqual(1);
   console.log('Low graphics frame sample:', sample);
 }
+test('opens Getting Started from the top navigation before Story', async ({ page }) => {
+  await openGame(page);
+  const topActions = page.locator('#topbar .top-actions');
+  await expect(topActions.locator('button').nth(0)).toHaveText('Getting Started');
+  await expect(topActions.locator('button').nth(1)).toHaveText('Story');
+  for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport);
+    await expectHeaderFits(page);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#help-button')).toBeHidden();
+  await page.locator('#menu-button').click();
+  await page.locator('#menu-help-button').click();
+  await expect(page.locator('#help')).toBeVisible();
+  await page.locator('#close-help').click();
+  await page.locator('#getting-started-button').click();
+  await expect(page.locator('#getting-started')).toBeVisible();
+  await expect(page.locator('#getting-started-list > li')).toHaveCount(6);
+});
 async function createSolo(page, mode = 'ffa', twoComputers = false, beforeCreate = null) {
   await openGame(page);
   if (beforeCreate) await beforeCreate();

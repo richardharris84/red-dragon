@@ -6,6 +6,7 @@ import { MatchStore } from './store.js';
 import { GameService } from './service.js';
 import { MatchMetrics } from './match-metrics.js';
 import { PrivateGameDelivery } from './private-game-delivery.js';
+import { createWarRoomNotifier } from './war-room-notifications.js';
 import { createJoshHandler } from './josh.js';
 import { createTurnstileVerifier } from './turnstile.js';
 import { VERSION } from '../shared/content.js';
@@ -42,9 +43,19 @@ export async function startServer(options = {}) {
       console.error(`Private game analytics is disabled: ${error.message}`);
     }
   }
+  const warRoomNotifier = options.warRoomNotifier ?? createWarRoomNotifier({
+    appPassword: process.env.WAR_ROOM_EMAIL_APP_PASSWORD,
+  });
+  const ownsWarRoomNotifier = !options.warRoomNotifier && Boolean(warRoomNotifier);
+  if (!warRoomNotifier && process.env.NODE_ENV === 'production')
+    console.warn('War Room email notifications are disabled; configure WAR_ROOM_EMAIL_APP_PASSWORD.');
   let service;
-  try { service = new GameService(store, { ...options, matchMetrics, privateDelivery, verifyAdmission }); }
-  catch (error) { if (ownsPrivateDelivery) privateDelivery.close(); await matchMetrics.close(); store.close(); throw error; }
+  try { service = new GameService(store, { ...options, matchMetrics, privateDelivery, warRoomNotifier, verifyAdmission }); }
+  catch (error) {
+    if (ownsPrivateDelivery) privateDelivery.close();
+    if (ownsWarRoomNotifier) await warRoomNotifier.close();
+    await matchMetrics.close(); store.close(); throw error;
+  }
   const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
   const http = createServer((request, response) => {
     if (request.url === '/ask-josh') { void askJosh(request, response); return; }
@@ -71,7 +82,9 @@ export async function startServer(options = {}) {
       http.listen(port, host, resolveListen);
     });
   } catch (error) {
-    service.close(); if (ownsPrivateDelivery) privateDelivery.close(); await matchMetrics.close(); store.close();
+    service.close(); if (ownsPrivateDelivery) privateDelivery.close();
+    if (ownsWarRoomNotifier) await warRoomNotifier.close();
+    await matchMetrics.close(); store.close();
     throw error;
   }
   return {
@@ -79,6 +92,7 @@ export async function startServer(options = {}) {
     close: async () => {
       service.close();
       if (ownsPrivateDelivery) privateDelivery.close();
+      if (ownsWarRoomNotifier) await warRoomNotifier.close();
       await new Promise(resolveClose => wss.close(resolveClose));
       await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
       await matchMetrics.close();

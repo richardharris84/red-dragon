@@ -197,6 +197,7 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `TURNSTILE_SECRET_KEY`, `TURNSTILE_ALLOWED_HOSTNAMES` | Protected server-only widget secret and comma-separated exact page hostnames (for production, `dragonisles.app`, without scheme/path). Required when verification is enabled. |
 | `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
 | `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
+| `WAR_ROOM_EMAIL_APP_PASSWORD` | Gmail app password for `dragonislesapp@gmail.com`; server-only secret used for War Room creation notifications. |
 | `VITE_PRIVATE_ANALYTICS_URL`, `VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER` | Experimental private-report collector origin and exact trusted WSS server; **leave unset in production**. |
 | `PRIVATE_REPORT_GAME_URL`, `PRIVATE_REPORT_GAME_TOKEN` | Experimental game-event collector URL and secret server token; **leave unset in production**. |
 | `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
@@ -204,6 +205,15 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 Private reporting is incomplete and is not approved for real data. See the
 [private-report development notes](private-report/README.md) for its remaining
 privacy and operational prerequisites.
+
+When `WAR_ROOM_EMAIL_APP_PASSWORD` is configured, the server emails
+`dragonislesapp@gmail.com` after a new War Room is saved. The message contains
+the room name and join code, never its password or reconnect credentials. Create
+a Google App Password for that account (Google requires 2-Step Verification);
+do not use its normal account password. In production, set the app password in
+Render's protected environment settings. Until configured, production logs that
+notifications are disabled; mail delivery failures are logged and do not undo a
+room creation.
 
 ### Cloudflare Web Analytics
 
