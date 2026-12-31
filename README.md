@@ -208,7 +208,8 @@ privacy and operational prerequisites.
 
 When `WAR_ROOM_EMAIL_APP_PASSWORD` is configured, the server emails
 `dragonislesapp@gmail.com` after a new War Room is saved. The message contains
-the room name and join code, never its password or reconnect credentials. Create
+the room name and join code, the creator's commander name and IP address, and the
+Eastern time, never its password or reconnect credentials. Create
 a Google App Password for that account (Google requires 2-Step Verification);
 do not use its normal account password. In production, set the app password in
 Render's protected environment settings. Until configured, production logs that

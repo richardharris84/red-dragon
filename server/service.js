@@ -139,8 +139,8 @@ export class GameService {
     this.tickSamples = [];
     this.lastCapacityMetricAt = now;
   }
-  attach(socket) {
-    this.sessions.set(socket, { code: null, slot: -1, alive: true, synced: false, fogRle: false, lastWindow: Date.now(), messages: 0 });
+  attach(socket, ip) {
+    this.sessions.set(socket, { ip, code: null, slot: -1, alive: true, synced: false, fogRle: false, lastWindow: Date.now(), messages: 0 });
     socket.on('pong', () => { const session = this.sessions.get(socket); if (session) session.alive = true; });
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
@@ -686,7 +686,7 @@ export class GameService {
       refuse(socket, runtime.fault); this.announce(runtime); return;
     }
     if (message.type === 'create' && this.warRoomNotifier)
-      void this.warRoomNotifier.roomCreated({ code: room.code, roomName: room.roomName })
+      void this.warRoomNotifier.roomCreated({ code: room.code, roomName: room.roomName, commanderName: message.name, ip: session.ip })
         .catch(error => console.error(`War Room email notification failed for ${room.code}: ${error.message}`));
     this.privateEvent(session, message.type === 'create' ? 'room_created' : 'room_joined', room);
     send(socket, { type: 'session', code: room.code, token: token || message.token, slot: index, seq: room.slots[index].lastSeq, recovered: runtime.recovered });
