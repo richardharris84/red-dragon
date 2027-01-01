@@ -94,7 +94,7 @@ it('sends one War Room email after creation and keeps room creation successful i
 });
 describe('verified room admission', () => {
   const turnstile = fetcher => ({
-    enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'], fetcher,
+    enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'], fetcher, fallback: 'off',
   });
   const verified = action => new Response(JSON.stringify({ success: true, hostname: 'dragonisles.app', action }));
   const create = { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa' };
@@ -122,6 +122,16 @@ describe('verified room admission', () => {
     resumed.send({ type: 'resume', code: session.code, token: session.token });
     await resumed.wait(m => m.type === 'session');
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('admits a token-less creation with a warning when the backup path is enabled', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const app = await server({ turnstile: { ...turnstile(vi.fn()), fallback: 'limited' } }), host = await client(app);
+    expect((await host.wait(m => m.type === 'hello')).features).toContain('turnstile-fallback-v1');
+    host.send(create);
+    await host.wait(m => m.type === 'warning' && m.code === 'VERIFICATION_DEGRADED');
+    await host.wait(m => m.type === 'session');
+    vi.restoreAllMocks();
   });
 
   it('does not create rooms for sockets that disconnect during verification', async () => {

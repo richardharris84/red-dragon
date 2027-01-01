@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTurnstileVerifier } from '../server/turnstile.js';
 import { getTurnstileToken } from '../client/turnstile.js';
 
-const config = { enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'] };
+const config = { enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'], fallback: 'off' };
 const success = (extra = {}) => new Response(JSON.stringify({ success: true, hostname: 'dragonisles.app', action: 'create', ...extra }));
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -30,14 +30,14 @@ describe('browser bot check failures', () => {
     await expect(run(['110200'])).rejects.toThrow('code 110200');
   });
 
-  it('shows the widget and releases a stalled check after 30 seconds', async () => {
+  it('shows the widget and releases a stalled check after 15 seconds', async () => {
     vi.useFakeTimers();
     turnstile.remove.mockClear();
     const pending = run(null);
     const rejected = expect(pending).rejects.toThrow('did not respond');
     await vi.advanceTimersByTimeAsync(0);
     expect(widgetOptions.appearance).toBe('always');
-    await vi.advanceTimersByTimeAsync(29999);
+    await vi.advanceTimersByTimeAsync(14999);
     expect(turnstile.remove).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     await rejected;
@@ -130,6 +130,21 @@ describe('server-authoritative bot checks', () => {
     await expect(verify('token-5', 'create')).rejects.toMatchObject({ code: 'VERIFICATION_BUSY' });
     complete.forEach(resolve => resolve(success()));
     await Promise.all(work);
+  });
+
+  it('limits admissions without a token per address and overall, then recovers', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetcher = vi.fn(async () => success({ success: false }));
+    const verify = createTurnstileVerifier({ ...config, fallback: 'limited', fetcher });
+    for (let i = 0; i < 3; i++) await expect(verify(undefined, 'create', 'a')).resolves.toEqual({ degraded: true });
+    await expect(verify(undefined, 'create', 'a')).rejects.toMatchObject({ code: 'VERIFICATION_BUSY' });
+    for (let i = 0; i < 17; i++) await verify(undefined, 'join', `b${i}`);
+    await expect(verify(undefined, 'join', 'c')).rejects.toMatchObject({ code: 'VERIFICATION_BUSY' });
+    await expect(verify('', 'create', 'd')).rejects.toMatchObject({ code: 'VERIFICATION_REQUIRED' });
+    await expect(verify('rejected-token', 'create', 'd')).rejects.toThrow('failed or expired');
+    vi.setSystemTime(Date.now() + 600_000);
+    await expect(verify(undefined, 'create', 'a')).resolves.toEqual({ degraded: true });
   });
 
   it('expires local replay tracking after the provider token lifetime', async () => {

@@ -124,6 +124,42 @@ test('recovers from a stalled bot check without sending an unverified admission'
   await roomClosed;
 });
 
+test('still creates a room through the backup path when the bot check never answers', async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let admission, leaveRoom, confirmClosed;
+  const roomClosed = new Promise(resolve => { confirmClosed = resolve; });
+  await page.routeWebSocket('ws://127.0.0.1:3101/ws', socket => {
+    const backend = socket.connectToServer();
+    leaveRoom = () => backend.send(JSON.stringify({ type: 'exit' }));
+    backend.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (message.type === 'hello') message.features.push('turnstile-v1', 'turnstile-fallback-v1');
+      if (message.type === 'abandoned') confirmClosed();
+      socket.send(JSON.stringify(message));
+    });
+    socket.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (message.type === 'create') admission = message;
+      backend.send(raw);
+    });
+  });
+  await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route =>
+    route.fulfill({ contentType: 'application/javascript', body: `
+      window.turnstile = { render: element => { element.textContent = 'Verification widget'; return 'widget'; }, execute() {}, remove() {} };
+    ` }));
+  await page.goto('/');
+  await page.locator('#player-name').fill('Backup Commander');
+  await page.locator('#room-name').fill('Backup war room');
+  await page.locator('#create-button').click();
+  await expect(page.locator('#bot-widget')).toHaveText('Verification widget');
+  await page.clock.fastForward(15000);
+  await expect(page.locator('#lobby')).toBeVisible();
+  expect(admission).not.toHaveProperty('verificationToken');
+  leaveRoom();
+  await roomClosed;
+});
+
 test('collapses and restores the mobile welcome panel without losing input', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
