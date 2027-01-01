@@ -12,6 +12,13 @@ describe('instant command feedback', () => {
     expect(commandPoint({ action: 'attack', target: 8 }, entities)).toEqual({ x: 30, z: 40 });
   });
 
+  it('uses visible items rather than entities for pickup feedback', () => {
+    const entities = [{ id: 7, x: 1, z: 2 }];
+    const items = [{ id: 7, x: 21, z: 18 }];
+    expect(commandPoint({ action: 'pickup', target: 7 }, entities, items)).toEqual({ x: 21, z: 18 });
+    expect(commandPoint({ action: 'pickup', target: 7 }, entities, [])).toBeNull();
+  });
+
   it('does not invent a point for stop or absent targets', () => {
     expect(commandPoint({ action: 'stop' }, [])).toBeNull();
     expect(commandPoint({ action: 'gather', target: 99 }, [])).toBeNull();

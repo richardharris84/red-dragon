@@ -685,7 +685,7 @@ export class Battlefield {
   }
   anticipateOrder(seq, command) {
     if (!Number.isInteger(seq)) return;
-    const point = commandPoint(command, this.view?.entities);
+    const point = commandPoint(command, this.view?.entities, this.view?.items);
     if (!point) return;
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.65, 0.9, 24),

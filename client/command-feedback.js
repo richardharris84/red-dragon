@@ -1,9 +1,9 @@
-export function commandPoint(command, entities = []) {
+export function commandPoint(command, entities = [], items = []) {
   if (!command) return null;
   if (Number.isFinite(command.point?.x) && Number.isFinite(command.point?.z))
     return { x: command.point.x, z: command.point.z };
   if (Number.isInteger(command.target)) {
-    const target = entities.find(entity => entity.id === command.target);
+    const target = (command.action === 'pickup' ? items : entities).find(entity => entity.id === command.target);
     if (target) return { x: target.x, z: target.z };
   }
   return null;
