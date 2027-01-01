@@ -1,5 +1,5 @@
 export class SnapshotBuffer {
-  constructor(delayMs = 150, capacity = 32) {
+  constructor(delayMs = 300, capacity = 32) {
     if (!Number.isFinite(delayMs) || delayMs < 0) throw new RangeError('Interpolation delay must be non-negative.');
     if (!Number.isInteger(capacity) || capacity < 2) throw new RangeError('Snapshot capacity must be at least two.');
     this.delayMs = delayMs;
