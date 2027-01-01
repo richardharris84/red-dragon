@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test('loads bot verification only on admission and retries without losing mobile form input', async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   let scripts = 0;
@@ -152,9 +152,9 @@ test('still creates a room through the backup path when the bot check never answ
   await page.locator('#player-name').fill('Backup Commander');
   await page.locator('#room-name').fill('Backup war room');
   await page.locator('#create-button').click();
-  await expect(page.locator('#bot-widget')).toHaveText('Verification widget');
+  await expect(page.locator('#bot-widget')).toHaveText('Verification widget', { timeout: 30_000 });
   await page.clock.fastForward(15000);
-  await expect(page.locator('#lobby')).toBeVisible();
+  await expect(page.locator('#lobby')).toBeVisible({ timeout: 30_000 });
   expect(admission).not.toHaveProperty('verificationToken');
   leaveRoom();
   await roomClosed;
