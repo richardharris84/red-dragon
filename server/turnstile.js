@@ -19,8 +19,22 @@ export function createTurnstileVerifier(options = {}) {
       hostnames.some(hostname => typeof hostname !== 'string' || !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(hostname))) {
     throw new Error('Enabled Turnstile requires a secret and exact TURNSTILE_ALLOWED_HOSTNAMES.');
   }
+  const fallback = options.fallback ?? process.env.TURNSTILE_FALLBACK ?? 'limited';
+  if (!['limited', 'off'].includes(fallback)) throw new Error('TURNSTILE_FALLBACK must be limited or off.');
   const fetcher = options.fetcher ?? globalThis.fetch;
   const tokens = new Map();
+  // Admissions without a token, for browsers where the widget never completes. The global cap covers rotating addresses.
+  let unverified = [];
+  const admitUnverified = ip => {
+    const now = Date.now();
+    unverified = unverified.filter(entry => now - entry.at < 600_000);
+    if (unverified.length >= 20 || unverified.filter(entry => entry.ip === ip).length >= 3) {
+      throw new VerificationError('The bot check is not responding and the backup limit was reached. Please wait 10 minutes and try again.', 'VERIFICATION_BUSY');
+    }
+    unverified.push({ ip, at: now });
+    console.warn('Admitting a request without a bot check.', { recent: unverified.length });
+    return { degraded: true };
+  };
   let active = 0, lastWarning = -Infinity, degradedCount = 0;
   const unavailable = reason => {
     degradedCount++;
@@ -30,7 +44,8 @@ export function createTurnstileVerifier(options = {}) {
     }
     return { degraded: true };
   };
-  return async (token, action) => {
+  const verify = async (token, action, ip = 'unknown') => {
+    if (token === undefined && fallback === 'limited' && ['create', 'join'].includes(action)) return admitUnverified(ip);
     if (typeof token !== 'string' || !token.trim() || token.length > 2048) {
       throw new VerificationError('Complete the bot check before creating or joining a room. Reload if your game is out of date.', 'VERIFICATION_REQUIRED');
     }
@@ -79,4 +94,6 @@ export function createTurnstileVerifier(options = {}) {
       if (!admitted) tokens.delete(key);
     }
   };
+  verify.fallback = fallback === 'limited';
+  return verify;
 }

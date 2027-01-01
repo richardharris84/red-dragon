@@ -147,6 +147,7 @@ export class GameService {
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
     send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'races-v1', 'fantasy-map-v1',
       ...(this.verifyAdmission ? ['turnstile-v1'] : []),
+      ...(this.verifyAdmission?.fallback ? ['turnstile-fallback-v1'] : []),
       ...(this.privateDelivery ? ['private-game-analytics-v1'] : [])] });
   }
   privateEvent(session, type, room, extra = {}) {
@@ -450,7 +451,7 @@ export class GameService {
         session.entering = true;
         try {
           if (message.type !== 'resume' && this.verifyAdmission) {
-            const result = await this.verifyAdmission(message.verificationToken, message.type);
+            const result = await this.verifyAdmission(message.verificationToken, message.type, session.ip);
             if (this.sessions.get(socket) !== session) return;
             if (result.degraded) send(socket, { type: 'warning', code: 'VERIFICATION_DEGRADED',
               message: 'Bot verification is temporarily unavailable. You may continue; normal room checks still apply.' });

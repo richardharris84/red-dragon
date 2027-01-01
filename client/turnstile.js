@@ -33,7 +33,7 @@ export async function getTurnstileToken(sitekey, action, container, signal, onIn
     turnstile = await Promise.race([loadTurnstile(), cancelled]);
     return await Promise.race([new Promise((resolve, reject) => {
       const timeout = () => reject(new Error('The bot check did not respond. Check your connection, allow Cloudflare challenges, and try again.'));
-      timer = setTimeout(timeout, 30000);
+      timer = setTimeout(timeout, 15000);
       let failures = 0, interactive = false;
       widget = turnstile.render(container, {
         sitekey, action, execution: 'execute', appearance: 'always', size: 'compact',

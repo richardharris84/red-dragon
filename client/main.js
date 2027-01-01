@@ -315,8 +315,14 @@ async function enter(type) {
         };
         show('Checking your browser before entering a war room. Follow any instructions in the box below.');
         const { getTurnstileToken } = await import('./turnstile.js');
-        const token = await getTurnstileToken(import.meta.env.VITE_TURNSTILE_SITE_KEY, action, $('bot-widget'), attempt.signal,
-          () => show('Tick the box below to confirm you are human.'));
+        let token;
+        try {
+          token = await getTurnstileToken(import.meta.env.VITE_TURNSTILE_SITE_KEY, action, $('bot-widget'), attempt.signal,
+            () => show('Tick the box below to confirm you are human.'));
+        } catch (error) {
+          // The server rate limits admissions without a token.
+          if (attempt.signal.aborted || !connection.features?.includes('turnstile-fallback-v1')) throw error;
+        }
         if ($('server-url').value.trim() !== targetUrl || (type === 'join' && selectedRoom?.code !== message.code)) {
           throw new Error('The selected room or server changed. Please try again.');
         }
