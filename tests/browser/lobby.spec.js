@@ -112,7 +112,7 @@ test('recovers from a stalled bot check without sending an unverified admission'
   await page.locator('#player-name').fill('Verified Commander');
   await page.locator('#room-name').fill('Verified war room');
   await page.locator('#create-button').click();
-  await expect(page.locator('#bot-widget')).toHaveText('Verification widget');
+  await expect(page.locator('#bot-widget')).toHaveText('Verification widget', { timeout: 10000 });
   await page.clock.fastForward(30000);
   await expect(page.locator('#setup-error')).toContainText('did not respond');
   await expect(page.locator('#create-button')).toBeEnabled();

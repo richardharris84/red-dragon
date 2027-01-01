@@ -1,6 +1,7 @@
 import { VERSION } from '../shared/content.js';
 import { CELL } from '../shared/content.js';
 import { unpackFog } from '../shared/fog.js';
+import { mergeSnapshot } from '../shared/state-delta.js';
 
 const STORAGE = 'red-dragon-session-v1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -9,6 +10,7 @@ const SECRET = /^[0-9a-f]{64}$/;
 export class Connection {
   constructor(onMessage, onStatus, onError) {
     this.onMessage = onMessage; this.onStatus = onStatus; this.onError = onError;
+    this.stateBaseline = null;
     this.socket = null; this.session = null; this.seq = 0; this.retry = 0; this.generation = 0; this.suspended = false;
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE) || 'null');
@@ -26,6 +28,7 @@ export class Connection {
   async open(url) {
     this.features = [];
     this.privateSent = null;
+    this.stateBaseline = null;
     clearTimeout(this.retryTimer);
     let parsed;
     try { parsed = new URL(url); }
@@ -54,6 +57,15 @@ export class Connection {
           const error = new Error('Client/server versions differ. Reload after the operator updates both services.');
           clearTimeout(timeout); reject(error); this.onError(error.message); socket.close(); return;
         }
+        if (value.type === 'state' && value.delta) {
+          if (!this.stateBaseline) {
+            this.onError('The server sent a state delta before a full snapshot.');
+            socket.close();
+            return;
+          }
+          value.state = mergeSnapshot(this.stateBaseline, value.state);
+        }
+        if (value.type === 'state' && !value.delta) this.stateBaseline = value.state ? JSON.parse(JSON.stringify(value.state)) : null;
         if (value.type === 'state' && value.state?.map) {
           try {
             value.state.fog = unpackFog(value.state.fogPacked, value.state.map.width / CELL * (value.state.map.height / CELL));
@@ -61,6 +73,7 @@ export class Connection {
             this.onError('The server sent invalid map visibility data.'); socket.close(); return;
           }
         }
+        if (value.type === 'state' && value.state) this.stateBaseline = JSON.parse(JSON.stringify(value.state));
         if (value.type === 'hello') {
           this.features = Array.isArray(value.features) ? value.features : [];
           if (this.features.includes('races-v1')) this.send({ type: 'clientFeatures', races: true, fantasyMap: this.features.includes('fantasy-map-v1') });
@@ -80,7 +93,9 @@ export class Connection {
         }
         this.onMessage(value);
         if (value.type === 'state' && value.needsSync)
-          this.send({ type: 'synced', tick: value.state.tick, ...(this.features.includes('fog-rle-v1') ? { fogRle: true } : {}) });
+          this.send({ type: 'synced', tick: value.state.tick,
+            ...(this.features.includes('fog-rle-v1') ? { fogRle: true } : {}),
+            ...(this.features.includes('state-delta-v1') ? { stateDelta: true } : {}) });
       };
       socket.onclose = () => {
         clearTimeout(timeout);
