@@ -65,6 +65,35 @@ it.each([false, true])('negotiates fog compression only when the server supports
   expect(received.at(-1).state.fog[800]).toBe(1);
 });
 
+it('merges negotiated state deltas after a full snapshot', async () => {
+  const sent = [], received = [];
+  let socket;
+  class TestWebSocket {
+    static OPEN = 1;
+    constructor() { socket = this; this.readyState = TestWebSocket.OPEN; }
+    send(value) { sent.push(JSON.parse(value)); }
+    close() {}
+  }
+  vi.stubGlobal('WebSocket', TestWebSocket);
+  vi.stubGlobal('location', { protocol: 'http:' });
+  vi.stubGlobal('localStorage', { getItem: () => null });
+  const connection = new Connection(message => received.push(message), () => {}, message => { throw new Error(message); });
+  const opening = connection.open('ws://example.test/ws');
+  socket.onopen();
+  socket.onmessage({ data: JSON.stringify({ type: 'hello', version: VERSION, features: ['state-delta-v1'] }) });
+  await opening;
+  socket.onmessage({ data: JSON.stringify({
+    type: 'state', needsSync: true,
+    state: { tick: 1, players: [{ id: 0, gold: 450 }], entities: [{ id: 1, x: 10, z: 20 }], items: [], projectiles: [], effects: [] },
+  }) });
+  socket.onmessage({ data: JSON.stringify({
+    type: 'state', needsSync: false, delta: true,
+    state: { tick: 2, players: { changed: [{ id: 0, gold: 440 }] }, entities: { changed: [{ id: 1, x: 11 }] }, fogPacked: '~B' },
+  }) });
+  expect(received.at(-1).state).toMatchObject({ tick: 2, fogPacked: '~B', players: [{ id: 0, gold: 440 }], entities: [{ id: 1, x: 11, z: 20 }] });
+  expect(sent.at(-1)).toEqual({ type: 'synced', tick: 1, stateDelta: true });
+});
+
 it('negotiates features before resuming a saved session', async () => {
   const sent = [];
   let socket;

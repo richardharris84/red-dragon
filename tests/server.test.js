@@ -521,7 +521,9 @@ describe('durable authoritative sessions', () => {
     const app = await server(), host = await client(app, { perMessageDeflate: false }), guest = await client(app);
     expect(host.socket.extensions).toBe('');
     expect(guest.socket.extensions).toContain('permessage-deflate');
-    expect((await guest.wait(m => m.type === 'hello')).features).toContain('fog-rle-v1');
+    const hello = await guest.wait(m => m.type === 'hello');
+    expect(hello.features).toContain('fog-rle-v1');
+    expect(hello.features).toContain('state-delta-v1');
     host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
     const session = await host.wait(m => m.type === 'session');
     guest.send({ type: 'join', code: session.code, name: 'Guest', hero: 'mage' });

@@ -7,6 +7,7 @@ import { messageSchema } from '../shared/protocol.js';
 import { createGame, stepGame, snapshot, applyCommand } from './simulation.js';
 import { RetiredMatchError } from './store.js';
 import { VerificationError } from './turnstile.js';
+import { diffSnapshot } from '../shared/state-delta.js';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const derivePassword = promisify(scrypt);
@@ -140,12 +141,12 @@ export class GameService {
     this.lastCapacityMetricAt = now;
   }
   attach(socket, ip) {
-    this.sessions.set(socket, { ip, code: null, slot: -1, alive: true, synced: false, fogRle: false, lastWindow: Date.now(), messages: 0 });
+    this.sessions.set(socket, { ip, code: null, slot: -1, alive: true, synced: false, fogRle: false, stateDelta: false, stateBaseline: null, lastWindow: Date.now(), messages: 0 });
     socket.on('pong', () => { const session = this.sessions.get(socket); if (session) session.alive = true; });
     socket.on('message', data => this.receive(socket, data));
     socket.on('close', () => this.disconnect(socket));
     socket.on('error', error => console.error('WebSocket transport error:', error.message));
-    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'races-v1', 'fantasy-map-v1',
+    send(socket, { type: 'hello', version: VERSION, features: ['ai-difficulty', 'computer-ratio', 'auto-start-v1', 'guide-progress', 'chat', 'fog-rle-v1', 'state-delta-v1', 'races-v1', 'fantasy-map-v1',
       ...(this.verifyAdmission ? ['turnstile-v1'] : []),
       ...(this.verifyAdmission?.fallback ? ['turnstile-fallback-v1'] : []),
       ...(this.privateDelivery ? ['private-game-analytics-v1'] : [])] });
@@ -412,7 +413,16 @@ export class GameService {
         paused, missing, fault: runtime.fault, recovered: runtime.recovered, queuePosition: this.queue.indexOf(room.code) + 1,
         startInMs: runtime.countdownDeadline ? Math.max(0, runtime.countdownDeadline - Date.now()) : null,
       };
-      send(socket, room.game ? { type: 'state', room: metadata, state: snapshot(room.game, session.slot, session.fogRle), needsSync: !session.synced } : { type: 'lobby', room: metadata });
+        if (room.game) {
+          const full = snapshot(room.game, session.slot, session.fogRle);
+          let state = full, delta = false;
+          if (session.synced && session.stateDelta && session.stateBaseline) {
+            state = diffSnapshot(session.stateBaseline, full);
+            delta = true;
+          }
+          send(socket, { type: 'state', room: metadata, state, needsSync: !session.synced, delta });
+          session.stateBaseline = full;
+        } else send(socket, { type: 'lobby', room: metadata });
     }
   }
   async receive(socket, raw) {
@@ -530,7 +540,13 @@ export class GameService {
       }
       if (runtime.fault) { refuse(socket, runtime.fault); return; }
       if (message.type === 'synced') {
-        if (room.game && message.tick <= room.game.tick) { session.synced = true; session.fogRle = message.fogRle === true; this.announce(runtime); }
+        if (room.game && message.tick <= room.game.tick) {
+          session.synced = true;
+          session.fogRle = message.fogRle === true;
+          session.stateDelta = message.stateDelta === true;
+          session.stateBaseline = snapshot(room.game, session.slot, session.fogRle);
+          this.announce(runtime);
+        }
         return;
       }
       if (message.type === 'resign') {
