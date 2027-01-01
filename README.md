@@ -30,6 +30,7 @@ An original, browser-based island RTS built with JavaScript and Three.js. Comman
   - [Backups and operations](#backups-and-operations)
 - [Codebase audit prompt](#codebase-audit-prompt)
 - [Validation](#validation)
+  - [Measurement baseline](#measurement-baseline)
 - [Original work and references](#original-work-and-references)
 
 ## Play locally
@@ -547,6 +548,14 @@ npm run test:browser
 ```
 
 Browser tests launch their own temporary server/site and clean them up. On Windows they use installed Edge. On Linux/CI, install the declared Playwright Chromium browser with `npx playwright install --with-deps chromium`.
+
+### Measurement baseline
+
+Run `node scripts/measurement-harness.js` for a JSON report, or `npm run measure` for the same report with npm's banner. The harness launches an isolated loopback server and Vite site on ephemeral ports, using an in-memory database; it disables admission verification and analytics only in that isolated server and blocks external browser HTTP requests. It uses the same browser prerequisites as the browser tests.
+
+The fixed workload uses seed 42, Dragon Isles, one human and one computer, Low graphics, reduced motion and a 1440×900 headless browser. After 30 warmup ticks and a stationary-worker check, it selects the first Peasant and clicks March 70 screen pixels to the right, checking that the worker's command was acknowledged. It measures for six seconds after input. Tick time includes synchronous snapshot and checkpoint work; step time is simulation only. WebSocket bytes are server-to-client wire bytes including framing and compression, but excluding TLS. Frame times are animation-frame intervals; draw calls are a single renderer reading near the end. Input-to-motion is pointer-down to the first animation frame where the worker's rendered position differs by more than 0.02 world units. Percentiles use nearest rank.
+
+One local baseline on Windows x64, Intel Celeron N5105, Node 20.20.2 and headless Edge 159.0.4402.78: 121 ticks in 6.04 seconds; tick p50/p95 2.22/8.45 ms, step p50/p95 1.40/6.24 ms, 3,082 WebSocket bytes/s, frame p50/p95 16.7/17.4 ms, 157 draw calls, and 111.1 ms input-to-rendered-motion. This is one short opening workload, not a before/after comparison. Browser and server share the machine; performance and latency vary, and the result does not certify production, full-match or physical-device performance.
 
 Functional browser journeys select Low graphics through the normal UI on desktop; touch devices already default to Low. Your choice is remembered and applied before scene initialization on subsequent visits; Low does not generate an unused environment reflection map. Low disables shadow maps and environment reflections and caps the drawing buffer at 147,456 pixels (512x288 equivalent), maintaining aspect ratio and full-resolution HTML controls. The budget is recalculated on resize, including orientation changes. Desktop and touch journeys check the actual buffer dimensions. Failed journeys retain action traces and failure screenshots without continuous screenshot or DOM-snapshot capture. These checks are not a hardware-performance certification.
 

@@ -1032,8 +1032,13 @@ function renderMinimap() {
 // Read-only diagnostics support repeatable browser playtests without granting game authority.
 Object.defineProperty(window, 'redDragon', { value: Object.freeze({
   get state() { return view; }, get room() { return room; },
+  get selected() { return [...selected]; },
   performance: () => scene.performance(),
   presentation: () => scene.presentation(),
   screenPoint: id => { const e = view?.entities.find(e => e.id === id); return e ? scene.screenPoint(e) : null; },
+  renderedPosition: id => {
+    const position = scene.models.get(id)?.position;
+    return position ? { x: position.x, z: position.z } : null;
+  },
 }) });
 $('loading').hidden = true;
