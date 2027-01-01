@@ -93,13 +93,14 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
   const open = [], previous = new Map(), cost = new Map([[origin, 0]]);
   const enqueue = (index, score) => {
     let at = open.length;
-    open.push({ index, score });
+    const entry = { index, score };
+    open.push(entry);
     while (at > 0) {
       const parent = Math.floor((at - 1) / 2);
       if (open[parent].score <= score) break;
       open[at] = open[parent]; at = parent;
     }
-    open[at] = { index, score };
+    open[at] = entry;
   };
   const dequeue = () => {
     const first = open[0], last = open.pop();
