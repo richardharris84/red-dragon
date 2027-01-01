@@ -27,6 +27,26 @@ describe('snapshot interpolation', () => {
     expect(buffer.sample(1400).entities[0].x).toBe(20);
   });
 
+  it('keeps moving at 5 Hz with 150 ms latency and alternating 50 ms jitter', () => {
+    const buffer = new SnapshotBuffer();
+    let next = 0, previous = null, measured = 0;
+    for (let frame = 0; frame <= 300; frame++) {
+      const now = frame * 1000 / 60;
+      while (next * 200 + 150 + (next % 2 ? 50 : -50) <= now) {
+        const receivedAt = next * 200 + 150 + (next % 2 ? 50 : -50);
+        buffer.push(snapshot(next * 4, next), receivedAt);
+        next++;
+      }
+      const position = buffer.sample(now)?.entities[0].x;
+      if (now >= 1000 && previous !== null) {
+        expect(position).toBeGreaterThan(previous);
+        measured++;
+      }
+      if (position !== undefined) previous = position;
+    }
+    expect(measured).toBeGreaterThan(200);
+  });
+
   it('accepts no entity from a snapshot that did not contain it', () => {
     const buffer = new SnapshotBuffer(150);
     buffer.push(snapshot(4, 10), 1000);
