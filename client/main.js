@@ -350,7 +350,11 @@ $('forget-button').addEventListener('click', () => {
   connection.forget(); $('resume-button').hidden = true; $('forget-button').hidden = true;
 });
 function receive(message) {
-  if (message.type === 'warning') { toast(message.message); return; }
+  if (message.type === 'warning') {
+    if (message.code === 'VERIFICATION_DEGRADED') console.log(message.message);
+    else toast(message.message);
+    return;
+  }
   if (message.type === 'ack') {
     guide.ack(message.seq, message.ok);
     if (mode?.action === 'build' && mode.pending === message.seq) {

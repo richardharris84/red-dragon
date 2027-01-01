@@ -453,8 +453,12 @@ export class GameService {
           if (message.type !== 'resume' && this.verifyAdmission) {
             const result = await this.verifyAdmission(message.verificationToken, message.type, session.ip);
             if (this.sessions.get(socket) !== session) return;
-            if (result.degraded) send(socket, { type: 'warning', code: 'VERIFICATION_DEGRADED',
-              message: 'Bot verification is temporarily unavailable. You may continue; normal room checks still apply.' });
+            if (result.degraded) {
+              // Diagnostic only: the client logs this code to its console instead of showing it.
+              const notice = 'Bot verification is temporarily unavailable. You may continue; normal room checks still apply.';
+              console.warn(notice);
+              send(socket, { type: 'warning', code: 'VERIFICATION_DEGRADED', message: notice });
+            }
           }
           await this.enter(socket, session, message);
         }

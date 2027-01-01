@@ -125,12 +125,13 @@ describe('verified room admission', () => {
   });
 
   it('admits a token-less creation with a warning when the backup path is enabled', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const app = await server({ turnstile: { ...turnstile(vi.fn()), fallback: 'limited' } }), host = await client(app);
     expect((await host.wait(m => m.type === 'hello')).features).toContain('turnstile-fallback-v1');
     host.send(create);
-    await host.wait(m => m.type === 'warning' && m.code === 'VERIFICATION_DEGRADED');
+    const notice = await host.wait(m => m.type === 'warning' && m.code === 'VERIFICATION_DEGRADED');
     await host.wait(m => m.type === 'session');
+    expect(warn).toHaveBeenCalledWith(notice.message);
     vi.restoreAllMocks();
   });
 
