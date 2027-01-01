@@ -5,6 +5,21 @@ import { islandLand, mapLand } from '../shared/islands.js';
 const terrainByMap = new WeakMap();
 const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
+// A* working memory is reused between searches. A cell's entry is current only when its stamp matches the search.
+let scratch = { size: 0 };
+function searchBuffers(size) {
+  if (scratch.size < size) {
+    // Each closed cell can push at most one heap entry per neighbor.
+    const entries = size * neighbors.length + 1;
+    scratch = {
+      size, search: 0, seen: new Uint32Array(size), closed: new Uint32Array(size), cost: new Float64Array(size),
+      previous: new Int32Array(size), heapIndex: new Int32Array(entries), heapScore: new Float64Array(entries),
+    };
+  }
+  scratch.search++;
+  return scratch;
+}
+
 export function blockedCells(state, ignore = 0) {
   const blocked = new Set();
   const width = state.map ? state.map.width / CELL : GRID;
@@ -90,39 +105,39 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
       if ((radius + 1) ** 2 > nearest) { closestPossible = nearest; break; }
     }
   }
-  const open = [], previous = new Map(), cost = new Map([[origin, 0]]);
+  const { search, seen, closed, cost, previous, heapIndex, heapScore } = searchBuffers(width * height);
+  let open = 0;
   const enqueue = (index, score) => {
-    let at = open.length;
-    const entry = { index, score };
-    open.push(entry);
+    let at = open++;
     while (at > 0) {
-      const parent = Math.floor((at - 1) / 2);
-      if (open[parent].score <= score) break;
-      open[at] = open[parent]; at = parent;
+      const parent = (at - 1) >> 1;
+      if (heapScore[parent] <= score) break;
+      heapIndex[at] = heapIndex[parent]; heapScore[at] = heapScore[parent]; at = parent;
     }
-    open[at] = entry;
+    heapIndex[at] = index; heapScore[at] = score;
   };
   const dequeue = () => {
-    const first = open[0], last = open.pop();
-    if (open.length) {
+    const first = heapIndex[0];
+    const lastIndex = heapIndex[--open], lastScore = heapScore[open];
+    if (open) {
       let at = 0;
-      while (at * 2 + 1 < open.length) {
+      while (at * 2 + 1 < open) {
         let child = at * 2 + 1;
-        if (child + 1 < open.length && open[child + 1].score < open[child].score) child++;
-        if (open[child].score >= last.score) break;
-        open[at] = open[child]; at = child;
+        if (child + 1 < open && heapScore[child + 1] < heapScore[child]) child++;
+        if (heapScore[child] >= lastScore) break;
+        heapIndex[at] = heapIndex[child]; heapScore[at] = heapScore[child]; at = child;
       }
-      open[at] = last;
+      heapIndex[at] = lastIndex; heapScore[at] = lastScore;
     }
-    return first.index;
+    return first;
   };
+  seen[origin] = search; cost[origin] = 0;
   enqueue(origin, Math.hypot(sx - ex, sz - ez));
-  const closed = new Set();
-  let best = origin, bestDistance = Infinity;
-  while (open.length && closed.size < width * height) {
+  let best = origin, bestDistance = Infinity, closedCount = 0;
+  while (open && closedCount < width * height) {
     const current = dequeue();
-    if (closed.has(current)) continue;
-    closed.add(current);
+    if (closed[current] === search) continue;
+    closed[current] = search; closedCount++;
     const x = current % width, z = Math.floor(current / width);
     const h = Math.hypot(x - ex, z - ez);
     if (h < bestDistance) { bestDistance = h; best = current; }
@@ -131,13 +146,13 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
     if (closestPossible !== null && (x - ex) ** 2 + (z - ez) ** 2 === closestPossible) break;
     for (const [dx, dz] of neighbors) {
       const nx = x + dx, nz = z + dz, next = nz * width + nx;
-      if (nx < 0 || nz < 0 || nx >= width || nz >= height || closed.has(next) || blocked.has(next) ||
+      if (nx < 0 || nz < 0 || nx >= width || nz >= height || closed[next] === search || blocked.has(next) ||
         !walkableCell(nx, nz)) continue;
       if (dx && dz && (blocked.has(z * width + nx) || blocked.has(nz * width + x) ||
           (map && (!walkableCell(nx, z) || !walkableCell(x, nz))))) continue;
-      const value = cost.get(current) + (dx && dz ? Math.SQRT2 : 1);
-      if (value >= (cost.get(next) ?? Infinity)) continue;
-      previous.set(next, current); cost.set(next, value);
+      const value = cost[current] + (dx && dz ? Math.SQRT2 : 1);
+      if (seen[next] === search && value >= cost[next]) continue;
+      seen[next] = search; previous[next] = current; cost[next] = value;
       enqueue(next, value + Math.hypot(nx - ex, nz - ez));
     }
   }
@@ -146,23 +161,26 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
     return blocked.has(origin) ? [] : [{ x: sx * CELL + 1, z: sz * CELL + 1 }];
   }
   const path = [];
-  for (let at = best; at !== origin; at = previous.get(at)) path.push({ x: at % width * CELL + 1, z: Math.floor(at / width) * CELL + 1 });
+  for (let at = best; at !== origin; at = previous[at]) path.push({ x: at % width * CELL + 1, z: Math.floor(at / width) * CELL + 1 });
   return path.reverse();
 }
+
+// A numeric key avoids building a string for every cell visited by a query.
+const cellKey = (x, z) => z * 65536 + x;
 
 // Queries clear a supplied result buffer before filling it.
 export function spatialIndex(entities, size = 10) {
   const cells = new Map();
   for (const e of entities) {
-    const key = `${Math.floor(e.x / size)},${Math.floor(e.z / size)}`;
-    if (!cells.has(key)) cells.set(key, []);
-    cells.get(key).push(e);
+    const key = cellKey(Math.floor(e.x / size), Math.floor(e.z / size));
+    const cell = cells.get(key);
+    if (cell) cell.push(e); else cells.set(key, [e]);
   }
   return (point, radius, result = []) => {
     result.length = 0;
     for (let z = Math.floor((point.z - radius) / size); z <= Math.floor((point.z + radius) / size); z++)
       for (let x = Math.floor((point.x - radius) / size); x <= Math.floor((point.x + radius) / size); x++) {
-        const cell = cells.get(`${x},${z}`);
+        const cell = cells.get(cellKey(x, z));
         if (cell) for (const entity of cell) result.push(entity);
       }
     return result;

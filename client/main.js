@@ -2,7 +2,8 @@ import './style.css';
 import storyDocument from './story/index.html?raw';
 import { Battlefield, OPENING_DURATION_MS } from './scene.js';
 import { Connection } from './network.js';
-import { PointerInput, attackMoveOrder, edgePan } from './input.js';
+import { contextOrder, targetedOrder } from './input.js';
+import { InputManager } from './input-manager.js';
 import { Soundscape } from './audio.js';
 import { askJosh, displayJoshReply } from './josh.js';
 import { OPT_OUT_KEY, PrivateAnalytics } from './private-analytics.js';
@@ -24,11 +25,11 @@ function setMarkup(id, value) {
   $(id).innerHTML = value; markup.set(id, value);
 }
 let room = null, view = null, selected = [], mode = null, toastTimer, selectedItem = null, hoveredResource = null, outcomeSeen = null;
-let placementPoint = null, hoverPosition = null, workerOrders = 'move';
+let placementPoint = null, workerOrders = 'move';
 let lastIdleWorker = null;
 let lastBattleSound = 0, lastBuildingSound = 0;
 const resourceNames = { gold: 'Gold deposit', lumber: 'Timber grove' };
-const input = new PointerInput();
+const controls = new InputManager();
 const sound = new Soundscape(toast);
 const guide = new Guidance(toast);
 const groups = new Map();
@@ -375,13 +376,13 @@ function receive(message) {
     room = null; view = null; selected = [];
     $('getting-started').hidden = true;
     outcomeSeen = null; $('outcome').hidden = true; document.body.classList.remove('show-outcome');
-    hoverPosition = null; hoveredResource = null; renderResources(); scene.edge = { x: 0, z: 0 };
+    controls.hoverPosition = null; hoveredResource = null; renderResources(); controls.stopEdgePan();
     $('lobby').hidden = true; $('welcome').hidden = false; $('hud').hidden = true; $('resources').hidden = true;
     $('match-title').hidden = false; $('battle-banner').hidden = true; $('resume-button').hidden = true;
     $('forget-button').hidden = true; $('touch-controls').hidden = true;
     $('desktop-controls').hidden = true; $('idle-worker').hidden = true; lastIdleWorker = null;
     $('chat').hidden = true; $('chat-log').replaceChildren(); setChatOpen(false);
-    document.body.classList.remove('in-match'); setMode(null); input.reset();
+    document.body.classList.remove('in-match'); setMode(null); controls.reset();
     scene.reset();
     sound.setInMatch(false).catch(error => toast(`Music unavailable: ${error.message}. Retry from Menu.`));
     if (message.message) toast(message.message);
@@ -664,7 +665,7 @@ setInterval(() => {
   const now = performance.now();
   if (activePlay() && (scene.edge.x || scene.edge.z || scene.keys.size) &&
     (scene.target.x !== guideCamera.x || scene.target.z !== guideCamera.z)) guide.mark('camera');
-  if (hoverPosition && (scene.edge.x || scene.edge.z || scene.keys.size)) updateResourceHover(scene.point(hoverPosition));
+  if (controls.hoverPosition && (scene.edge.x || scene.edge.z || scene.keys.size)) updateResourceHover(scene.point(controls.hoverPosition));
   guideCamera = { x: scene.target.x, z: scene.target.z };
   renderGuide(Math.min(0.5, (now - guideTime) / 1000)); guideTime = now;
 }, 250);
@@ -846,59 +847,13 @@ $('worker-order-tabs').addEventListener('click', event => {
 });
 
 const canvas = scene.renderer.domElement;
-canvas.addEventListener('contextmenu', event => event.preventDefault());
-canvas.addEventListener('wheel', event => {
-  event.preventDefault();
-  const before = scene.zoom;
-  scene.zoom = Math.max(19, Math.min(95, scene.zoom + event.deltaY * 0.035));
-  if (scene.zoom !== before && activePlay()) guide.mark('camera');
-}, { passive: false });
-canvas.addEventListener('pointerdown', event => {
-  if (!view) return;
-  if (event.button === 1) event.preventDefault();
-  input.down(event, mode?.action);
-  canvas.setPointerCapture(event.pointerId);
-});
-canvas.addEventListener('pointermove', event => {
-  const point = scene.point(event);
-  if (view && point && event.pointerType === 'mouse' && !event.buttons) {
-    hoverPosition = { clientX: event.clientX, clientY: event.clientY };
-    updateResourceHover(point);
-  }
-  if (mode?.action === 'build' && point && view) {
-    placementPoint = point;
-    refreshPlacement();
-  }
-  const gesture = input.move(event);
-  if (gesture?.type === 'pan') { scene.panPixels(gesture.dx, gesture.dy); if (activePlay()) guide.mark('camera'); }
-  if (gesture?.type === 'pinch') { scene.pinchZoom(gesture.ratio, gesture.x, gesture.y); if (activePlay()) guide.mark('camera'); }
-  if (gesture?.type === 'box') {
-    const rect = $('selection-box'); rect.hidden = false;
-    Object.assign(rect.style, { left: `${Math.min(gesture.x1, gesture.x2)}px`, top: `${Math.min(gesture.y1, gesture.y2)}px`, width: `${Math.abs(gesture.x1 - gesture.x2)}px`, height: `${Math.abs(gesture.y1 - gesture.y2)}px` });
-  }
-});
+function markCamera() { if (activePlay()) guide.mark('camera'); }
 function contextualOrder(point, touch) {
-    const units = selectedUnits(), target = scene.hit(point, touch);
-    if (!units.length) return;
-    if (target?.type === 'resource') {
-      const workers = units.filter(e => e.kind === 'worker');
-      if (workers.length) command({ action: 'gather', ids: workers.map(e => e.id), target: target.id });
-      else toast('Select workers to gather.');
-    } else if (target && !target.type) {
-      const hero = units.find(e => e.kind === 'hero');
-      if (hero) command({ action: 'pickup', ids: [hero.id], target: target.id });
-    } else if (target?.owner === view.you && target.type === 'building' && target.construction) {
-      const workers = units.filter(e => e.kind === 'worker');
-      if (workers.length) command({ action: 'construct', ids: workers.map(e => e.id), target: target.id });
-      else toast('Select a worker to resume construction.');
-    } else if (target && target.team !== view.players[view.you].team) command({ action: 'attack', ids: units.map(e => e.id), target: target.id });
-    else command({ action: 'move', ids: units.map(e => e.id), point });
+  const order = contextOrder(selectedUnits(), scene.hit(point, touch), point, view.you, view.players[view.you].team);
+  if (order?.notice) toast(order.notice);
+  else if (order) command(order.command);
 }
-canvas.addEventListener('pointerup', event => {
-  const gesture = input.up(event); $('selection-box').hidden = true;
-  if (!gesture || !view) return;
-  const point = scene.point(event);
-  if (!point) return;
+function handleGesture(gesture, point) {
   if (gesture.type === 'context') {
     if (mode) { setMode(null); return; }
     contextualOrder(point, false);
@@ -906,8 +861,7 @@ canvas.addEventListener('pointerup', event => {
   }
   if (gesture.type === 'tap' && mode && mode.action !== 'selectArea') {
     const units = selectedUnits();
-    if (mode.action === 'cast') command({ action: 'cast', hero: mode.hero, skill: mode.skill, point });
-    else if (mode.action === 'build') {
+    if (mode.action === 'build') {
       if (!mode.pending) {
         placementPoint = point;
         refreshPlacement();
@@ -916,12 +870,11 @@ canvas.addEventListener('pointerup', event => {
       }
       return;
     }
-    else if (mode.action === 'command') contextualOrder(point, gesture.touch);
-    else if (mode.action === 'rally') command({ action: 'rally', building: mode.building, point });
-    else if (mode.action === 'move' && units.length) command({ action: 'move', ids: units.map(e => e.id), point });
-    else if (mode.action === 'attackMove' && units.length) {
-      const target = scene.hit(point, gesture.touch), ids = units.map(e => e.id);
-      command(attackMoveOrder(ids, point, target, view.players[view.you].team));
+    if (mode.action === 'command') contextualOrder(point, gesture.touch);
+    else {
+      const target = mode.action === 'attackMove' ? scene.hit(point, gesture.touch) : null;
+      const order = targetedOrder(mode, units, point, target, view.players[view.you].team);
+      if (order) command(order);
     }
     setMode(null); return;
   }
@@ -939,66 +892,63 @@ canvas.addEventListener('pointerup', event => {
       hit?.type ? [hit.id] : [];
     select([...(gesture.additive ? selected : []), ...matching]);
   }
-});
+}
 function updateResourceHover(point) {
   const hit = scene.hit(point), id = hit?.type === 'resource' ? hit.id : null;
   if (id !== hoveredResource) { hoveredResource = id; renderResources(); }
   canvas.style.cursor = id === null ? '' : 'pointer';
 }
 function clearResourceHover() {
-  hoverPosition = null;
   canvas.style.cursor = '';
   if (hoveredResource !== null) { hoveredResource = null; renderResources(); }
 }
-function stopEdgePan() { scene.edge = { x: 0, z: 0 }; }
-window.addEventListener('pointermove', event => {
-  const active = view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]') && !input.pointers.size && !(event.target instanceof Element && event.target.closest('#hud, #getting-started, button, input, select, textarea, a'));
-  const rect = canvas.getBoundingClientRect();
-  const x = event.clientX - rect.left, y = Math.max(0, event.clientY - rect.top);
-  scene.edge = active && event.clientY >= 0 ? edgePan({
-    clientX: x, clientY: y,
-    pointerType: event.pointerType, buttons: event.buttons,
-  }, rect.width, rect.height) : { x: 0, z: 0 };
-});
-window.addEventListener('pointerdown', stopEdgePan);
-window.addEventListener('pointerout', event => { if (!event.relatedTarget) stopEdgePan(); });
-canvas.addEventListener('pointerleave', clearResourceHover);
-function cancelGesture() { input.reset(); $('selection-box').hidden = true; scene.keys.clear(); stopEdgePan(); clearResourceHover(); }
-canvas.addEventListener('pointercancel', cancelGesture);
-canvas.addEventListener('lostpointercapture', event => { if (input.pointers.has(event.pointerId)) cancelGesture(); });
-window.addEventListener('keydown', event => {
-  stopEdgePan(); clearResourceHover();
-  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName) || event.target.closest?.('#getting-started') || document.querySelector('dialog[open]')) return;
-  if (!view || !$('welcome').hidden || !$('lobby').hidden) return;
-  const key = event.key.toLowerCase(), units = selectedUnits(), first = selectedEntities()[0];
-  if (event.key === 'Escape') { setMode(null); return; }
-  if (key === ' ' || key === 'space') {
-    event.preventDefault();
+function handleKey(intent) {
+  if (intent.type === 'cancel') setMode(null);
+  else if (intent.type === 'hero') {
     const hero = view.entities.find(e => e.owner === view.you && e.kind === 'hero');
-    if (hero) { scene.center(hero); select([hero.id]); if (activePlay()) guide.mark('camera'); }
-    return;
-  }
-  if (/^[1-9]$/.test(key)) {
-    event.preventDefault();
-    if (event.ctrlKey) groups.set(key, [...selected]);
-    else select((groups.get(key) || []).filter(id => view.entities.some(e => e.id === id)));
-    return;
-  }
-  const skill = ['q', 'w', 'e', 'r'].indexOf(key);
-  if (first?.kind === 'hero' && first.owner === view.you && skill >= 0) {
-    event.preventDefault();
-    if (first.skills[skill] && !HEROES[first.archetype].abilities[skill].passive) action(`cast:${skill}`);
+    if (hero) { scene.center(hero); select([hero.id]); markCamera(); }
+  } else if (intent.type === 'group') {
+    if (intent.assign) groups.set(intent.key, [...selected]);
+    else select((groups.get(intent.key) || []).filter(id => view.entities.some(e => e.id === id)));
+  } else if (intent.type === 'ability') {
+    const hero = selectedEntities()[0];
+    if (hero.skills[intent.skill] && !HEROES[hero.archetype].abilities[intent.skill].passive) action(`cast:${intent.skill}`);
     else toast('Learn an active skill before casting.');
-    return;
-  }
-  if (key === 'a' && units.length) { event.preventDefault(); action('attackMove'); return; }
-  if (key === 'm' && units.length) { event.preventDefault(); action('move'); return; }
-  if (key === 's' && units.length) { event.preventDefault(); action('stop'); return; }
-  if (event.key.startsWith('Arrow') || (!selected.length && ['w', 'a', 's', 'd'].includes(key))) { event.preventDefault(); scene.keys.add(event.key.startsWith('Arrow') ? event.key : key); }
+  } else action(intent.action);
+}
+controls.bind({
+  scene, selectionBox: $('selection-box'), minimap: $('minimap'),
+  intents: {
+    hasView: () => Boolean(view),
+    mode: () => mode?.action,
+    canEdgePan: () => view && $('lobby').hidden && $('welcome').hidden && !document.hidden && document.hasFocus() && !document.querySelector('dialog[open]'),
+    keyContext: () => {
+      if (!view || !$('welcome').hidden || !$('lobby').hidden) return null;
+      const first = selectedEntities()[0];
+      return { hero: first?.kind === 'hero' && first.owner === view.you, hasUnits: selectedUnits().length > 0, hasSelection: selected.length > 0 };
+    },
+    zoom: delta => {
+      const before = scene.zoom;
+      scene.zoom = Math.max(19, Math.min(95, scene.zoom + delta * 0.035));
+      if (scene.zoom !== before) markCamera();
+    },
+    hover: updateResourceHover,
+    leave: clearResourceHover,
+    aim: point => {
+      if (mode?.action !== 'build') return;
+      placementPoint = point;
+      refreshPlacement();
+    },
+    pan: ({ dx, dy }) => { scene.panPixels(dx, dy); markCamera(); },
+    pinch: ({ ratio, x, y }) => { scene.pinchZoom(ratio, x, y); markCamera(); },
+    gesture: handleGesture,
+    key: handleKey,
+    minimap: (u, v) => {
+      scene.center({ x: u * (view?.map?.width || SIZE), z: v * (view?.map?.height || SIZE) });
+      markCamera();
+    },
+  },
 });
-window.addEventListener('keyup', event => { scene.keys.delete(event.key); scene.keys.delete(event.key.toLowerCase()); });
-window.addEventListener('blur', cancelGesture);
-window.addEventListener('resize', cancelGesture);
 function chooseHero() {
   const hero = view?.entities.find(e => e.owner === view.you && e.kind === 'hero');
   if (hero) { select([hero.id]); scene.center(hero); if (activePlay()) guide.mark('camera'); }
@@ -1031,7 +981,7 @@ const touchDevice = matchMedia('(pointer: coarse)');
 function layout() { document.body.classList.toggle('touch-layout', touchDevice.matches || innerWidth <= 900); }
 layout(); window.addEventListener('resize', layout); touchDevice.addEventListener('change', layout);
 document.addEventListener('visibilitychange', () => {
-  cancelGesture();
+  controls.cancel();
   sound.visibility(document.hidden).catch(error => toast(`Audio could not resume: ${error.message}`));
   if (!document.hidden && connection.session) connection.ensureConnected().catch(error => toast(error.message));
 });
@@ -1073,12 +1023,6 @@ function renderMinimap() {
   }
   ctx.strokeStyle = '#f2e7c6bb'; ctx.strokeRect(scene.target.x * scaleX - scene.zoom * scaleX * 0.42, scene.target.z * scaleZ - scene.zoom * scaleZ * 0.26, scene.zoom * scaleX * 0.84, scene.zoom * scaleZ * 0.52);
 }
-$('minimap').addEventListener('pointerdown', event => {
-  const rect = event.currentTarget.getBoundingClientRect();
-  scene.center({ x: (event.clientX - rect.left) / rect.width * (view?.map?.width || SIZE), z: (event.clientY - rect.top) / rect.height * (view?.map?.height || SIZE) });
-  if (activePlay()) guide.mark('camera');
-});
-
 // Read-only diagnostics support repeatable browser playtests without granting game authority.
 Object.defineProperty(window, 'redDragon', { value: Object.freeze({
   get state() { return view; }, get room() { return room; },

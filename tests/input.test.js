@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PointerInput, attackMoveOrder, edgePan, edgePanDistance } from '../client/input.js';
+import { PointerInput, attackMoveOrder, contextOrder, edgePan, edgePanDistance, keyIntent } from '../client/input.js';
 
 const pointer = (id, x, y, extra = {}) => ({ pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0, shiftKey: false, ...extra });
 describe('unified touch and mouse input', () => {
@@ -10,6 +10,27 @@ describe('unified touch and mouse input', () => {
     expect(attackMoveOrder(ids, point, { ...enemy, type: 'building' }, 0)).toEqual({ action: 'attack', ids, target: 8 });
     for (const target of [null, { ...enemy, team: 0 }, { ...enemy, remembered: true }, { ...enemy, type: 'resource' }])
       expect(attackMoveOrder(ids, point, target, 0)).toEqual({ action: 'attackMove', ids, point });
+  });
+  it('builds context orders from what was clicked', () => {
+    const point = { x: 1, z: 2 };
+    const units = [{ id: 1, kind: 'worker' }, { id: 2, kind: 'hero' }];
+    const order = target => contextOrder(units, target, point, 0, 0);
+    expect(order({ id: 9, type: 'resource' })).toEqual({ command: { action: 'gather', ids: [1], target: 9 } });
+    expect(order({ id: 9 })).toEqual({ command: { action: 'pickup', ids: [2], target: 9 } });
+    expect(order({ id: 9, type: 'building', owner: 0, team: 0, construction: 5 })).toEqual({ command: { action: 'construct', ids: [1], target: 9 } });
+    expect(order({ id: 9, type: 'unit', owner: 1, team: 1 })).toEqual({ command: { action: 'attack', ids: [1, 2], target: 9 } });
+    expect(order(null)).toEqual({ command: { action: 'move', ids: [1, 2], point } });
+    expect(contextOrder([units[1]], { id: 9, type: 'resource' }, point, 0, 0)).toEqual({ notice: 'Select workers to gather.' });
+    expect(contextOrder([], null, point, 0, 0)).toBe(null);
+  });
+  it('maps keys by selection, giving hero abilities priority over camera keys', () => {
+    const press = (key, context = {}) => keyIntent({ key, ctrlKey: false }, { hero: false, hasUnits: false, hasSelection: false, ...context });
+    expect(press('w')).toEqual({ type: 'camera', key: 'w' });
+    expect(press('W', { hero: true, hasUnits: true, hasSelection: true })).toEqual({ type: 'ability', skill: 1 });
+    expect(press('a', { hasUnits: true, hasSelection: true })).toEqual({ type: 'action', action: 'attackMove' });
+    expect(press('d', { hasSelection: true })).toBe(null);
+    expect(press('ArrowUp', { hasSelection: true })).toEqual({ type: 'camera', key: 'ArrowUp' });
+    expect(press('3')).toEqual({ type: 'group', key: '3', assign: false });
   });
   it('distinguishes selecting taps from camera drags in Command mode', () => {
     const input = new PointerInput();
