@@ -140,7 +140,11 @@ test('still creates a room through the backup path when the bot check never answ
     });
     socket.onMessage(raw => {
       const message = JSON.parse(String(raw));
-      if (message.type === 'create') admission = message;
+      if (message.type === 'create') {
+        admission = message;
+        // The local test server has no bot check, so stand in for its degraded-admission notice.
+        socket.send(JSON.stringify({ type: 'warning', code: 'VERIFICATION_DEGRADED', message: 'Bot verification is temporarily unavailable.' }));
+      }
       backend.send(raw);
     });
   });
@@ -148,6 +152,8 @@ test('still creates a room through the backup path when the bot check never answ
     route.fulfill({ contentType: 'application/javascript', body: `
       window.turnstile = { render: element => { element.textContent = 'Verification widget'; return 'widget'; }, execute() {}, remove() {} };
     ` }));
+  const logs = [];
+  page.on('console', message => logs.push(message.text()));
   await page.goto('/');
   await page.locator('#player-name').fill('Backup Commander');
   await page.locator('#room-name').fill('Backup war room');
@@ -156,6 +162,8 @@ test('still creates a room through the backup path when the bot check never answ
   await page.clock.fastForward(15000);
   await expect(page.locator('#lobby')).toBeVisible({ timeout: 30_000 });
   expect(admission).not.toHaveProperty('verificationToken');
+  await expect.poll(() => logs.join('\n')).toContain('Bot verification is temporarily unavailable');
+  await expect(page.getByText('Bot verification is temporarily unavailable')).toHaveCount(0);
   leaveRoom();
   await roomClosed;
 });
