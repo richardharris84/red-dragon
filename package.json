@@ -9,6 +9,7 @@
     "server": "node server/index.js",
     "backup": "node server/backup.js",
     "prepare:josh": "node scripts/prepare-josh.js",
+    "measure": "node scripts/measurement-harness.js",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "lint": "eslint .",
