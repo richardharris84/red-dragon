@@ -19,6 +19,7 @@ const nameMatcher = new RegExpMatcher({ ...englishDataset.build(), ...englishRec
 const hasProfanity = name => nameMatcher.hasMatch(name) || nameMatcher.hasMatch(name.replace(/[\s._-]+/g, ''));
 const COUNTDOWN_MS = 60_000;
 const EMPTY_LOBBY_TTL_MS = 15 * 60 * 1000;
+const cloneSnapshot = value => JSON.parse(JSON.stringify(value));
 
 export function scheduleTicks(tick) {
   const interval = STEP * 1000;
@@ -421,7 +422,7 @@ export class GameService {
             delta = true;
           }
           send(socket, { type: 'state', room: metadata, state, needsSync: !session.synced, delta });
-          session.stateBaseline = full;
+          session.stateBaseline = cloneSnapshot(full);
         } else send(socket, { type: 'lobby', room: metadata });
     }
   }
@@ -544,7 +545,7 @@ export class GameService {
           session.synced = true;
           session.fogRle = message.fogRle === true;
           session.stateDelta = message.stateDelta === true;
-          session.stateBaseline = snapshot(room.game, session.slot, session.fogRle);
+          session.stateBaseline = cloneSnapshot(snapshot(room.game, session.slot, session.fogRle));
           this.announce(runtime);
         }
         return;

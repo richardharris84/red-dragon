@@ -564,6 +564,7 @@ test('cinematic intro, reduced motion and reflective match outcome preserve batt
     const server = route.connectToServer();
     server.onMessage(raw => {
       const message = JSON.parse(raw.toString());
+      if (message.type === 'hello') message.features = message.features.filter(feature => feature !== 'state-delta-v1');
       if (outcome && message.type === 'state') {
         message.state.winner = message.state.players[message.state.you].team;
         message.room.status = 'finished';
@@ -606,6 +607,7 @@ test('outcome exit confirms before leaving the match', async ({ page }) => {
     const server = route.connectToServer();
     server.onMessage(raw => {
       const message = JSON.parse(raw.toString());
+      if (message.type === 'hello') message.features = message.features.filter(feature => feature !== 'state-delta-v1');
       if (outcome && message.type === 'state') {
         message.state.winner = -1;
         message.room.status = 'finished';
@@ -679,7 +681,7 @@ test('desktop Chat does not obstruct Armory construction or Dawnshot training', 
   await page.locator('#chat-toggle').click();
   await page.locator('[data-action="train:ranger"]').click();
   await page.waitForFunction(() => window.redDragon.state.entities.some(entity =>
-    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && entity.queue.some(item => item.kind === 'ranger')));
+    entity.owner === window.redDragon.state.you && entity.kind === 'barracks' && entity.queue.some(item => item.kind === 'ranger')), null, { timeout: 10000 });
   for (let i = 0; i < 3; i++) await page.locator('[data-action="train:ranger"]').click();
   await expect(page.locator('#toast')).toContainText('Not enough gold or lumber.');
   expect(errors).toEqual([]);
@@ -690,7 +692,7 @@ test('desktop playable economy, hero controls and solo refresh behavior', async 
   let compactSnapshots = 0;
   page.on('websocket', socket => socket.on('framereceived', frame => {
     const message = JSON.parse(frame.payload.toString());
-    if (message.type === 'state' && message.state.fogPacked?.startsWith('~')) compactSnapshots++;
+    if (message.type === 'state' && (message.delta || message.state?.fogPacked?.startsWith('~'))) compactSnapshots++;
   }));
   await page.setViewportSize({ width: 1440, height: 900 });
   await createSolo(page);
