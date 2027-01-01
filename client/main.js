@@ -357,6 +357,7 @@ function receive(message) {
   }
   if (message.type === 'ack') {
     guide.ack(message.seq, message.ok);
+    scene.acknowledgeOrder(message.seq, message.ok);
     if (mode?.action === 'build' && mode.pending === message.seq) {
       if (message.ok) setMode(null);
       else delete mode.pending;
@@ -749,6 +750,7 @@ function refreshPlacement() {
 function command(value) {
   if (!view || room.paused || room.status !== 'running') { toast('The match must be active and not halted.'); return false; }
   if (!connection.command(value)) return false;
+  scene.anticipateOrder(connection.seq, value);
   sound.play('order'); guide.sent(connection.seq, value.action);
   return true;
 }

@@ -13,6 +13,7 @@ import { mapLand } from '../shared/islands.js';
 import { loadHostedArt, attachLocalGuard, attachLocalProp, attachLocalCamp } from './local-art.js';
 import { edgePanDistance } from './input.js';
 import { SnapshotBuffer } from './interpolation.js';
+import { commandPoint, feedbackLifetime } from './command-feedback.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
@@ -419,6 +420,7 @@ export class Battlefield {
     this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
     this.interpolation = new SnapshotBuffer();
+    this.orderMarkers = new Map();
     this.effectBatches = new Map(); this.effectTransform = new THREE.Object3D();
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
@@ -681,6 +683,27 @@ export class Battlefield {
     this.localArt = await loadHostedArt(withVision);
     for (const camp of this.campDecorations) attachLocalCamp(camp, this.localArt);
   }
+  anticipateOrder(seq, command) {
+    if (!Number.isInteger(seq)) return;
+    const point = commandPoint(command, this.view?.entities);
+    if (!point) return;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.65, 0.9, 24),
+      new THREE.MeshBasicMaterial({ color: command.action === 'attack' ? '#f05b53' : '#b2ecb6', transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(point.x, surfaceHeight(point.x, point.z, this.map) + 0.14, point.z);
+    ring.renderOrder = 3;
+    this.effectRoot.add(ring);
+    this.orderMarkers.set(seq, { ring, ttl: feedbackLifetime(), acknowledged: false });
+  }
+  acknowledgeOrder(seq, ok) {
+    const marker = this.orderMarkers.get(seq);
+    if (!marker) return;
+    marker.acknowledged = true;
+    marker.ttl = feedbackLifetime(ok);
+    marker.ring.material.color.set(ok ? '#b2ecb6' : '#f05b53');
+  }
   setView(view) {
     this.endOpening();
     this.interpolation.push(view);
@@ -875,6 +898,12 @@ export class Battlefield {
     for (const model of this.models.values()) { releaseBuildingOcclusion(model); releaseBuildingFire(model); releaseCharacter(model); model.userData.ring?.material.dispose(); }
     this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
     this.interpolation.clear();
+    for (const marker of this.orderMarkers.values()) {
+      marker.ring.geometry.dispose();
+      marker.ring.material.dispose();
+      this.effectRoot.remove(marker.ring);
+    }
+    this.orderMarkers.clear();
     if (this.map) this.replaceTerrain(null, null);
     this.celebrating = false;
     this.fog.visible = false; vision.enabled.value = 0; this.preview();
@@ -967,6 +996,17 @@ export class Battlefield {
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     const renderView = this.interpolation.sample(now);
     const renderEntities = new Map(renderView?.entities.map(entity => [entity.id, entity]) || []);
+    for (const [seq, marker] of this.orderMarkers) {
+      marker.ttl -= dt;
+      marker.ring.scale.setScalar(1 + Math.max(0, 1 - marker.ttl) * 0.35);
+      marker.ring.material.opacity = THREE.MathUtils.clamp(marker.ttl / (marker.acknowledged ? 0.35 : 0.8), 0, 0.9);
+      if (marker.ttl <= 0) {
+        this.effectRoot.remove(marker.ring);
+        marker.ring.geometry.dispose();
+        marker.ring.material.dispose();
+        this.orderMarkers.delete(seq);
+      }
+    }
     for (const [id, model] of this.models) {
       const e = model.userData.entity;
       const interpolated = renderEntities.get(id);
