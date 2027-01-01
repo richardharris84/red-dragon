@@ -1,7 +1,26 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CELL } from '../shared/content.js';
 import { createIslandLayout, islandLand, mapLand, MAX_WORLD_SIZE } from '../shared/islands.js';
-import { blockedCells, findPath } from '../server/navigation.js';
+import { blockedCells, findPath, spatialIndex } from '../server/navigation.js';
+
+describe('spatial queries', () => {
+  it('reuses caller storage while preserving cell and insertion order', () => {
+    const entities = [
+      { id: 1, x: 1, z: 1 }, { id: 2, x: -1, z: 1 },
+      { id: 3, x: 2, z: 1 }, { id: 4, x: 11, z: 1 },
+    ];
+    const query = spatialIndex(entities, 10), result = [{ id: 99 }];
+    expect(query({ x: 0, z: 0 }, 2, result)).toBe(result);
+    expect(result.map(entity => entity.id)).toEqual([2, 1, 3]);
+    expect(query({ x: 11, z: 1 }, 0, result)).toBe(result);
+    expect(result.map(entity => entity.id)).toEqual([4]);
+    expect(query({ x: 50, z: 50 }, 0, result)).toEqual([]);
+    const first = query({ x: 1, z: 1 }, 0);
+    const second = query({ x: 11, z: 1 }, 0);
+    expect(first.map(entity => entity.id)).toEqual([1, 3]);
+    expect(second.map(entity => entity.id)).toEqual([4]);
+  });
+});
 
 describe('island layouts', () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('connects %i human islands with balanced land sites', count => {
