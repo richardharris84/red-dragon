@@ -12,6 +12,7 @@ import { updateBuildingFire, animateBuildingFire, releaseBuildingFire } from './
 import { mapLand } from '../shared/islands.js';
 import { loadHostedArt, attachLocalGuard, attachLocalProp, attachLocalCamp } from './local-art.js';
 import { edgePanDistance } from './input.js';
+import { SnapshotBuffer } from './interpolation.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
@@ -417,6 +418,7 @@ export class Battlefield {
     this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
+    this.interpolation = new SnapshotBuffer();
     this.effectBatches = new Map(); this.effectTransform = new THREE.Object3D();
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
@@ -681,6 +683,7 @@ export class Battlefield {
   }
   setView(view) {
     this.endOpening();
+    this.interpolation.push(view);
     const first = !this.view;
     if (first && view.map) this.replaceTerrain(view.map, view.traders);
     if (view.map?.kind === 'fantasy' && !this.artLoading) {
@@ -871,6 +874,7 @@ export class Battlefield {
   reset() {
     for (const model of this.models.values()) { releaseBuildingOcclusion(model); releaseBuildingFire(model); releaseCharacter(model); model.userData.ring?.material.dispose(); }
     this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
+    this.interpolation.clear();
     if (this.map) this.replaceTerrain(null, null);
     this.celebrating = false;
     this.fog.visible = false; vision.enabled.value = 0; this.preview();
@@ -961,8 +965,13 @@ export class Battlefield {
     this.sun.target.position.set(this.target.x, 0, this.target.z);
     if (this.ghost.visible) this.ghost.position.y = surfaceHeight(this.ghost.position.x, this.ghost.position.z, this.map) + 0.35;
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
+    const renderView = this.interpolation.sample(now);
+    const renderEntities = new Map(renderView?.entities.map(entity => [entity.id, entity]) || []);
     for (const [id, model] of this.models) {
-      const e = model.userData.entity, dest = model.userData.destination;
+      const e = model.userData.entity;
+      const interpolated = renderEntities.get(id);
+      if (interpolated) model.userData.destination = { x: interpolated.x, z: interpolated.z };
+      const dest = model.userData.destination;
       if (e?.type === 'building') animateBuildingFire(model, time, this.reducedMotion.matches);
       if (!model.userData.rig && !model.userData.creature) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
       if (dest) {
