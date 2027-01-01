@@ -149,6 +149,7 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
   return path.reverse();
 }
 
+// Queries clear a supplied result buffer before filling it.
 export function spatialIndex(entities, size = 10) {
   const cells = new Map();
   for (const e of entities) {
@@ -156,11 +157,13 @@ export function spatialIndex(entities, size = 10) {
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key).push(e);
   }
-  return (point, radius) => {
-    const result = [];
+  return (point, radius, result = []) => {
+    result.length = 0;
     for (let z = Math.floor((point.z - radius) / size); z <= Math.floor((point.z + radius) / size); z++)
-      for (let x = Math.floor((point.x - radius) / size); x <= Math.floor((point.x + radius) / size); x++)
-        result.push(...(cells.get(`${x},${z}`) || []));
+      for (let x = Math.floor((point.x - radius) / size); x <= Math.floor((point.x + radius) / size); x++) {
+        const cell = cells.get(`${x},${z}`);
+        if (cell) for (const entity of cell) result.push(entity);
+      }
     return result;
   };
 }

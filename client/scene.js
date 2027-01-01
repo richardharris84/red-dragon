@@ -15,6 +15,7 @@ import { edgePanDistance } from './input.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
+const emptyList = [];
 let dragonSkin;
 const vision = { texture: { value: null }, enabled: { value: 0 }, size: { value: new THREE.Vector2(SIZE, SIZE) } };
 const atmosphere = { time: { value: 0 }, strength: { value: 0.12 } };
@@ -103,7 +104,7 @@ function sphere(group, radius, point, color) {
 function aimAt(pivot, source, entities, range, dt) {
   let target, nearest = Infinity;
   for (const entity of entities) {
-    if (!['unit', 'building'].includes(entity.type) || entity.team === source.team || entity.hp <= 0 || entity.remembered) continue;
+    if ((entity.type !== 'unit' && entity.type !== 'building') || entity.team === source.team || entity.hp <= 0 || entity.remembered) continue;
     const distance = Math.hypot(entity.x - source.x, entity.z - source.z);
     if (distance <= range + entity.radius && distance < nearest) { target = entity; nearest = distance; }
   }
@@ -914,9 +915,12 @@ export class Battlefield {
     this.camera.lookAt(this.target); this.camera.updateMatrixWorld();
   }
   render() {
+    if (this.updatePresentation()) this.renderer.render(this.scene, this.camera);
+  }
+  updatePresentation() {
     const showcase = this.cinematic && (!this.view || this.celebrating);
     const now = performance.now();
-    if (showcase && now - (this.lastIntroFrame || 0) < 1000 / (this.reducedMotion.matches ? 4 : this.lowQuality ? 15 : 30)) return;
+    if (showcase && now - (this.lastIntroFrame || 0) < 1000 / (this.reducedMotion.matches ? 4 : this.lowQuality ? 15 : 30)) return false;
     this.lastIntroFrame = now;
     const elapsed = this.clock.getDelta(), dt = Math.min(0.1, elapsed), time = this.clock.elapsedTime;
     if (this.opening) {
@@ -985,22 +989,22 @@ export class Battlefield {
       const attackPhase = model.userData.attackLeft > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp(1 - model.userData.attackLeft / 0.65, 0, 1)) : 0;
       if (model.userData.catapult) {
         model.userData.catapult.arm.rotation.x = -0.45 + attackPhase * 1.45;
-        aimAt(model.userData.catapult.swivel, e, this.view?.entities || [], UNITS.ram.range, dt);
+        aimAt(model.userData.catapult.swivel, e, this.view?.entities || emptyList, UNITS.ram.range, dt);
         const moving = dest && Math.hypot(dest.x - model.position.x, dest.z - model.position.z) > 0.08;
         if (moving) for (const wheel of model.userData.catapult.wheels) wheel.rotation.x += dt * 2.5;
       }
       if (model.userData.tower) {
-        aimAt(model.userData.tower.turret, e, this.view?.entities || [], BUILDINGS.tower.range, dt);
+        aimAt(model.userData.tower.turret, e, this.view?.entities || emptyList, BUILDINGS.tower.range, dt);
         model.userData.tower.bow.position.z = 0.15 - attackPhase * 0.2;
       }
       if (model.userData.cape) model.userData.cape.rotation.x = -0.2 + Math.sin(time * 3 + id) * 0.08;
       if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(time * 3 + id) * 0.18;
-      for (const wing of model.userData.wings || []) wing.rotation.z = Math.sin(time * 2) * 0.12 * wing.userData.wing;
+      for (const wing of model.userData.wings || emptyList) wing.rotation.z = Math.sin(time * 2) * 0.12 * wing.userData.wing;
     }
     if (showcase) for (const model of this.showcaseModels) {
       const animatedTime = this.reducedMotion.matches ? 0 : time;
       animateCharacter(model, this.reducedMotion.matches ? 0 : dt, false, model.userData.entity);
-      for (const wing of model.userData.wings || []) wing.rotation.z = Math.sin(animatedTime * 2) * 0.12 * wing.userData.wing;
+      for (const wing of model.userData.wings || emptyList) wing.rotation.z = Math.sin(animatedTime * 2) * 0.12 * wing.userData.wing;
       if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(animatedTime * 2) * 0.12;
     }
     if (this.view && !showcase && now - (this.lastOcclusionUpdate || 0) >= 200) {
@@ -1008,7 +1012,7 @@ export class Battlefield {
       updateBuildingOcclusion(this.camera, this.models.values());
       this.lastOcclusionUpdate = now;
     }
-    this.renderer.render(this.scene, this.camera);
+    return true;
   }
   performance() {
     const samples = [...this.frameTimes].sort((a, b) => a - b);

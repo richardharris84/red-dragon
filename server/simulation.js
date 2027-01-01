@@ -625,7 +625,7 @@ export function stepGame(s) {
   if (s.winner !== null) return;
   s.tick++;
   for (const player of s.players) if (player.controller === 'ai') aiTurn(s, player);
-  const blocked = blockedCells(s), nearby = spatialIndex(s.entities.filter(alive));
+  const blocked = blockedCells(s), nearby = spatialIndex(s.entities.filter(alive)), candidates = [];
   const teamGrids = new Map(), grids = new Map();
   for (const player of s.players) {
     if (!teamGrids.has(player.team)) teamGrids.set(player.team, visionGrid(s, player.id));
@@ -665,7 +665,7 @@ export function stepGame(s) {
         e.cds = e.cds.map(c => Math.max(0, c - STEP));
       }
       if (e.kind === 'mender' && e.cooldown <= 0) {
-        const target = nearby(e, 8).find(t => t.team === e.team && t.type === 'unit' && t.hp > 0 && t.hp < stats(s, t).hp && distance(t, e) < 8);
+        const target = nearby(e, 8, candidates).find(t => t.team === e.team && t.type === 'unit' && t.hp > 0 && t.hp < stats(s, t).hp && distance(t, e) < 8);
         if (target) { target.hp = Math.min(stats(s, target).hp, target.hp + 25); e.cooldown = 1.5; s.effects.push({ x: target.x, z: target.z, kind: 'heal', radius: 1, ttl: 0.5 }); }
       }
       if (e.home && !e.returning && distance(e, e.home) > 15) {
@@ -711,7 +711,7 @@ export function stepGame(s) {
       const range = e.owner < 0 ? 12 : Math.max(9,
         (e.kind === 'hero' ? stats(s, e).range : (e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind]).range) + 2);
       let closest = Infinity, defending = false;
-      for (const candidate of nearby(e, range + 4)) {
+      for (const candidate of nearby(e, range + 4, candidates)) {
         if (candidate === e || !enemy(e, candidate)) continue;
         const d = distance(candidate, e);
         const threat = e.type === 'unit' && e.owner >= 0 && e.kind !== 'worker' &&
@@ -745,12 +745,13 @@ export function stepGame(s) {
   s.projectiles = s.projectiles.filter(p => p.ttl > 0);
   s.effects.forEach(e => { e.ttl -= STEP; }); s.effects = s.effects.filter(e => e.ttl > 0);
   const moving = s.entities.filter(e => e.type === 'unit' && alive(e)), neighbors = spatialIndex(moving, 3);
-  for (const e of moving) for (const other of neighbors(e, 2)) {
+  for (const e of moving) for (const other of neighbors(e, 2, candidates)) {
     if (other.id <= e.id) continue;
     const d = distance(e, other), min = (e.radius + other.radius) * 0.8;
     if (d >= min || d < 0.001) continue;
     const push = Math.min(0.12, (min - d) / 2), dx = (e.x - other.x) / d * push, dz = (e.z - other.z) / d * push;
-    for (const [unit, sign] of [[e, 1], [other, -1]]) {
+    for (let i = 0; i < 2; i++) {
+      const unit = i === 0 ? e : other, sign = i === 0 ? 1 : -1;
       const x = unit.x + dx * sign, z = unit.z + dz * sign;
       if (worldLand(s, x, z) && !blocked.has(worldCell(s, x, z))) { unit.x = x; unit.z = z; }
     }
