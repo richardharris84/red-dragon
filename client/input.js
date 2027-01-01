@@ -23,6 +23,52 @@ export function attackMoveOrder(ids, point, target, team) {
   return { action: 'attackMove', ids, point };
 }
 
+// The order for a right-click or Command-tap: a command to send, a notice to show, or null.
+export function contextOrder(units, target, point, player, team) {
+  if (!units.length) return null;
+  const workers = () => units.filter(e => e.kind === 'worker').map(e => e.id);
+  const workerOrder = (action, notice) => {
+    const ids = workers();
+    return ids.length ? { command: { action, ids, target: target.id } } : { notice };
+  };
+  if (target?.type === 'resource') return workerOrder('gather', 'Select workers to gather.');
+  if (target && !target.type) {
+    const hero = units.find(e => e.kind === 'hero');
+    return hero ? { command: { action: 'pickup', ids: [hero.id], target: target.id } } : null;
+  }
+  if (target?.owner === player && target.type === 'building' && target.construction)
+    return workerOrder('construct', 'Select a worker to resume construction.');
+  const ids = units.map(e => e.id);
+  if (target && target.team !== team) return { command: { action: 'attack', ids, target: target.id } };
+  return { command: { action: 'move', ids, point } };
+}
+
+// The command completed by tapping while a targeting mode is armed, if any.
+export function targetedOrder(mode, units, point, target, team) {
+  const ids = units.map(e => e.id);
+  if (mode.action === 'cast') return { action: 'cast', hero: mode.hero, skill: mode.skill, point };
+  if (mode.action === 'rally') return { action: 'rally', building: mode.building, point };
+  if (mode.action === 'move' && ids.length) return { action: 'move', ids, point };
+  if (mode.action === 'attackMove' && ids.length) return attackMoveOrder(ids, point, target, team);
+  return null;
+}
+
+// Maps a key press to one intent. `hero` is true when the player's own hero leads the selection.
+export function keyIntent({ key: raw, ctrlKey }, { hero, hasUnits, hasSelection }) {
+  const key = raw.toLowerCase();
+  if (raw === 'Escape') return { type: 'cancel' };
+  if (key === ' ' || key === 'space') return { type: 'hero' };
+  if (/^[1-9]$/.test(key)) return { type: 'group', key, assign: ctrlKey };
+  const skill = ['q', 'w', 'e', 'r'].indexOf(key);
+  if (hero && skill >= 0) return { type: 'ability', skill };
+  if (hasUnits && key === 'a') return { type: 'action', action: 'attackMove' };
+  if (hasUnits && key === 'm') return { type: 'action', action: 'move' };
+  if (hasUnits && key === 's') return { type: 'action', action: 'stop' };
+  if (raw.startsWith('Arrow')) return { type: 'camera', key: raw };
+  if (!hasSelection && ['w', 'a', 's', 'd'].includes(key)) return { type: 'camera', key };
+  return null;
+}
+
 export class PointerInput {
   constructor() { this.reset(); }
   reset() { this.pointers = new Map(); this.multi = false; this.pinch = null; }
