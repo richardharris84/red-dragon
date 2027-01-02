@@ -293,7 +293,7 @@ The zone is on Cloudflare's Free plan and uses **Full (strict)** TLS to the orig
 
 ### GitHub Pages: static frontend
 
-GitHub Pages serves the built HTML, JavaScript, styles and assets at [dragonisles.app](https://dragonisles.app/) with HTTPS enforced. It does not run the Node game server. The [Validate and deploy workflow](.github/workflows/deploy.yml) runs lint, unit tests, a build and browser-test shards; successful `main` pushes or manual workflow runs deploy the Pages artifact after validation. The build uses `PAGES_BASE=/` and injects `GAME_SERVER_URL` from repository Actions variables.
+GitHub Pages serves the built HTML, JavaScript, styles and assets at [dragonisles.app](https://dragonisles.app/) with HTTPS enforced. It does not run the Node game server. The [Validate and deploy workflow](.github/workflows/deploy.yml) runs lint, unit tests, a build and browser-test shards; successful `main` pushes or manual workflow runs deploy the Pages artifact after validation. Each attempt uses its own artifact name so a deployment rerun does not collide with an earlier attempt. Before rerunning an older workflow, verify that `main` has not advanced; otherwise it may publish an older build. Artifact availability delays can still cause deployment failures. The build uses `PAGES_BASE=/` and injects `GAME_SERVER_URL` from repository Actions variables.
 
 ### Render: Linux game service
 
