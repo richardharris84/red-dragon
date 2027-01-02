@@ -8,6 +8,8 @@ import { createGame, stepGame, snapshot, applyCommand } from './simulation.js';
 import { RetiredMatchError } from './store.js';
 import { MatchMetrics } from './match-metrics.js';
 import { CheckpointWriter } from './checkpoint-writer.js';
+import { recordStepMetric, finishTickRate, recordTickRate, recordTickMetric } from './capacity-metrics.js';
+import { startError, countdownError } from './lobby-rules.js';
 import { VerificationError } from './turnstile.js';
 import { diffSnapshot } from '../shared/state-delta.js';
 
@@ -83,76 +85,10 @@ export class GameService {
       }
     }, heartbeatMs);
   }
-  recordStepMetric(durationMs) {
-    if (!this.capacityMetrics) return;
-    this.stepSamples.push(durationMs);
-  }
-  finishTickRate() {
-    const window = this.tickRateWindow;
-    if (!window) return;
-    const elapsedMs = window.last - window.first;
-    console.info('Capacity tick summary:', JSON.stringify({
-      ticks: window.totalTicks, elapsedMs,
-      overallTickRatio: elapsedMs > 0 ? (window.totalTicks - 1) / (elapsedMs / (STEP * 1000)) : null,
-      completeWindows: window.completeWindows,
-      minimumWindowRatio: window.minTicks === null ? null : window.minTicks / (5 / STEP),
-      belowTargetWindows: window.belowTargetWindows,
-    }));
-    this.tickRateWindow = null;
-  }
-  recordTickRate(game, now) {
-    if (!this.capacityMetrics) return;
-    if (!game || this.tickRateWindow?.game !== game) this.finishTickRate();
-    if (!game) return;
-    if (!this.tickRateWindow) this.tickRateWindow = {
-      game, start: now, first: now, last: now, ticks: 0, totalTicks: 0,
-      completeWindows: 0, belowTargetWindows: 0, minTicks: null,
-    };
-    const window = this.tickRateWindow;
-    while (now >= window.start + 5000) {
-      const ratio = window.ticks / (5 / STEP);
-      console.info('Capacity tick window:', JSON.stringify({
-        durationMs: 5000, ticks: window.ticks, tickRatio: ratio,
-      }));
-      window.completeWindows++;
-      if (ratio < 0.95) window.belowTargetWindows++;
-      window.minTicks = window.minTicks === null ? window.ticks : Math.min(window.minTicks, window.ticks);
-      window.start += 5000;
-      window.ticks = 0;
-    }
-    window.ticks++;
-    window.totalTicks++;
-    window.last = now;
-  }
-  recordTickMetric(durationMs) {
-    if (!this.capacityMetrics) return;
-    this.tickSamples.push(durationMs);
-    const now = Date.now();
-    if (this.tickSamples.length < 1200 && now - this.lastCapacityMetricAt < 30_000) return;
-    const summarize = samples => {
-      if (!samples.length) return null;
-      const sorted = samples.sort((a, b) => a - b);
-      return {
-        p50: sorted[Math.ceil(sorted.length * 0.5) - 1],
-        p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
-        max: sorted.at(-1),
-      };
-    };
-    const active = [...this.rooms.values()].filter(runtime => runtime.data.status === 'running');
-    console.info('Capacity metric:', JSON.stringify({
-      samples: this.tickSamples.length,
-      simulationSamples: this.stepSamples.length,
-      stepMs: summarize(this.stepSamples),
-      tickMs: summarize(this.tickSamples),
-      activeMatches: active.length,
-      participants: active.reduce((count, runtime) => count + runtime.data.game.players.length, 0),
-      rssBytes: process.memoryUsage().rss,
-      memoryLimitBytes: process.constrainedMemory?.() || null,
-    }));
-    this.stepSamples = [];
-    this.tickSamples = [];
-    this.lastCapacityMetricAt = now;
-  }
+  recordStepMetric(durationMs) { recordStepMetric(this, durationMs); }
+  finishTickRate() { finishTickRate(this); }
+  recordTickRate(game, now) { recordTickRate(this, game, now); }
+  recordTickMetric(durationMs) { recordTickMetric(this, durationMs); }
   attach(socket, ip) {
     this.sessions.set(socket, { ip, code: null, slot: -1, alive: true, synced: false, fogRle: false, stateDelta: false, stateBaseline: null, lastWindow: Date.now(), messages: 0 });
     socket.on('pong', () => { const session = this.sessions.get(socket); if (session) session.alive = true; });
@@ -221,36 +157,8 @@ export class GameService {
     this.queue.splice(index, 1); this.notifyQueue();
     return true;
   }
-  startError(runtime) {
-    const room = runtime.data;
-    if (runtime.fault) return runtime.fault;
-    if (room.game) return 'This match has already started.';
-    const connected = new Set(this.sockets(room.code).map(([, peer]) => peer.slot));
-    if (room.multi) {
-      const humans = room.slots.slice(0, HUMAN_LOBBY_SLOTS).map((slot, index) => ({ slot, index })).filter(({ slot }) => slot.controller === 'human');
-      if (humans.length > MAX_HUMANS) return `At most ${MAX_HUMANS} humans can start a match. Extra players must leave.`;
-      if (!humans.length || humans.some(({ index }) => !connected.has(index))) return 'All humans must be connected.';
-      if (![1, 2].includes(room.computersPerHuman)) return 'The host must choose a human-to-computer ratio.';
-    } else {
-      if (room.slots.some(slot => slot.controller === 'open' || (slot.controller === 'human' && !slot.ready)))
-        return 'Fill every slot and have all human players ready.';
-      if (room.slots.some((slot, index) => slot.controller === 'human' && !connected.has(index)))
-        return 'All humans must be connected.';
-      const teams = new Set(room.slots.map(slot => slot.team));
-      if ((room.mode === 'ffa' && teams.size !== 3) || (room.mode === 'teams' && teams.size !== 2))
-        return 'Use three distinct teams for FFA or two teams for 2v1.';
-    }
-    return null;
-  }
-  countdownError(runtime) {
-    const error = this.startError(runtime);
-    if (error) return error;
-    const room = runtime.data;
-    const humans = room.slots.slice(0, HUMAN_LOBBY_SLOTS).filter(slot => slot.controller === 'human');
-    if (humans.length < MAX_HUMANS && room.slots.slice(0, HUMAN_LOBBY_SLOTS).some((slot, index) =>
-      slot.controller === 'human' && index !== room.creator && !slot.ready)) return 'Guests must be ready for an early countdown.';
-    return null;
-  }
+  startError(runtime) { return startError(this, runtime); }
+  countdownError(runtime) { return countdownError(this, runtime); }
   resetCountdown(runtime) {
     clearTimeout(runtime.countdownTimer);
     delete runtime.countdownTimer;

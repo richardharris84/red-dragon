@@ -541,6 +541,8 @@ The prompt preserves unrelated working-tree changes and requires evidence, a pri
 
 ## Validation
 
+Match setup lives in `server/match-setup.js`, while the fixed-step simulation and its systems remain in `server/simulation.js` and `server/systems/`. Match-start validation, capacity reporting, lobby rendering, resource batching, and the Josh panel are isolated in `server/lobby-rules.js`, `server/capacity-metrics.js`, `client/lobby.js`, `client/resource-batches.js`, and `client/josh-panel.js` respectively.
+
 ```powershell
 npm run lint
 npm test
