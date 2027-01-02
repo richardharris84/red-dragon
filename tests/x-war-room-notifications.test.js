@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, renameSync, mkdirSync, readdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import twitterText from 'twitter-text';
 import { MatchStore } from '../server/store.js';
-import { createXWarRoomNotifier, configureXWarRoomNotifier, formatXWarRoom } from '../server/x-war-room-notifications.js';
-import { createXTokenProvider, exchangeXToken, readXTokens, writeXTokens } from '../server/x-auth.js';
+import { createXWarRoomMedia, createXWarRoomNotifier, configureXWarRoomNotifier, formatXWarRoom } from '../server/x-war-room-notifications.js';
+import { createXTokenProvider, exchangeXToken, readXTokens, validateXTokens, writeXTokens, X_SCOPES } from '../server/x-auth.js';
 
 const stores = [], directories = [];
 afterEach(() => {
@@ -28,8 +29,9 @@ const success = () => new Response(JSON.stringify({ data: { id: '123456' } }));
 function notifier(options = {}) {
   const fetcher = vi.fn(async () => success()), log = vi.fn();
   const tokenProvider = { accessToken: vi.fn(async () => 'test-token') };
-  const instance = createXWarRoomNotifier({ store: store(), fetcher, tokenProvider, log, ...options });
-  return { instance, fetcher, log, tokenProvider };
+  const mediaProvider = { mediaId: vi.fn(async () => '987654') };
+  const instance = createXWarRoomNotifier({ store: store(), fetcher, tokenProvider, mediaProvider, log, ...options });
+  return { instance, fetcher, log, tokenProvider, mediaProvider };
 }
 
 it('X posts only the allowlisted text with a homepage link, never private event fields', async () => {
@@ -38,7 +40,8 @@ it('X posts only the allowlisted text with a homepage link, never private event 
   const [url, request] = fetcher.mock.calls[0];
   expect(url).toBe('https://api.x.com/2/tweets');
   const payload = JSON.parse(request.body);
-  expect(Object.keys(payload)).toEqual(['text']);
+  expect(Object.keys(payload)).toEqual(['text', 'media']);
+  expect(payload.media).toEqual({ media_ids: ['987654'] });
   expect(payload.text).toContain('Room: Dragon Cove\nCommander: Mara');
   expect(twitterText.extractUrls(payload.text)).toEqual(['https://dragonisles.app/']);
   expect(payload.text).not.toMatch(/PRIVATE|203\.0\.113\.7/);
@@ -70,7 +73,7 @@ it('X starts immediately with two concurrent operations and skips excess without
   const first = instance.roomCreated(event());
   const second = instance.roomCreated({ ...event(), roomName: 'Second Cove' });
   await instance.roomCreated({ ...event(), roomName: 'Third Cove' });
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(log).toHaveBeenCalledWith('War Room X notification: concurrency limit; skipped without queueing.');
   release(success());
   await Promise.all([first, second]);
@@ -163,10 +166,10 @@ it.each([401, 403])('X disables posting after HTTP %s without leaking provider d
 
 it('X refresh serializes concurrent callers and persists rotated credentials across provider restart', async () => {
   const tokenPath = privatePath();
-  await writeXTokens(tokenPath, { accessToken: 'expired', refreshToken: 'old-refresh', expiresAt: 0, accountId: '1234' });
+  await writeXTokens(tokenPath, { accessToken: 'expired', refreshToken: 'old-refresh', expiresAt: 0, accountId: '1234', scopes: X_SCOPES });
   const fetcher = vi.fn(async () => new Response(JSON.stringify({
     access_token: 'renewed', refresh_token: 'rotated', expires_in: 7200,
-    token_type: 'bearer', scope: 'tweet.read tweet.write users.read offline.access',
+    token_type: 'bearer', scope: X_SCOPES.join(' '),
   })));
   const options = { clientId: 'test-id', clientSecret: 'test-secret', tokenPath, fetcher };
   const provider = createXTokenProvider(options), signal = AbortSignal.timeout(15_000);
@@ -174,6 +177,7 @@ it('X refresh serializes concurrent callers and persists rotated credentials acr
   expect(fetcher).toHaveBeenCalledOnce();
   expect(new URLSearchParams(fetcher.mock.calls[0][1].body).get('refresh_token')).toBe('old-refresh');
   expect((await readXTokens(tokenPath)).refreshToken).toBe('rotated');
+  expect((await readXTokens(tokenPath)).scopes).toContain('media');
   expect(await createXTokenProvider(options).accessToken(signal)).toBe('renewed');
   expect(fetcher).toHaveBeenCalledOnce();
 });
@@ -192,13 +196,13 @@ it('X fails closed on invalid token responses and missing private credentials', 
 
 it('X never uses a rotated access token when private persistence fails', async () => {
   const tokenPath = privatePath();
-  await writeXTokens(tokenPath, { accessToken: 'expired', refreshToken: 'old', expiresAt: 0, accountId: '1234' });
+  await writeXTokens(tokenPath, { accessToken: 'expired', refreshToken: 'old', expiresAt: 0, accountId: '1234', scopes: X_SCOPES });
   const fetcher = vi.fn(async () => {
     renameSync(tokenPath, `${tokenPath}.old`);
     mkdirSync(tokenPath);
     return new Response(JSON.stringify({
       access_token: 'new', refresh_token: 'rotated', expires_in: 7200,
-      token_type: 'bearer', scope: 'tweet.read tweet.write users.read offline.access',
+      token_type: 'bearer', scope: X_SCOPES.join(' '),
     }));
   });
   const provider = createXTokenProvider({ clientId: 'id', clientSecret: 'secret', tokenPath, fetcher });
@@ -206,4 +210,127 @@ it('X never uses a rotated access token when private persistence fails', async (
   await expect(provider.accessToken(AbortSignal.timeout(15_000))).rejects.toThrow('disabled');
   expect(fetcher).toHaveBeenCalledOnce();
   expect(readdirSync(join(tokenPath, '..')).some(name => name.endsWith('.tmp'))).toBe(false);
+});
+
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+const mediaSuccess = (id = '987654', expires = 120) => new Response(JSON.stringify({
+  data: { id, expires_after_secs: expires },
+}));
+
+it('X uploads the exact JPEG as multipart media and reuses its ID until the expiry margin', async () => {
+  let now = Date.now();
+  const fetcher = vi.fn(async () => mediaSuccess(String(900 + fetcher.mock.calls.length)));
+  const expectedImage = await readFile(new URL('../server/assets/war-room-announcement.jpg', import.meta.url));
+  const media = createXWarRoomMedia({ fetcher, now: () => now });
+  const signal = new AbortController().signal;
+  expect(await media.mediaId('test-token', signal)).toBe('901');
+  const [url, request] = fetcher.mock.calls[0];
+  expect(url).toBe('https://api.x.com/2/media/upload');
+  expect(request).toMatchObject({ method: 'POST', signal, headers: { Authorization: 'Bearer test-token' } });
+  expect(request.headers['Content-Type']).toBeUndefined();
+  expect(request.body.get('media_category')).toBe('tweet_image');
+  const image = request.body.get('media');
+  expect(image.type).toBe('image/jpeg');
+  expect(Buffer.from(await image.arrayBuffer()).equals(expectedImage)).toBe(true);
+  now += 89_999;
+  expect(await media.mediaId('test-token', signal)).toBe('901');
+  expect(fetcher).toHaveBeenCalledOnce();
+  now++;
+  expect(await media.mediaId('test-token', signal)).toBe('902');
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('X shares one upload between concurrent announcements and attaches it to both posts', async () => {
+  let release;
+  const uploading = new Promise(resolve => { release = resolve; });
+  const fetcher = vi.fn(async url => url.endsWith('/media/upload') ? uploading : success());
+  const mediaProvider = createXWarRoomMedia({ fetcher, readImage: async () => jpeg });
+  const { instance } = notifier({ fetcher, mediaProvider });
+  const first = instance.roomCreated(event());
+  const second = instance.roomCreated({ ...event(), roomName: 'Second Cove' });
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  release(mediaSuccess());
+  await Promise.all([first, second]);
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/media/upload'))).toHaveLength(1);
+  const posts = fetcher.mock.calls.filter(([url]) => url.endsWith('/tweets'));
+  expect(posts).toHaveLength(2);
+  for (const [, request] of posts)
+    expect(JSON.parse(request.body).media).toEqual({ media_ids: ['987654'] });
+});
+
+it('X reserves the daily allowance before uploads, including failures and duplicates', async () => {
+  const mediaProvider = { mediaId: vi.fn(async () => { throw new Error('upload failed'); }) };
+  const { instance, fetcher, log } = notifier({ mediaProvider });
+  await instance.roomCreated(event());
+  await instance.roomCreated(event());
+  for (let index = 1; index <= 20; index++)
+    await instance.roomCreated({ ...event(), roomName: `Cove ${index}` });
+  expect(mediaProvider.mediaId).toHaveBeenCalledTimes(20);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith('War Room X notification: media upload failed; no post sent; no retry.');
+  expect(log.mock.calls.some(([message]) => message.includes('daily'))).toBe(true);
+});
+
+it.each([401, 403, 429])('X applies disable/cooldown policy to media HTTP %s without text-only fallback', async status => {
+  const fetcher = vi.fn(async () => new Response('PRIVATE_PROVIDER_BODY', {
+    status, headers: { 'retry-after': '120' },
+  }));
+  const mediaProvider = createXWarRoomMedia({ fetcher, readImage: async () => jpeg });
+  const { instance, log } = notifier({ fetcher, mediaProvider });
+  await instance.roomCreated(event());
+  await instance.roomCreated({ ...event(), roomName: 'Next Cove' });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][0]).toContain('/media/upload');
+  expect(log).toHaveBeenCalledWith(`War Room X notification: media upload rejected HTTP ${status}; no retry.`);
+  expect(JSON.stringify(log.mock.calls)).not.toContain('PRIVATE_PROVIDER_BODY');
+});
+
+it.each([
+  { id: 123, expires_after_secs: 120 },
+  { id: '123', expires_after_secs: 0 },
+  { id: '123', expires_after_secs: 120, processing_info: { state: 'pending' } },
+])('X rejects malformed, expired or unprocessed media without posting: %j', async data => {
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({ data })));
+  const mediaProvider = createXWarRoomMedia({ fetcher, readImage: async () => jpeg });
+  const { instance, log } = notifier({ fetcher, mediaProvider });
+  await instance.roomCreated(event());
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith('War Room X notification: media upload failed; no post sent; no retry.');
+});
+
+it.each([15_000, 60_000])('X never posts after media acquisition exceeds its deadline by %s ms', async elapsed => {
+  let now = Date.now();
+  const mediaProvider = { mediaId: vi.fn(async () => { now += elapsed; return '987654'; }) };
+  const { instance, fetcher, log } = notifier({ mediaProvider, now: () => now });
+  await instance.roomCreated({ ...event(), createdAt: now });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith('War Room X notification: expired or cancelled.');
+});
+
+it('X aborts a stalled upload within the shared 15-second network budget without sending a post', async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn((_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  const mediaProvider = createXWarRoomMedia({ fetcher, readImage: async () => jpeg });
+  const { instance, log } = notifier({ fetcher, mediaProvider });
+  const sending = instance.roomCreated(event());
+  await vi.advanceTimersByTimeAsync(15_000);
+  await sending;
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0][0]).toContain('/media/upload');
+  expect(log).toHaveBeenCalledWith('War Room X notification: media upload failed; no post sent; no retry.');
+});
+
+it('X requires newly authorized media scopes in stored tokens and exchange responses', async () => {
+  const tokens = { accessToken: 'test', refreshToken: 'test-refresh', expiresAt: 123, accountId: '1234' };
+  expect(() => validateXTokens(tokens)).toThrow('media permission');
+  const scopes = X_SCOPES.filter(scope => scope !== 'media');
+  expect(() => validateXTokens({ ...tokens, scopes })).toThrow('media permission');
+  const fetcher = vi.fn(async () => new Response(JSON.stringify({
+    access_token: 'test', refresh_token: 'test-refresh', expires_in: 7200,
+    token_type: 'bearer', scope: scopes.join(' '),
+  })));
+  await expect(exchangeXToken({ clientId: 'test-id', clientSecret: 'test-secret', parameters: {}, fetcher }))
+    .rejects.toThrow('incomplete credentials or scopes');
 });

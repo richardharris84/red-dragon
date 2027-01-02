@@ -3,13 +3,15 @@ import { mkdir, readFile, open, rename, unlink, lstat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 
 const TOKEN_ENDPOINT = 'https://api.x.com/2/oauth2/token';
-export const X_SCOPES = ['tweet.read', 'tweet.write', 'users.read', 'offline.access'];
+export const X_SCOPES = ['tweet.read', 'tweet.write', 'users.read', 'offline.access', 'media'];
 
 export function validateXTokens(value) {
   if (!value || typeof value.accessToken !== 'string' || !value.accessToken ||
       typeof value.refreshToken !== 'string' || !value.refreshToken ||
       !Number.isFinite(value.expiresAt) || typeof value.accountId !== 'string' || !/^\d+$/.test(value.accountId))
     throw new Error('Invalid private X token file; authorize the owner again.');
+  if (!Array.isArray(value.scopes) || !X_SCOPES.every(scope => value.scopes.includes(scope)))
+    throw new Error('X tokens need media permission; authorize the owner again and replace the private token file.');
   return value;
 }
 
@@ -66,7 +68,10 @@ export async function exchangeXToken({ clientId, clientSecret, parameters, signa
       value.token_type?.toLowerCase() !== 'bearer' ||
       typeof value.scope !== 'string' || !X_SCOPES.every(scope => value.scope.split(' ').includes(scope)))
     throw new Error('X token exchange returned incomplete credentials or scopes.');
-  return { accessToken: value.access_token, refreshToken: value.refresh_token, expiresAt: Date.now() + value.expires_in * 1000 };
+  return {
+    accessToken: value.access_token, refreshToken: value.refresh_token,
+    expiresAt: Date.now() + value.expires_in * 1000, scopes: value.scope.split(' '),
+  };
 }
 
 export function createXTokenProvider({ clientId, clientSecret, tokenPath, fetcher = fetch, now = Date.now }) {

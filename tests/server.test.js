@@ -461,8 +461,8 @@ describe('durable authoritative sessions', () => {
       const host = socket();
       await send(host, { type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', multi: true });
       const code = service.sessions.get(host).code, runtime = service.rooms.get(code);
-      expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
-      await vi.advanceTimersByTimeAsync(59_000);
+      expect(runtime.countdownDeadline - Date.now()).toBe(120_000);
+      await vi.advanceTimersByTimeAsync(119_000);
       expect(runtime.data.game).toBeNull();
       const guest = socket();
       await send(guest, { type: 'join', code, name: 'Guest', hero: 'mage' });
@@ -470,11 +470,13 @@ describe('durable authoritative sessions', () => {
       await vi.advanceTimersByTimeAsync(2_000);
       expect(runtime.data.game).toBeNull();
       await send(guest, { type: 'ready', ready: true });
-      expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+      expect(runtime.countdownDeadline - Date.now()).toBe(120_000);
       await vi.advanceTimersByTimeAsync(30_000);
       await send(guest, { type: 'ready', ready: false });
       expect(runtime.countdownDeadline).toBeUndefined();
       await send(guest, { type: 'ready', ready: true });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(runtime.data.game).toBeNull();
       await vi.advanceTimersByTimeAsync(59_999);
       expect(runtime.data.game).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
@@ -483,19 +485,19 @@ describe('durable authoritative sessions', () => {
       const second = socket();
       await send(second, { type: 'create', name: 'Other', hero: 'warden', mode: 'ffa', multi: true });
       const queued = service.rooms.get(service.sessions.get(second).code);
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(120_000);
       expect(service.queue).toEqual([queued.data.code]);
       await send(second, { type: 'cancelQueue' });
       expect(queued.countdownDeadline).toBeUndefined();
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(120_000);
       expect(queued.data.game).toBeNull();
       await send(second, { type: 'computerRatio', computersPerHuman: 2 });
-      expect(queued.countdownDeadline - Date.now()).toBe(60_000);
+      expect(queued.countdownDeadline - Date.now()).toBe(120_000);
     } finally {
       service.close(); store.close(); vi.useRealTimers();
     }
   });
-  it('starts a full island room 60 seconds after the last join without waiting for readiness', async () => {
+  it('starts a full island room 120 seconds after the last join without waiting for readiness', async () => {
     vi.useFakeTimers();
     const store = new MatchStore(':memory:');
     const service = new GameService(store, { autoTick: false, heartbeatMs: 1_000_000 });
@@ -518,17 +520,17 @@ describe('durable authoritative sessions', () => {
         if (i < 3) expect(runtime.countdownDeadline).toBeUndefined();
         if (i === 1) {
           await send(guest, { type: 'ready', ready: true });
-          expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+          expect(runtime.countdownDeadline - Date.now()).toBe(120_000);
           await vi.advanceTimersByTimeAsync(30_000);
         }
       }
-      expect(runtime.countdownDeadline - Date.now()).toBe(60_000);
+      expect(runtime.countdownDeadline - Date.now()).toBe(120_000);
       await vi.advanceTimersByTimeAsync(30_000);
       const deadline = runtime.countdownDeadline;
       await send(guests[0], { type: 'ready', ready: true });
       await send(guests[0], { type: 'ready', ready: false });
       expect(runtime.countdownDeadline).toBe(deadline);
-      await vi.advanceTimersByTimeAsync(29_999);
+      await vi.advanceTimersByTimeAsync(89_999);
       expect(runtime.data.game).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
       expect(runtime.data.status).toBe('running');

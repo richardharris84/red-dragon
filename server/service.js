@@ -21,7 +21,7 @@ const send = (socket, value) => { if (socket.readyState === 1) socket.send(JSON.
 const refuse = (socket, message, code) => send(socket, { type: 'error', message, code });
 const nameMatcher = new RegExpMatcher({ ...englishDataset.build(), ...englishRecommendedTransformers });
 const hasProfanity = name => nameMatcher.hasMatch(name) || nameMatcher.hasMatch(name.replace(/[\s._-]+/g, ''));
-const COUNTDOWN_MS = 60_000;
+const COUNTDOWN_MS = 120_000;
 const EMPTY_LOBBY_TTL_MS = 15 * 60 * 1000;
 const cloneSnapshot = value => JSON.parse(JSON.stringify(value));
 
