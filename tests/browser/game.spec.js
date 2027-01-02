@@ -49,6 +49,7 @@ test('opens Getting Started from the top navigation before Story', async ({ page
   const topActions = page.locator('#topbar .top-actions');
   await expect(topActions.locator('button').nth(0)).toHaveText('Getting Started');
   await expect(topActions.locator('button').nth(1)).toHaveText('Story');
+  await expect(topActions.getByRole('link', { name: 'Follow Red Dragon Isles on X' })).toHaveAttribute('href', 'https://x.com/dragonislesapp');
   for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
     await expectHeaderFits(page);

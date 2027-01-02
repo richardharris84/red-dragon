@@ -1,6 +1,7 @@
 // Validates and applies player commands. Computer opponents use the same entry point.
 import { SIZE, BUILDINGS, UNITS, HEROES, HERO_COMBOS, ITEMS, distance } from '../../shared/content.js';
 import { clearPlacement } from '../../shared/placement.js';
+import { causewayPhase } from '../../shared/islands.js';
 import { hurt } from './combat.js';
 import { visible } from './vision.js';
 import { alive, enemy, owned, ownerEntities, pay, resetOrder, spawnBuilding, stats, supply, traders, worldLand } from './world.js';
@@ -9,7 +10,7 @@ const fail = message => ({ ok: false, error: message });
 const success = { ok: true };
 
 export function placement(s, kind, point) {
-  return clearPlacement(kind, point, s.entities.filter(alive), s.map, traders(s));
+  return clearPlacement(kind, point, s.entities.filter(alive), s.map, traders(s), s.tick);
 }
 
 export function applyCommand(s, playerId, c) {
@@ -26,6 +27,10 @@ export function applyCommand(s, playerId, c) {
       const worker = units.find(e => e.kind === 'worker');
       if (!worker) return fail('A worker must construct this building.');
       if (!visible(s, playerId, { ...c.point, team: -1 })) return fail('Explore the construction site first.');
+      if (s.map?.bridges && !causewayPhase(s.tick).open && !worldLand(s, c.point.x, c.point.z)) {
+        const cycle = 900 + 600, remaining = Math.max(1, Math.ceil((cycle - (s.tick % cycle)) / 20));
+        return fail(`The causeway is closed. It reopens in ${remaining}s.`);
+      }
       if (!placement(s, c.kind, c.point)) return fail('Cannot build here: the entire footprint needs dry ground clear of units, resources, buildings and traders.');
       if (!pay(player, BUILDINGS[c.kind])) return fail('Not enough gold or lumber.');
       const building = spawnBuilding(s, playerId, c.kind, c.point, false);

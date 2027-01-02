@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CELL } from '../shared/content.js';
 import { createIslandLayout, islandLand, mapLand, MAX_WORLD_SIZE, causewayPhase, shrinePhase } from '../shared/islands.js';
+import { clearPlacement } from '../shared/placement.js';
 import { blockedCells, findPath, spatialIndex } from '../server/navigation.js';
 
 describe('spatial queries', () => {
@@ -37,6 +38,8 @@ describe('island layouts', () => {
     const middle = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
     expect(mapLand(map, middle.x, middle.z, 0)).toBe(true);
     expect(mapLand(map, middle.x, middle.z, 900)).toBe(false);
+    expect(clearPlacement('tower', middle, [], map, [], 0)).toBe(true);
+    expect(clearPlacement('tower', middle, [], map, [], 900)).toBe(false);
   });
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('connects %i human islands with balanced land sites', count => {
     const map = createIslandLayout(count, 12345);
