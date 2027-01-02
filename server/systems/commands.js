@@ -1,5 +1,5 @@
 // Validates and applies player commands. Computer opponents use the same entry point.
-import { SIZE, BUILDINGS, UNITS, HEROES, ITEMS, distance } from '../../shared/content.js';
+import { SIZE, BUILDINGS, UNITS, HEROES, HERO_COMBOS, ITEMS, distance } from '../../shared/content.js';
 import { clearPlacement } from '../../shared/placement.js';
 import { hurt } from './combat.js';
 import { visible } from './vision.js';
@@ -99,13 +99,35 @@ function heroCommand(s, playerId, c) {
     hero.mana -= def.mana; hero.cds[c.skill] = def.cooldown;
     const healing = ['heal', 'renew'].includes(def.effect);
     const radius = ['storm', 'renew'].includes(def.effect) ? 7 : 4.5;
-    s.effects.push({ ...c.point, kind: healing ? 'heal' : 'fire', radius, ttl: 0.8 });
+    if (def.effect !== 'taunt') s.effects.push({ ...c.point,
+      kind: def.combo === 'cinder' ? 'cinder' : healing ? 'heal' : 'fire',
+      radius, ttl: def.combo === 'cinder' ? 3 : 0.8,
+    });
+    if (def.effect === 'taunt') {
+      const cinder = s.effects.find(effect => effect.kind === 'cinder' &&
+        distance(effect, c.point) <= effect.radius && effect.ttl > 0);
+      if (cinder) {
+        for (const target of s.entities.filter(alive)) {
+          if (!enemy(hero, target) || distance(target, cinder) > cinder.radius + target.radius) continue;
+          target.moltenTauntOwnerId = hero.id;
+          target.moltenTauntUntilTick = s.tick + HERO_COMBOS.moltenRetaliation.tauntDuration * 20;
+          if (target.type === 'unit') target.order = { action: 'attack', target: hero.id };
+        }
+      }
+      return success;
+    }
     for (const target of s.entities.filter(alive)) {
       if (distance(target, c.point) > radius + target.radius || !['unit', 'building'].includes(target.type)) continue;
       if (healing && target.team === hero.team) target.hp = Math.min(stats(s, target).hp, target.hp + (def.effect === 'renew' ? 350 : 90 + rank * 55));
       else if (!healing && enemy(hero, target) && visible(s, playerId, target)) {
+        if (def.combo === 'drench') target.drenchedUntilTick = s.tick + HERO_COMBOS.steamBurst.drenchedDuration * 20;
         hurt(s, target, (def.effect === 'storm' ? 280 : 45 + rank * 40), hero);
         if (def.effect === 'slow') target.slow = 5;
+        if (def.combo === 'ignite' && target.drenchedUntilTick > s.tick) {
+          target.slow = HERO_COMBOS.steamBurst.slowDuration;
+          hurt(s, target, HERO_COMBOS.steamBurst.damage, hero);
+          s.effects.push({ ...target, kind: 'steam', radius: 2.5, ttl: 0.8 });
+        }
       }
     }
     return success;

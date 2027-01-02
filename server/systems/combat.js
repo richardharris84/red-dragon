@@ -1,5 +1,5 @@
 // Damage, rewards, target acquisition and projectiles.
-import { STEP, BUILDINGS, UNITS, distance } from '../../shared/content.js';
+import { STEP, BUILDINGS, UNITS, HERO_COMBOS, distance } from '../../shared/content.js';
 import { walk } from './movement.js';
 import { alive, enemy, playerStart, random, stats, worldCell } from './world.js';
 
@@ -13,6 +13,10 @@ export function hurt(s, target, amount, source) {
   const attacker = source.owner >= 0 ? s.players[source.owner] : null;
   const difficultyScale = attacker?.controller === 'ai' && attacker.difficulty === 'easy' ? 0.5 : 1;
   target.hp -= Math.max(1, amount * difficultyScale * 100 / (100 + armor * 10));
+  if (target.kind === 'hero' && source?.moltenTauntOwnerId === target.id &&
+      source.moltenTauntUntilTick > s.tick) {
+    hurt(s, source, HERO_COMBOS.moltenRetaliation.damage, target);
+  }
   if (target.hp > 0) return;
   if (target.kind === 'hero') {
     for (const kind of target.inventory) s.items.push({ id: s.nextId++, kind, x: target.x + random(s) * 2 - 1, z: target.z + random(s) * 2 - 1 });

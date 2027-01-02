@@ -121,6 +121,8 @@ Choose **Getting Started** from Menu or a beginner tip to open a non-blocking ch
 
 Choose Ashwarden (frontline), Cinderweaver (caster), or Tidekeeper (support). Earn experience and skill points up to level 10; ultimates unlock at level 6. Revive a fallen hero at an Oath Sanctuary. Fallen heroes drop their inventory.
 
+Hero combos: Tidekeeper Undertow Drenches enemies for 4 seconds, so Cinderweaver Fireburst creates Steam Burst for 180 damage and a 2-second 50% slow. Ashwarden Cinder Sweep creates a Cinder zone; cast Taunt while enemies are inside to make Molten Retaliation deal 120 fire damage when they strike the Ashwarden within 3 seconds.
+
 Red-dragon bosses award **gold and lumber only**; they cannot be recruited. Neutral camps are dangerous, including to unfinished construction.
 
 ## Ask Josh the Dragon

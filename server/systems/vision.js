@@ -92,6 +92,8 @@ function publicEntity(s, e, own) {
     e.type === 'building' ? BUILDINGS[e.kind] : UNITS[e.kind];
   const value = { id: e.id, type: e.type, kind: e.kind, x: e.x, z: e.z, owner: e.owner, team: e.team, radius: e.radius, hp: e.hp, maxHp: definition?.hp || 1 };
   if (e.attackTick !== undefined) value.attackTick = e.attackTick;
+  if (e.drenchedUntilTick !== undefined) value.drenchedUntilTick = e.drenchedUntilTick;
+  if (e.moltenTauntUntilTick !== undefined) value.moltenTauntUntilTick = e.moltenTauntUntilTick;
   if (e.camp !== undefined) value.campGuard = true;
   if (e.type === 'resource') value.amount = e.amount;
   if (e.type === 'building') value.construction = e.construction;
