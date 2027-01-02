@@ -88,11 +88,11 @@
     <div id="resources" hidden></div>
     <div class="top-actions">
       <span id="connection"><i></i> Disconnected</span>
-      <select id="quality" aria-label="Graphics quality"><option value="medium">Medium graphics</option><option value="low">Low graphics</option><option value="high">High graphics</option></select>
+      <select id="quality" aria-label="Graphics quality"><option value="high">High graphics</option><option value="medium">Medium graphics</option><option value="low">Low graphics</option></select>
       <button id="getting-started-button" class="quiet" type="button">Getting Started</button>
       <button id="story-button" class="quiet" type="button">Story</button>
       <button id="help-button" class="quiet">How to play</button>
-      <button id="menu-button" class="quiet">Menu</button>
+      <button id="menu-button" class="primary">Menu</button>
       <a class="social-x-link" href="https://x.com/dragonislesapp" target="_blank" rel="noopener noreferrer" aria-label="Follow Red Dragon Isles on X" title="Follow Red Dragon Isles on X">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.3 22H3.1l7.2-8.3L2.8 2h6.4l4.5 5.9L18.9 2Zm-1.1 17.9h1.7L8.1 4H6.3l11.5 15.9Z"/></svg>
       </a>
@@ -128,7 +128,8 @@
       <p id="hero-description" class="hero-description"></p>
       <label>War room name <input id="room-name" maxlength="48" autocomplete="off" placeholder="Name your war room"></label>
       <label>Room password (optional) <input id="host-password" type="password" maxlength="128" autocomplete="new-password"></label>
-      <button id="create-button" class="primary wide">Create a war room <span>→</span></button>
+      <p id="x-room-notice" class="muted">Rooms without a password may be announced publicly on <a href="https://x.com/dragonislesapp" target="_blank" rel="noopener noreferrer">X</a>, including the room and commander names. Use a password to exclude your room. Do not use personal information in these names.</p>
+      <button id="create-button" class="primary wide" aria-describedby="x-room-notice">Create a war room <span>→</span></button>
       <div class="divider">OR JOIN YOUR COMPANY</div>
       <button id="refresh-rooms" class="wide">Refresh war rooms</button>
       <div id="room-list" aria-live="polite"><p class="muted">Refresh to find available rooms.</p></div>
@@ -173,6 +174,7 @@
     <h2 id="privacy-title">Privacy &amp; analytics</h2>
     <p>The game stores your preferences, commander name and reconnect details in your browser. The server stores room and match data until the room ends. Chat is held in server memory and removed when the room ends or the server restarts.</p>
     <p>When you create a war room, the server emails the operator your commander name, IP address, the room name and code, and the time, whatever your analytics choices are. The email stays in the operator's inbox until deleted; for deletion requests, write to <a href="mailto:dragonislesapp@gmail.com">dragonislesapp@gmail.com</a>.</p>
+    <p>When X announcements are enabled, rooms without a password may also be posted publicly on <a href="https://x.com/dragonislesapp" target="_blank" rel="noopener noreferrer">X</a>, including the room and commander names and the game's homepage link, but not the room code, IP address, password or reconnect credentials. Password-protected rooms are not announced. Public posts may be copied or reposted; email the operator to request removal of the original post, but copies cannot be guaranteed to disappear.</p>
     <p>Josh stores unique replies, including a word from your question. Do not send personal or sensitive information to Josh or in chat.</p>
     <p>On dragonisles.app, Cloudflare may automatically collect website usage and performance data, including a page-load identifier, page and referring URLs, and measurements, depending on its settings and your location. Cloudflare says its analytics beacon does not read or write browser storage such as cookies.</p>
     <p>The game does not offer a switch to disable Cloudflare website analytics. Earlier analytics preferences in the game do not control Cloudflare's automatic collection.</p>

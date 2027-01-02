@@ -29,6 +29,14 @@ services:
         sync: false
       - key: WAR_ROOM_EMAIL_APP_PASSWORD
         sync: false
+      - key: X_POSTING_ENABLED
+        value: 'false'
+      - key: X_CLIENT_ID
+        sync: false
+      - key: X_CLIENT_SECRET
+        sync: false
+      - key: X_TOKEN_PATH
+        value: /var/data/x-notifications/tokens.json
     disk:
       name: red-dragon-saves
       mountPath: /var/data

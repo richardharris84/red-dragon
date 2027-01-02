@@ -8,6 +8,7 @@ import { GameService } from './service.js';
 import { MatchMetrics } from './match-metrics.js';
 import { PrivateGameDelivery } from './private-game-delivery.js';
 import { createWarRoomNotifier } from './war-room-notifications.js';
+import { configureXWarRoomNotifier } from './x-war-room-notifications.js';
 import { createJoshHandler } from './josh.js';
 import { createTurnstileVerifier } from './turnstile.js';
 import { VERSION } from '../shared/content.js';
@@ -50,9 +51,17 @@ export async function startServer(options = {}) {
   const ownsWarRoomNotifier = !options.warRoomNotifier && Boolean(warRoomNotifier);
   if (!warRoomNotifier && process.env.NODE_ENV === 'production')
     console.warn('War Room email notifications are disabled; configure WAR_ROOM_EMAIL_APP_PASSWORD.');
+  let xWarRoomNotifier = options.xWarRoomNotifier;
+  if (!xWarRoomNotifier) {
+    try { xWarRoomNotifier = configureXWarRoomNotifier(store); }
+    catch (error) { console.error(`War Room X notifications are disabled: ${error.message}`); }
+  }
+  const ownsXWarRoomNotifier = !options.xWarRoomNotifier && Boolean(xWarRoomNotifier);
+  if (!xWarRoomNotifier && process.env.NODE_ENV === 'production')
+    console.warn('War Room X notifications are disabled; owner authorization and explicit X_POSTING_ENABLED=true are required.');
   let service;
   try {
-    service = new GameService(store, { ...options, matchMetrics, privateDelivery, warRoomNotifier, verifyAdmission });
+    service = new GameService(store, { ...options, matchMetrics, privateDelivery, warRoomNotifier, xWarRoomNotifier, verifyAdmission });
     await service.checkpointWriter?.ready;
   }
   catch (error) {
@@ -62,6 +71,7 @@ export async function startServer(options = {}) {
     }
     if (ownsPrivateDelivery) privateDelivery.close();
     if (ownsWarRoomNotifier) await warRoomNotifier.close();
+    if (ownsXWarRoomNotifier) await xWarRoomNotifier.close();
     await matchMetrics.close(); store.close(); throw error;
   }
   const askJosh = createJoshHandler(origins, { ...options.josh, archive: store });
@@ -98,6 +108,7 @@ export async function startServer(options = {}) {
     catch (closeError) { console.error(`Service shutdown failed: ${closeError.message}`); }
     if (ownsPrivateDelivery) privateDelivery.close();
     if (ownsWarRoomNotifier) await warRoomNotifier.close();
+    if (ownsXWarRoomNotifier) await xWarRoomNotifier.close();
     await matchMetrics.close(); store.close();
     throw error;
   }
@@ -108,6 +119,7 @@ export async function startServer(options = {}) {
       finally {
         if (ownsPrivateDelivery) privateDelivery.close();
         if (ownsWarRoomNotifier) await warRoomNotifier.close();
+        if (ownsXWarRoomNotifier) await xWarRoomNotifier.close();
         await new Promise(resolveClose => wss.close(resolveClose));
         await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
         await matchMetrics.close();

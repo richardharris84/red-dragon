@@ -4,6 +4,7 @@ import { Battlefield, OPENING_DURATION_MS } from './scene.js';
 import { Connection } from './network.js';
 import { contextOrder, targetedOrder } from './input.js';
 import { InputManager } from './input-manager.js';
+import { initialGraphicsQuality } from './graphics-quality.js';
 import { Soundscape } from './audio.js';
 import { setupJoshPanel } from './josh-panel.js';
 import { renderLobbyPanel } from './lobby.js';
@@ -100,8 +101,7 @@ if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
 const graphicsKey = 'red-dragon-graphics-v1';
 try {
   const saved = localStorage.getItem(graphicsKey);
-  if (saved !== null && !['low', 'medium', 'high'].includes(saved)) throw new Error('Invalid graphics preference.');
-  $('quality').value = matchMedia('(pointer: coarse)').matches ? 'low' : saved || 'medium';
+  $('quality').value = initialGraphicsQuality(saved, navigator.connection);
 } catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
 const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });
 let openingTimer;
@@ -544,7 +544,6 @@ $('quality').addEventListener('change', event => {
   try { localStorage.setItem(graphicsKey, event.target.value); }
   catch { toast('Your graphics preference could not be remembered. You may need to select it again next visit.'); }
 });
-if (matchMedia('(pointer: coarse)').matches) $('quality').value = 'low';
 document.body.classList.toggle('low-graphics', $('quality').value === 'low');
 document.querySelector('.brand').addEventListener('click', event => { event.preventDefault(); $('help').showModal(); });
 

@@ -43,7 +43,7 @@ export function scheduleTicks(tick) {
 }
 
 export class GameService {
-  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics, privateDelivery, warRoomNotifier = null, verifyAdmission = null } = {}) {
+  constructor(store, { heartbeatMs = 5000, autoTick = true, capacityMetrics = process.env.CAPACITY_METRICS === 'true', activeMatchLimit = 1, matchMetrics, privateDelivery, warRoomNotifier = null, xWarRoomNotifier = null, verifyAdmission = null } = {}) {
     if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
     this.matchMetrics = matchMetrics;
@@ -59,6 +59,7 @@ export class GameService {
     }
     this.privateDelivery = privateDelivery;
     this.warRoomNotifier = warRoomNotifier;
+    this.xWarRoomNotifier = xWarRoomNotifier;
     this.verifyAdmission = verifyAdmission;
     this.rooms = new Map();
     this.sessions = new Map();
@@ -711,6 +712,9 @@ export class GameService {
     if (message.type === 'create' && this.warRoomNotifier)
       void this.warRoomNotifier.roomCreated({ code: room.code, roomName: room.roomName, commanderName: message.name, ip: session.ip })
         .catch(error => console.error(`War Room email notification failed for ${room.code}: ${error.message}`));
+    if (message.type === 'create' && !room.passwordHash && this.xWarRoomNotifier)
+      void this.xWarRoomNotifier.roomCreated({ roomName: room.roomName, commanderName: message.name, createdAt: Date.now() })
+        .catch(() => console.error('War Room X notification failed; room creation remains successful.'));
     this.privateEvent(session, message.type === 'create' ? 'room_created' : 'room_joined', room);
     send(socket, { type: 'session', code: room.code, token: token || message.token, slot: index, seq: room.slots[index].lastSeq, recovered: runtime.recovered });
     send(socket, { type: 'chat-history', entries: runtime.chatHistories.get(room.slots[index].tokenHash) || [] });

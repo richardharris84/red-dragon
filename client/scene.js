@@ -417,9 +417,9 @@ function makeEntity(e, onError, species = null, localArt = null) {
 }
 
 export class Battlefield {
-  constructor(container, onError, { cinematic = false, quality = 'medium' } = {}) {
+  constructor(container, onError, { cinematic = false, quality = 'high' } = {}) {
     this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    this.qualityLevel = matchMedia('(pointer: coarse)').matches ? 'low' : quality;
+    this.qualityLevel = quality;
     this.lowQuality = this.qualityLevel === 'low';
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
     this.interpolation = new SnapshotBuffer();
