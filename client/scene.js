@@ -15,6 +15,7 @@ import { edgePanDistance } from './input.js';
 import { SnapshotBuffer } from './interpolation.js';
 import { commandPoint, feedbackLifetime } from './command-feedback.js';
 import { updateResourceBatches } from './resource-batches.js';
+import { classifyCombat, combatFeedbackDurations, healthBarPopScale, knockbackOffset } from './combat-feedback.js';
 
 export const OPENING_DURATION_MS = 10000;
 const materials = new Map(), geometries = new Map();
@@ -423,6 +424,7 @@ export class Battlefield {
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
     this.interpolation = new SnapshotBuffer();
     this.orderMarkers = new Map();
+    this.combatHitStop = 0;
     this.effectBatches = new Map(); this.effectTransform = new THREE.Object3D();
     this.resourceBatches = new Map(); this.resourceMatrix = new THREE.Matrix4(); this.resourceBatchesDirty = true;
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
@@ -753,9 +755,21 @@ export class Battlefield {
       model.userData.appearance = appearance;
       model.userData.batchResource = e.type === 'resource' && !art;
       if (e.kind === 'hero' && model.userData.entity?.mana - e.mana > 10) model.userData.castLeft = 1;
-      if (!this.reducedMotion.matches && model.userData.entity && e.attackTick !== undefined &&
-          view.tick - e.attackTick <= 4 && e.attackTick !== model.userData.entity.attackTick)
-        model.userData.attackLeft = 0.65;
+      const feedback = classifyCombat(model.userData.entity, e, view.tick);
+      const durations = combatFeedbackDurations(this.reducedMotion.matches);
+      if (feedback.attack) {
+        if (!this.reducedMotion.matches) model.userData.attackLeft = 0.65;
+        model.userData.telegraphLeft = durations.telegraph;
+      }
+      if (feedback.damaged) {
+        model.userData.hitLeft = durations.hitStop;
+        model.userData.healthPopLeft = durations.healthPop;
+        model.userData.healthPopDuration = durations.healthPop;
+        model.userData.knockbackLeft = durations.knockback;
+        model.userData.knockbackDuration = durations.knockback;
+        model.userData.knockbackOffset = knockbackOffset(e, view.entities);
+        if (durations.hitStop > 0) this.combatHitStop = Math.max(this.combatHitStop, durations.hitStop);
+      }
       model.userData.entity = e;
       model.userData.destination = { x: e.x, z: e.z };
       if (model.userData.ring) model.userData.ring.visible = this.selected.has(e.id);
@@ -980,6 +994,8 @@ export class Battlefield {
     if (showcase && now - (this.lastIntroFrame || 0) < 1000 / (this.reducedMotion.matches ? 4 : this.lowQuality ? 15 : 30)) return false;
     this.lastIntroFrame = now;
     const elapsed = this.clock.getDelta(), dt = Math.min(0.1, elapsed), time = this.clock.elapsedTime;
+    this.combatHitStop = Math.max(0, this.combatHitStop - dt);
+    const combatHitStopped = this.combatHitStop > 0;
     if (this.opening) {
       const openingElapsed = now - this.opening.started;
       const progress = Math.min(1, openingElapsed / OPENING_DURATION_MS);
@@ -1038,7 +1054,26 @@ export class Battlefield {
       if (interpolated) model.userData.destination = { x: interpolated.x, z: interpolated.z };
       const dest = model.userData.destination;
       if (e?.type === 'building') animateBuildingFire(model, time, this.reducedMotion.matches);
-      if (!model.userData.rig && !model.userData.creature) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
+      if (!combatHitStopped && !model.userData.rig && !model.userData.creature) model.userData.attackLeft = Math.max(0, (model.userData.attackLeft || 0) - dt);
+      model.userData.telegraphLeft = Math.max(0, (model.userData.telegraphLeft || 0) - dt);
+      model.userData.hitLeft = Math.max(0, (model.userData.hitLeft || 0) - dt);
+      model.userData.knockbackLeft = Math.max(0, (model.userData.knockbackLeft || 0) - dt);
+      model.userData.healthPopLeft = Math.max(0, (model.userData.healthPopLeft || 0) - dt);
+      if (model.userData.ring) {
+        model.userData.ring.visible = this.selected.has(id) || model.userData.telegraphLeft > 0;
+        model.userData.ring.material.color.set(model.userData.telegraphLeft > 0 ? '#f05b53' : '#b2ecb6');
+      }
+      if (model.userData.health?.parent) {
+        const popLeft = model.userData.healthPopLeft || 0;
+        const popDuration = model.userData.healthPopDuration || 0;
+        model.userData.health.parent.scale.y = healthBarPopScale(popDuration - popLeft, popDuration);
+      }
+      const knockbackLeft = model.userData.knockbackLeft || 0;
+      if (knockbackLeft > 0 && model.userData.knockbackOffset) {
+        const progress = knockbackLeft / (model.userData.knockbackDuration || 1);
+        model.position.x += model.userData.knockbackOffset.x * progress * dt / 0.16;
+        model.position.z += model.userData.knockbackOffset.z * progress * dt / 0.16;
+      }
       if (dest) {
         const dx = dest.x - model.position.x, dz = dest.z - model.position.z;
         model.position.x += dx * Math.min(1, dt * 14); model.position.z += dz * Math.min(1, dt * 14);
@@ -1057,7 +1092,7 @@ export class Battlefield {
           }
         }
         if (e.type === 'unit' && e.kind !== 'ram' && !model.userData.rig && !model.userData.creature && moving) model.position.y += Math.sin(time * 12 + e.id) * 0.08;
-        animateCharacter(model, dt, moving, e);
+        animateCharacter(model, combatHitStopped ? 0 : dt, moving, e);
         const limbs = model.userData.limbs;
         if (limbs) {
           const stride = moving ? Math.sin(time * 10 + e.id) : 0;
@@ -1068,7 +1103,7 @@ export class Battlefield {
           }
         }
       }
-      const attackPhase = model.userData.attackLeft > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp(1 - model.userData.attackLeft / 0.65, 0, 1)) : 0;
+      const attackPhase = !combatHitStopped && model.userData.attackLeft > 0 ? Math.sin(Math.PI * THREE.MathUtils.clamp(1 - model.userData.attackLeft / 0.65, 0, 1)) : 0;
       if (model.userData.catapult) {
         model.userData.catapult.arm.rotation.x = -0.45 + attackPhase * 1.45;
         aimAt(model.userData.catapult.swivel, e, this.view?.entities || emptyList, UNITS.ram.range, dt);
