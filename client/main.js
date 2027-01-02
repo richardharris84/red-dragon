@@ -101,7 +101,7 @@ if (import.meta.env.VITE_PRIVATE_ANALYTICS_URL) {
 const graphicsKey = 'red-dragon-graphics-v1';
 try {
   const saved = localStorage.getItem(graphicsKey);
-  if (saved !== null && !['low', 'medium'].includes(saved)) throw new Error('Invalid graphics preference.');
+  if (saved !== null && !['low', 'medium', 'high'].includes(saved)) throw new Error('Invalid graphics preference.');
   $('quality').value = matchMedia('(pointer: coarse)').matches ? 'low' : saved || 'medium';
 } catch { toast('Your graphics preference could not be read. Use the graphics selector to choose a quality.'); }
 const scene = new Battlefield($('world'), toast, { cinematic: true, quality: $('quality').value });

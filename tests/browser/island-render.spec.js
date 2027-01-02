@@ -92,6 +92,97 @@ test('renders a four-human island snapshot and restores the intro terrain', asyn
   expect(errors).toEqual([]);
 });
 
+test('instances procedural resources without breaking picking, fog removal or reset', async ({ page }) => {
+  const slots = [0, 1, 2].map(team => ({ name: `Player ${team}`, controller: team ? 'ai' : 'human', hero: 'warden', team }));
+  const game = createGame(slots, 42), view = snapshot(game, 0);
+  const first = view.entities.find(entity => entity.type === 'resource' && entity.kind === 'lumber');
+  const second = view.entities.find(entity => entity.type === 'resource' && entity.id !== first.id &&
+    Math.hypot(entity.x - first.x, entity.z - first.z) > 10);
+  expect(second).toBeTruthy();
+  view.entities = [first, second];
+  await page.goto('/');
+  const result = await page.evaluate(async ({ view, first }) => {
+    const { Battlefield } = await import('/scene.js');
+    const container = document.createElement('div');
+    Object.assign(container.style, { position: 'fixed', inset: '0' });
+    document.body.append(container);
+    const scene = new Battlefield(container, error => { throw new Error(error); }, { quality: 'low' });
+    scene.renderer.setAnimationLoop(null);
+    scene.setView(view);
+    const model = scene.models.get(first.id);
+    scene.setSelection([first.id]);
+    scene.center(first); scene.zoom = 19; scene.render();
+    const point = scene.screenPoint(first);
+    const picked = scene.hit(scene.point({ clientX: point.x, clientY: point.y }))?.id;
+    const instances = [...scene.resourceBatches.values()].flatMap(batch => batch.userData.resources || []);
+    const versions = model.userData.resourceParts.map(part => part.batch.instanceMatrix.version);
+    scene.setView(view);
+    const unchanged = model.userData.resourceParts.every((part, index) => part.batch.instanceMatrix.version === versions[index]);
+    model.position.x -= 1;
+    scene.render();
+    const part = model.userData.resourceParts[0], matrix = new scene.resourceMatrix.constructor();
+    part.batch.getMatrixAt(part.index, matrix);
+    const expected = new scene.resourceMatrix.constructor().multiplyMatrices(model.matrix, part.mesh.matrix);
+    const before = {
+      picked, selected: model.userData.ring.visible,
+      partCount: model.userData.resourceParts.length,
+      hiddenParts: model.userData.resourceParts.every(part => !part.mesh.visible),
+      instanced: instances.some(resource => resource === model),
+      unchanged, moved: matrix.elements.every((value, index) => Math.abs(value - expected.elements[index]) < 0.0001),
+    };
+    scene.setView({ ...view, entities: view.entities.filter(entity => entity.id !== first.id) });
+    const removed = !scene.models.has(first.id) && [...scene.resourceBatches.values()]
+      .every(batch => !batch.userData.resources?.slice(0, batch.count).some(resource => resource.userData.entity.id === first.id));
+    scene.reset();
+    const reset = scene.resourceBatches.size;
+    scene.renderer.dispose(); container.remove();
+    return { before, removed, reset };
+  }, { view, first });
+  expect(result).toEqual({ before: { picked: first.id, selected: true, partCount: first.id % 3 ? 3 : 4, hiddenParts: true,
+    instanced: true, unchanged: true, moved: true }, removed: true, reset: 0 });
+});
+
+test('applies distinct graphics budgets and remembers High', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const { Battlefield } = await import('/scene.js');
+    const container = document.createElement('div');
+    Object.assign(container.style, { position: 'fixed', inset: '0' });
+    document.body.append(container);
+    const scene = new Battlefield(container, error => { throw new Error(error); }, { quality: 'high' });
+    scene.renderer.setAnimationLoop(null);
+    const stats = () => ({
+      pixels: scene.renderer.domElement.width * scene.renderer.domElement.height,
+      shadows: scene.renderer.shadowMap.enabled,
+      shadowSize: scene.sun.shadow.mapSize.x,
+      ratio: scene.renderer.getPixelRatio(),
+    });
+    scene.render();
+    const high = stats(), oldMap = scene.sun.shadow.map;
+    let disposed = false;
+    oldMap.addEventListener('dispose', () => { disposed = true; });
+    scene.quality('medium');
+    const medium = stats(), cleared = scene.sun.shadow.map === null;
+    scene.render();
+    const actualMediumShadow = scene.sun.shadow.map.width;
+    scene.quality('low');
+    const low = stats();
+    scene.renderer.dispose(); container.remove();
+    return { high, medium, low, disposed, cleared, actualMediumShadow, dpr: devicePixelRatio };
+  });
+  expect(result.high).toMatchObject({ shadows: true, shadowSize: 2048, ratio: Math.min(result.dpr, 1.5) });
+  expect(result.medium).toMatchObject({ shadows: true, shadowSize: 1024 });
+  expect(result.medium.pixels).toBeLessThanOrEqual(960 * 540);
+  expect(result.low.shadows).toBe(false);
+  expect(result.low.pixels).toBeLessThanOrEqual(512 * 288);
+  expect(result).toMatchObject({ disposed: true, cleared: true, actualMediumShadow: 1024 });
+  await page.locator('#quality').selectOption('high');
+  await page.reload();
+  await expect(page.locator('#quality')).toHaveValue('high');
+});
+
 test('damaged buildings show bounded, noninteractive fire and release it', async ({ page }) => {
     test.setTimeout(90000);
     const slots = Array.from({ length: 3 }, (_, i) => ({
