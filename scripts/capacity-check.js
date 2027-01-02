@@ -181,7 +181,9 @@ export async function runCapacityCheck({
     app.service.recordTickMetric = ms => { if (measuring) { ticks.push(ms); tickTimes.push(performance.now()); } };
     app.service.recordStepMetric = ms => { if (measuring) steps.push(ms); };
     const save = app.service.save.bind(app.service);
-    app.service.save = runtime => { if (measuring) checkpoints++; return save(runtime); };
+    app.service.save = (runtime, metrics) => { if (measuring && !app.service.checkpointWriter) checkpoints++; return save(runtime, metrics); };
+    const checkpoint = app.service.checkpoint.bind(app.service);
+    app.service.checkpoint = (runtime, finishing) => { if (measuring) checkpoints++; return checkpoint(runtime, finishing); };
     for (let roomIndex = 0; roomIndex < matchCount; roomIndex++) {
       const humanCount = roomIndex === 1 && secondMatchHumans !== null ? secondMatchHumans : humansPerMatch;
       stage = `connecting participants for match ${roomIndex + 1}`;

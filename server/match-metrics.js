@@ -4,6 +4,36 @@ import { emptyMetrics, METRIC_LIMITS, validEventDay, validMetrics } from '../sha
 const MAX_BATCHES = 10_000;
 export class MatchMetricsConfigError extends Error {}
 
+export function recordDurableMetrics(store, events, eventDay) {
+  for (const [key, amount = 1] of events) {
+    if (!Object.hasOwn(METRIC_LIMITS, key) || !Number.isSafeInteger(amount) || amount < 0 || amount > METRIC_LIMITS[key])
+      throw new Error('Invalid aggregate match metric.');
+  }
+  if (!events.some(([, value = 1]) => value)) return;
+  if (typeof eventDay === 'function') eventDay = eventDay();
+  if (!validEventDay(eventDay)) throw new Error('Invalid analytics event day.');
+  const db = store.db;
+  store.transaction(() => {
+    for (const [key, value = 1] of events) {
+      if (!value) continue;
+      let row = db.prepare('SELECT id, payload, event_day FROM match_metrics_outbox WHERE sealed = 0').get();
+      let metrics = row ? JSON.parse(row.payload) : emptyMetrics();
+      if (!validMetrics(metrics) || (row && !validEventDay(row.event_day))) throw new Error('Invalid durable analytics payload.');
+      if (row && (row.event_day !== eventDay || metrics[key] > METRIC_LIMITS[key] - value)) {
+        db.prepare('UPDATE match_metrics_outbox SET sealed = 1 WHERE id = ?').run(row.id);
+        row = null; metrics = emptyMetrics();
+      }
+      metrics[key] += value;
+      if (row) db.prepare('UPDATE match_metrics_outbox SET payload = ? WHERE id = ?').run(JSON.stringify(metrics), row.id);
+      else {
+        if (db.prepare('SELECT COUNT(*) AS count FROM match_metrics_outbox').get().count >= MAX_BATCHES)
+          throw new Error('Match analytics outbox is full; delivery must recover before recording more events.');
+        db.prepare('INSERT INTO match_metrics_outbox (id, payload, sealed, event_day) VALUES (?, ?, 0, ?)').run(randomUUID(), JSON.stringify(metrics), eventDay);
+      }
+    }
+  });
+}
+
 export class MatchMetrics {
   constructor({ url, token, fetcher = fetch, intervalMs = 60_000, timeoutMs = 5000, store, now = () => new Date() } = {}) {
     this.enabled = Boolean(url || token);
@@ -35,33 +65,7 @@ export class MatchMetrics {
   recordMany(events) {
     if (!this.enabled) return;
     if (!this.store) throw new Error('Match analytics requires a durable store.');
-    for (const [key, amount = 1] of events) {
-      if (!Object.hasOwn(METRIC_LIMITS, key) || !Number.isSafeInteger(amount) || amount < 0 || amount > METRIC_LIMITS[key])
-        throw new Error('Invalid aggregate match metric.');
-    }
-    if (!events.some(([, value = 1]) => value)) return;
-    const eventDay = this.now().toISOString().slice(0, 10);
-    if (!validEventDay(eventDay)) throw new Error('Invalid analytics event day.');
-    const db = this.store.db;
-    this.store.transaction(() => {
-      for (const [key, value = 1] of events) {
-        if (!value) continue;
-        let row = db.prepare('SELECT id, payload, event_day FROM match_metrics_outbox WHERE sealed = 0').get();
-        let metrics = row ? JSON.parse(row.payload) : emptyMetrics();
-        if (!validMetrics(metrics) || (row && !validEventDay(row.event_day))) throw new Error('Invalid durable analytics payload.');
-        if (row && (row.event_day !== eventDay || metrics[key] > METRIC_LIMITS[key] - value)) {
-          db.prepare('UPDATE match_metrics_outbox SET sealed = 1 WHERE id = ?').run(row.id);
-          row = null; metrics = emptyMetrics();
-        }
-        metrics[key] += value;
-        if (row) db.prepare('UPDATE match_metrics_outbox SET payload = ? WHERE id = ?').run(JSON.stringify(metrics), row.id);
-        else {
-          if (db.prepare('SELECT COUNT(*) AS count FROM match_metrics_outbox').get().count >= MAX_BATCHES)
-            throw new Error('Match analytics outbox is full; delivery must recover before recording more events.');
-          db.prepare('INSERT INTO match_metrics_outbox (id, payload, sealed, event_day) VALUES (?, ?, 0, ?)').run(randomUUID(), JSON.stringify(metrics), eventDay);
-        }
-      }
-    });
+    recordDurableMetrics(this.store, events, () => this.now().toISOString().slice(0, 10));
   }
   async flush() {
     if (!this.enabled) return;

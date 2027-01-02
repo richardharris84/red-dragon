@@ -1,8 +1,10 @@
 import Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { VERSION, CELL, MAX_HUMANS, HUMAN_LOBBY_SLOTS } from '../shared/content.js';
 import { MAX_WORLD_SIZE } from '../shared/islands.js';
+import { ExplorationGrid } from './exploration-grid.js';
 const joshSeeds = JSON.parse(readFileSync(new URL('./josh-seeds.json', import.meta.url), 'utf8'));
 const DATABASE_VERSION = 4;
 const LOBBY_FILTER = `match_version = ? AND json_extract(data, '$.status') = 'lobby'
@@ -29,7 +31,7 @@ function encodeExploration(game) {
   if (!Array.isArray(game.explored) || game.explored.length !== game.players.length)
     throw new Error('Invalid saved exploration grids.');
   return game.explored.map(grid => {
-    if (!Array.isArray(grid) || grid.length !== length) throw new Error('Invalid saved exploration grid length.');
+    if ((!Array.isArray(grid) && !(grid instanceof Uint8Array)) || grid.length !== length) throw new Error('Invalid saved exploration grid length.');
     const bytes = Buffer.alloc(Math.ceil(length / 8));
     for (let i = 0; i < length; i++) {
       if (grid[i] !== 0 && grid[i] !== 1) throw new Error('Invalid saved exploration value.');
@@ -47,13 +49,27 @@ function decodeExploration(game) {
     if (bytes.length !== Math.ceil(length / 8) || bytes.toString('base64') !== value)
       throw new Error('Invalid packed exploration grid length.');
     if (length % 8 && (bytes.at(-1) >> (length % 8))) throw new Error('Invalid packed exploration padding.');
-    return Array.from({ length }, (_, i) => (bytes[i >> 3] >> (i & 7)) & 1);
+    return ExplorationGrid.from({ length }, (_, i) => (bytes[i >> 3] >> (i & 7)) & 1);
   });
   delete game.exploredPacked;
 }
 
+export function serializeRoom(room, revision) {
+  if (room.version !== VERSION || (room.game && room.game.version !== VERSION)) throw new Error('Cannot save a match with an incompatible version.');
+  let data = { ...room, checkpointRevision: revision };
+  if (room.game?.map) {
+    const game = { ...room.game, exploredPacked: encodeExploration(room.game) };
+    delete game.explored;
+    data = { ...data, game };
+  } else if (room.game?.explored?.some(grid => grid instanceof Uint8Array)) {
+    data.game = { ...room.game, explored: room.game.explored.map(grid => Array.from(grid)) };
+  }
+  return JSON.stringify(data);
+}
+
 export class MatchStore {
   constructor(path, maxRooms = 100) {
+    this.path = path;
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     this.db.pragma('journal_mode = WAL');
@@ -128,27 +144,31 @@ export class MatchStore {
   }
   exists(code) { return Boolean(this.db.prepare('SELECT 1 FROM rooms WHERE code = ?').get(code)); }
   save(room) {
-    if (room.version !== VERSION || (room.game && room.game.version !== VERSION)) throw new Error('Cannot save a match with an incompatible version.');
     const existing = this.db.prepare('SELECT match_version FROM rooms WHERE code = ?').get(room.code);
     if (existing && existing.match_version !== VERSION) throw new RetiredMatchError();
     if (!this.exists(room.code) && !this.hasCapacity()) throw new Error('Match storage is full. Ask the operator to increase capacity; no saved games were deleted.');
-    let data = room;
-    if (room.game?.map) {
-      const game = { ...room.game, exploredPacked: encodeExploration(room.game) };
-      delete game.explored;
-      data = { ...room, game };
-    }
+    const revision = randomUUID(), data = serializeRoom(room, revision);
     this.db.prepare('INSERT INTO rooms (code, data, updated_at, match_version) VALUES (?, ?, ?, ?) ON CONFLICT(code) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at')
-      .run(room.code, JSON.stringify(data), new Date().toISOString(), VERSION);
+      .run(room.code, data, new Date().toISOString(), VERSION);
+    return revision;
   }
   load(code) {
     const row = this.db.prepare('SELECT data, match_version FROM rooms WHERE code = ?').get(code);
     if (!row) return null;
     if (row.match_version !== VERSION) throw new RetiredMatchError();
     const room = JSON.parse(row.data);
+    delete room.checkpointRevision;
     if (room.version !== VERSION || (room.game && room.game.version !== VERSION))
       throw new Error('This saved match requires a different server version. It has not been reset.');
     if (room.game && 'exploredPacked' in room.game) decodeExploration(room.game);
+    else if (room.game?.explored) {
+      if (!Array.isArray(room.game.explored)) throw new Error('Invalid saved exploration grids.');
+      room.game.explored = room.game.explored.map(grid => {
+        if (!Array.isArray(grid) || grid.some(value => value !== 0 && value !== 1))
+          throw new Error('Invalid saved exploration grid.');
+        return ExplorationGrid.from(grid);
+      });
+    }
     return room;
   }
   delete(code) { this.db.prepare('DELETE FROM rooms WHERE code = ?').run(code); }
