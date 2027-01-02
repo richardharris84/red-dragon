@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { diffSnapshot, mergeSnapshot } from '../shared/state-delta.js';
+import { createGame, snapshot, updateVision } from '../server/simulation.js';
 
 function makeSnapshot(tick) {
   return {
@@ -47,6 +48,52 @@ describe('state snapshots', () => {
     const merged = mergeSnapshot(before, diffSnapshot(before, after));
     expect(merged.entities[0].construction).toBe(0);
     expect(merged.entities[0].queue).toEqual([{ kind: 'ranger', remaining: 20, time: 20 }]);
+  });
+
+  it('removes units leaving vision and never sends changes to hidden units', () => {
+    const slots = [0, 1].map(id => ({
+      name: `Player ${id}`, controller: 'human', hero: 'warden', team: id, island: id,
+    }));
+    const game = createGame(slots, 42, { multiIsland: true });
+    const observer = game.entities.find(entity => entity.owner === 0 && entity.kind === 'worker');
+    const enemies = game.entities.filter(entity => entity.owner === 1 && entity.kind === 'worker');
+    const [seen, hidden] = enemies;
+    const home = { x: seen.x, z: seen.z };
+    Object.assign(seen, { x: observer.x, z: observer.z });
+    const item = { id: game.nextId++, kind: 'salve', x: observer.x, z: observer.z };
+    game.items.push(item);
+    updateVision(game);
+    const before = JSON.parse(JSON.stringify(snapshot(game, 0, true)));
+    expect(before.entities.some(entity => entity.id === seen.id)).toBe(true);
+    expect(before.entities.some(entity => entity.id === hidden.id)).toBe(false);
+    expect(before.items.some(value => value.id === item.id)).toBe(true);
+
+    Object.assign(seen, home, { hp: seen.hp - 1 });
+    Object.assign(item, home);
+    hidden.hp -= 1;
+    updateVision(game);
+    const after = JSON.parse(JSON.stringify(snapshot(game, 0, true)));
+    const delta = diffSnapshot(before, after);
+    expect(delta.entities.removed).toContain(seen.id);
+    expect(delta.items.removed).toContain(item.id);
+    expect(delta.entities.changed?.some(entity => entity.id === seen.id || entity.id === hidden.id)).not.toBe(true);
+    expect(mergeSnapshot(before, delta)).toEqual(after);
+
+    seen.hp -= 1; hidden.hp -= 1; item.x += 1;
+    const stillHidden = JSON.parse(JSON.stringify(snapshot(game, 0, true)));
+    const next = diffSnapshot(after, stillHidden);
+    expect(next.entities?.changed?.some(entity => entity.id === seen.id || entity.id === hidden.id)).not.toBe(true);
+    expect(next.items?.changed?.some(value => value.id === item.id)).not.toBe(true);
+    expect(mergeSnapshot(after, next)).toEqual(stillHidden);
+
+    Object.assign(seen, { x: observer.x, z: observer.z });
+    updateVision(game);
+    const revealed = JSON.parse(JSON.stringify(snapshot(game, 0, true)));
+    const reveal = diffSnapshot(stillHidden, revealed);
+    const reappeared = reveal.entities.changed.find(entity => entity.id === seen.id);
+    expect(reappeared).toMatchObject({ id: seen.id });
+    expect(reappeared).not.toHaveProperty('order');
+    expect(mergeSnapshot(stillHidden, reveal)).toEqual(revealed);
   });
 
   it('reduces a stable battlefield snapshot by at least 50 percent', () => {
