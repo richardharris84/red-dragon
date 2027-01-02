@@ -271,6 +271,31 @@ disables further attempts until restart/repair.
 
 #### Owner setup (operator-run, not player login)
 
+On Windows, use the masked-prompt setup instead of placing the Client Secret in
+a plaintext environment file:
+
+```powershell
+.\scripts\setup-x-owner.ps1
+.\scripts\setup-x-owner.ps1 -Authorize
+```
+
+The first command prompts for the OAuth 2.0 Client ID and Client Secret (hidden),
+then stores a Windows DPAPI-encrypted credential under
+`%LOCALAPPDATA%\RedDragonIsles\X\owner.credential.xml`. Its dedicated directory
+allows only your Windows account and SYSTEM; decryption is tied to your Windows
+account on that computer. Replacing existing credentials requires typing `YES`.
+The second command supplies credentials only to the local helper process,
+restores the previous process environment afterward, and asks you to open X's
+authorization URL yourself. If Windows blocks script execution, review the script
+and use your normal approved script-running workflow; do not bypass security
+policy. Neither command prints the secret or sends a post.
+
+OAuth tokens are saved separately as private `tokens.json` in that same
+access-restricted directory. They are not DPAPI-encrypted because the Node server
+must use them; protect them during transfer and on Render. Do not upload the
+Windows credential XML to Render: it cannot be decrypted there. Configure the app
+credentials in Render's protected settings separately.
+
 1. In the [X Developer Console](https://console.x.com/), create a confidential
    Web App / Automated App, enable OAuth 2.0 with Read and Write, and register the
    helper's exact loopback callback. Confirm the console accepts

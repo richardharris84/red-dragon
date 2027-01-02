@@ -145,6 +145,11 @@ test('instances procedural resources without breaking picking, fog removal or re
 test('applies distinct graphics budgets and remembers High', async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    if (localStorage.getItem('red-dragon-graphics-v1') === null)
+      localStorage.setItem('red-dragon-graphics-v1', 'low');
+  });
   await page.goto('/');
   const result = await page.evaluate(async () => {
     const { Battlefield } = await import('/scene.js');
@@ -179,6 +184,7 @@ test('applies distinct graphics budgets and remembers High', async ({ page }) =>
   expect(result.low.pixels).toBeLessThanOrEqual(512 * 288);
   expect(result).toMatchObject({ disposed: true, cleared: true, actualMediumShadow: 1024 });
   await page.locator('#quality').selectOption('high');
+  expect(await page.evaluate(() => localStorage.getItem('red-dragon-graphics-v1'))).toBe('high');
   await page.reload();
   await expect(page.locator('#quality')).toHaveValue('high');
 });
