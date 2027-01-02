@@ -153,6 +153,13 @@ body:not(.touch-layout) #toast { bottom: calc(var(--battle-panel) + 16px); }
 .touch-layout .top-actions select { display: none; }
 .touch-layout #resources { gap: 8px; font-size: 11px; white-space: nowrap; }
 .touch-layout #resources small { font-size: 8px; display: block; padding: 0; }
+@media (max-width: 600px) {
+  .touch-layout.in-match { --header: calc(76px + env(safe-area-inset-top)); }
+  .touch-layout.in-match #topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr 1fr; column-gap: 8px; row-gap: 0; }
+  .touch-layout.in-match .branding { grid-column: 1; grid-row: 1; }
+  .touch-layout.in-match #resources { grid-column: 1; grid-row: 2; }
+  .touch-layout.in-match .top-actions { grid-column: 2; grid-row: 1 / 3; }
+}
 .touch-layout.in-match #chat-panel { max-height: max(44px, calc(100dvh - var(--header) - var(--touch-bar-offset) - var(--battle-panel) - env(safe-area-inset-bottom) - 76px)); }
 .touch-layout #world { top: var(--header); }
 .touch-layout.in-match #world { bottom: calc(var(--battle-panel) + env(safe-area-inset-bottom)); }
