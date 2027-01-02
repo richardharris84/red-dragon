@@ -12,7 +12,9 @@ import Database from 'better-sqlite3';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { spawnSync } from 'node:child_process';
 import { GameService, scheduleTicks } from '../server/service.js';
+import { CheckpointWriter } from '../server/checkpoint-writer.js';
 
 const apps = [], clients = [], dirs = [];
 afterEach(async () => {
@@ -73,6 +75,41 @@ async function startSolo(app, mode = 'ffa') {
   await host.wait(m => m.type === 'state' && !m.room.paused);
   return setup;
 }
+it('reports checkpoint worker startup failure and shuts it down', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'red-dragon-worker-test-')); dirs.push(dir);
+  const onFailure = vi.fn();
+  const writer = new CheckpointWriter(join(dir, 'missing', 'matches.sqlite'), onFailure);
+  await expect(writer.ready).rejects.toThrow();
+  expect(onFailure).toHaveBeenCalledOnce();
+  await expect(writer.close()).rejects.toThrow();
+});
+it('starts the checkpoint worker when the server is launched with --input-type', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'red-dragon-worker-test-')); dirs.push(dir);
+  const path = join(dir, 'matches.sqlite'), store = new MatchStore(path);
+  try {
+    const code = `import { CheckpointWriter } from './server/checkpoint-writer.js';
+      const writer = new CheckpointWriter(${JSON.stringify(path)}, error => console.error(error));
+      await writer.ready; await writer.close();`;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: process.cwd(), encoding: 'utf8', timeout: 10_000 });
+    expect(child.error).toBeUndefined();
+    expect(child.stderr).toBe('');
+    expect(child.status).toBe(0);
+  } finally { store.close(); }
+});
+it('keeps temporary SQLite checkpoints on their owning connection', async () => {
+  const app = await server({ database: '' });
+  const { session } = await startSolo(app);
+  expect(app.service.checkpointWriter).toBeUndefined();
+  for (let i = 0; i < 20; i++) app.service.tick();
+  expect(app.store.load(session.code).game.tick).toBe(20);
+});
+it('rejects invalid legacy exploration values instead of coercing them', async () => {
+  const app = await server(), { session } = await startSolo(app);
+  const saved = JSON.parse(app.store.db.prepare('SELECT data FROM rooms WHERE code = ?').get(session.code).data);
+  saved.game.explored[0][0] = 256;
+  app.store.db.prepare('UPDATE rooms SET data = ? WHERE code = ?').run(JSON.stringify(saved), session.code);
+  expect(() => app.store.load(session.code)).toThrow('Invalid saved exploration grid.');
+});
 it('sends one War Room email after creation and keeps room creation successful if delivery fails', async () => {
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
@@ -1097,6 +1134,138 @@ describe('durable authoritative sessions', () => {
     expect(runtime.fault).toMatch(/Checkpoint failed/);
     await host.wait(m => m.type === 'state' && m.room.fault);
     app.store.save = save;
+  });
+  it('does not let a pending disk checkpoint overwrite a newer lifecycle save', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const app = await server({ database: join(dir, 'matches.sqlite') });
+    const { session, runtime } = await startSolo(app);
+    app.store.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (let i = 0; i < 20; i++) app.service.tick();
+      expect(runtime.pendingCheckpoint).toBeTruthy();
+      runtime.data.game.players[0].gold = 1234;
+      expect(app.service.save(runtime)).toBe(true);
+    } finally { app.store.db.exec('COMMIT'); }
+    await vi.waitFor(() => expect(runtime.pendingCheckpoint).toBeUndefined(), { timeout: 5000 });
+    expect(runtime.fault).toBeNull();
+    expect(app.store.load(session.code).game.players[0].gold).toBe(1234);
+  });
+  it('does not resurrect a deleted and recreated room when a disk checkpoint is pending', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const app = await server({ database: join(dir, 'matches.sqlite') });
+    const { session, runtime } = await startSolo(app);
+    app.store.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (let i = 0; i < 20; i++) app.service.tick();
+      app.service.endRoom(runtime, 'Test room ended.');
+      app.store.save({ ...runtime.data, roomName: 'Replacement' });
+    } finally { app.store.db.exec('COMMIT'); }
+    await app.close(); apps.splice(apps.indexOf(app), 1);
+    const reopened = new MatchStore(join(dir, 'matches.sqlite'));
+    try { expect(reopened.load(session.code).roomName).toBe('Replacement'); }
+    finally { reopened.close(); }
+  });
+  it('halts visibly when an asynchronous disk checkpoint fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const app = await server({ database: join(dir, 'matches.sqlite') });
+    const { host, session, runtime } = await startSolo(app);
+    app.store.db.exec(`CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON rooms
+      WHEN json_extract(NEW.data, '$.game.tick') >= 20
+      BEGIN SELECT RAISE(FAIL, 'test checkpoint failure'); END`);
+    for (let i = 0; i < 20; i++) app.service.tick();
+    await vi.waitFor(() => expect(runtime.fault).toMatch(/Checkpoint failed/), { timeout: 5000 });
+    await host.wait(message => message.type === 'state' && message.room.fault);
+    expect(app.store.load(session.code).game.tick).toBe(0);
+    app.service.tick();
+    expect(runtime.data.game.tick).toBe(20);
+  });
+  it('halts when a disk checkpoint is still pending at the next checkpoint', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const app = await server({ database: join(dir, 'matches.sqlite') });
+    const { runtime } = await startSolo(app);
+    app.service.checkpointWriter.write = () => {};
+    for (let i = 0; i < 45; i++) app.service.tick();
+    expect(runtime.data.game.tick).toBe(40);
+    expect(runtime.fault).toMatch(/Checkpoint failed/);
+  });
+  it('commits completion metrics atomically after a pending disk checkpoint', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const matchMetrics = new MatchMetrics({
+      url: 'https://metrics.example.test/ingest', token: 'test-token-012345678901234567890123456789',
+      fetcher: async () => ({ status: 204 }),
+    });
+    const app = await server({ database: join(dir, 'matches.sqlite'), matchMetrics });
+    const { session, runtime } = await startSolo(app);
+    for (let i = 0; i < 20; i++) app.service.tick();
+    expect(runtime.pendingCheckpoint).toBeTruthy();
+    runtime.data.game.winner = 0;
+    app.service.tick();
+    expect(runtime.data.status).toBe('running');
+    expect(app.service.activeMatches()).toBe(1);
+    await vi.waitFor(() => expect(runtime.data.status).toBe('finished'), { timeout: 5000 });
+    expect(app.store.load(session.code).status).toBe('finished');
+    const payload = JSON.parse(app.store.db.prepare('SELECT payload FROM match_metrics_outbox WHERE sealed = 0').get().payload);
+    expect(payload.completions).toBe(1);
+  });
+  it('rolls back the final checkpoint when its completion metric cannot be saved', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const matchMetrics = new MatchMetrics({
+      url: 'https://metrics.example.test/ingest', token: 'test-token-012345678901234567890123456789',
+      fetcher: async () => ({ status: 204 }),
+    });
+    const app = await server({ database: join(dir, 'matches.sqlite'), matchMetrics });
+    const { host, session, runtime } = await startSolo(app);
+    app.store.db.exec(`CREATE TRIGGER fail_completion BEFORE UPDATE ON match_metrics_outbox
+      WHEN json_extract(NEW.payload, '$.completions') > 0
+      BEGIN SELECT RAISE(FAIL, 'test completion metric failure'); END`);
+    host.messages.length = 0;
+    runtime.data.game.winner = 0;
+    app.service.tick();
+    await vi.waitFor(() => expect(runtime.fault).toMatch(/Checkpoint failed/), { timeout: 5000 });
+    const state = await host.wait(message => message.type === 'state' && message.room.fault);
+    expect(state.state.winner).toBeNull();
+    expect(runtime.data.status).toBe('running');
+    expect(app.store.load(session.code).status).toBe('running');
+    const payload = JSON.parse(app.store.db.prepare('SELECT payload FROM match_metrics_outbox WHERE sealed = 0').get().payload);
+    expect(payload.completions).toBe(0);
+  });
+  it('halts active matches if the checkpoint worker exits unexpectedly', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const path = join(dir, 'matches.sqlite');
+    const app = await server({ database: path });
+    const { session, runtime } = await startSolo(app);
+    await app.service.checkpointWriter.worker.terminate();
+    await vi.waitFor(() => expect(runtime.fault).toMatch(/Checkpoint failed/), { timeout: 5000 });
+    await expect(app.close()).rejects.toThrow(/Checkpoint worker exited/);
+    apps.splice(apps.indexOf(app), 1);
+    const reopened = new MatchStore(path);
+    try { expect(reopened.load(session.code).status).toBe('running'); }
+    finally { reopened.close(); }
+  });
+  it('shuts down the checkpoint worker even if room cleanup fails', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const app = await server({ database: join(dir, 'matches.sqlite') });
+    await startSolo(app);
+    const writer = app.service.checkpointWriter;
+    app.store.delete = () => { throw new Error('test cleanup failure'); };
+    await expect(app.close()).rejects.toThrow('test cleanup failure');
+    apps.splice(apps.indexOf(app), 1);
+    expect(writer.exitCode).toBe(0);
+  });
+  it('halts a finishing match when its final checkpoint does not respond', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'red-dragon-checkpoint-test-')); dirs.push(dir);
+    const app = await server({ database: join(dir, 'matches.sqlite') });
+    const { runtime } = await startSolo(app);
+    app.service.checkpointWriter.write = () => {};
+    vi.useFakeTimers();
+    try {
+      runtime.data.game.winner = 0;
+      app.service.tick();
+      expect(runtime.finishing).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(runtime.fault).toMatch(/Checkpoint failed/);
+      expect(runtime.data.status).toBe('running');
+    } finally { vi.useRealTimers(); }
   });
   it('records consented room and match lifecycle events without saving the game credential', async () => {
     const store = new MatchStore(':memory:');

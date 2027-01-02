@@ -73,6 +73,8 @@ describe('authoritative RTS', () => {
       expect(game.players[0].gold).toBe(450);
     }
     game = JSON.parse(JSON.stringify(game));
+    expect(Array.isArray(game.explored[0])).toBe(true);
+    expect(game.explored[0]).toHaveLength(game.map.width * game.map.height / 4);
     strike(game, game.entities.find(entity => entity.id === guards.at(-1).id), { owner: 1, team: 1, type: 'unit' });
     expect(game.players.map(player => player.gold)).toEqual([450, 650]);
     expect(game.items).toEqual([]);

@@ -51,8 +51,15 @@ export async function startServer(options = {}) {
   if (!warRoomNotifier && process.env.NODE_ENV === 'production')
     console.warn('War Room email notifications are disabled; configure WAR_ROOM_EMAIL_APP_PASSWORD.');
   let service;
-  try { service = new GameService(store, { ...options, matchMetrics, privateDelivery, warRoomNotifier, verifyAdmission }); }
+  try {
+    service = new GameService(store, { ...options, matchMetrics, privateDelivery, warRoomNotifier, verifyAdmission });
+    await service.checkpointWriter?.ready;
+  }
   catch (error) {
+    if (service) {
+      try { await service.close(); }
+      catch (closeError) { console.error(`Checkpoint worker shutdown failed: ${closeError.message}`); }
+    }
     if (ownsPrivateDelivery) privateDelivery.close();
     if (ownsWarRoomNotifier) await warRoomNotifier.close();
     await matchMetrics.close(); store.close(); throw error;
@@ -87,7 +94,9 @@ export async function startServer(options = {}) {
       http.listen(port, host, resolveListen);
     });
   } catch (error) {
-    service.close(); if (ownsPrivateDelivery) privateDelivery.close();
+    try { await service.close(); }
+    catch (closeError) { console.error(`Service shutdown failed: ${closeError.message}`); }
+    if (ownsPrivateDelivery) privateDelivery.close();
     if (ownsWarRoomNotifier) await warRoomNotifier.close();
     await matchMetrics.close(); store.close();
     throw error;
@@ -95,13 +104,15 @@ export async function startServer(options = {}) {
   return {
     http, store, service, port: http.address().port,
     close: async () => {
-      service.close();
-      if (ownsPrivateDelivery) privateDelivery.close();
-      if (ownsWarRoomNotifier) await warRoomNotifier.close();
-      await new Promise(resolveClose => wss.close(resolveClose));
-      await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
-      await matchMetrics.close();
-      store.close();
+      try { await service.close(); }
+      finally {
+        if (ownsPrivateDelivery) privateDelivery.close();
+        if (ownsWarRoomNotifier) await warRoomNotifier.close();
+        await new Promise(resolveClose => wss.close(resolveClose));
+        await new Promise((resolveClose, reject) => http.close(error => error ? reject(error) : resolveClose()));
+        await matchMetrics.close();
+        store.close();
+      }
     },
   };
 }

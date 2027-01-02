@@ -6,6 +6,8 @@ import { VERSION, STEP, MAX_HUMANS, HUMAN_LOBBY_SLOTS } from '../shared/content.
 import { messageSchema } from '../shared/protocol.js';
 import { createGame, stepGame, snapshot, applyCommand } from './simulation.js';
 import { RetiredMatchError } from './store.js';
+import { MatchMetrics } from './match-metrics.js';
+import { CheckpointWriter } from './checkpoint-writer.js';
 import { VerificationError } from './turnstile.js';
 import { diffSnapshot } from '../shared/state-delta.js';
 
@@ -43,6 +45,16 @@ export class GameService {
     if (!Number.isInteger(activeMatchLimit) || activeMatchLimit < 1) throw new RangeError('Active match limit must be a positive integer.');
     this.store = store;
     this.matchMetrics = matchMetrics;
+    if (!store.db.memory && (!matchMetrics || matchMetrics instanceof MatchMetrics)) {
+      this.checkpointWriter = new CheckpointWriter(store.path, error => {
+        console.error('Checkpoint worker failure:', error.message);
+        for (const runtime of this.rooms.values()) {
+          if (runtime.data.status === 'running' && !runtime.fault) this.checkpointFailure(runtime, error);
+        }
+      });
+    } else if (!store.db.memory) {
+      console.warn('Custom match metrics require synchronous checkpoints.');
+    }
     this.privateDelivery = privateDelivery;
     this.warRoomNotifier = warRoomNotifier;
     this.verifyAdmission = verifyAdmission;
@@ -372,7 +384,7 @@ export class GameService {
       slot.controller === 'human' && !room.game.players[i].eliminated &&
       !this.sockets(room.code).some(([, session]) => session.slot === i && session.synced)).map(({ i }) => i);
   }
-  paused(runtime) { return Boolean(runtime.fault); }
+  paused(runtime) { return Boolean(runtime.fault || runtime.finishing); }
   recordMetrics(metrics) {
     if (this.matchMetrics?.recordMany) this.matchMetrics.recordMany(metrics);
     else for (const [key, value] of metrics) {
@@ -382,23 +394,99 @@ export class GameService {
   }
   save(runtime, metrics = []) {
     try {
-      this.store.transaction(() => {
-        this.store.save(runtime.data);
+      const revision = this.store.transaction(() => {
+        const savedRevision = this.store.save(runtime.data);
         this.recordMetrics(metrics);
+        return savedRevision;
       });
+      runtime.checkpointRevision = revision;
       return true;
     }
     catch (error) {
-      runtime.fault = 'Checkpoint failed; the match is halted. Contact the operator before restarting.';
-      console.error(`Checkpoint failure for room ${runtime.data.code}:`, error.message);
+      this.checkpointFailure(runtime, error, false);
       return false;
     }
+  }
+  checkpointFailure(runtime, error, announce = true) {
+    runtime.fault = 'Checkpoint failed; the match is halted. Contact the operator before restarting.';
+    console.error(`Checkpoint failure for room ${runtime.data.code}:`, error.message);
+    if (announce && this.rooms.get(runtime.data.code) === runtime) this.announce(runtime);
+  }
+  checkpoint(runtime, finishing = false) {
+    if (runtime.pendingCheckpoint) {
+      this.checkpointFailure(runtime, new Error('The previous checkpoint did not finish before the next checkpoint.'));
+      return;
+    }
+    const revision = runtime.checkpointRevision;
+    const pending = { revision, finishing };
+    runtime.pendingCheckpoint = pending;
+    const metrics = finishing ? runtime.finishing.metrics : [];
+    try {
+      if (!revision) throw new Error('The match has no durable checkpoint revision.');
+      const eventDay = metrics.length && this.matchMetrics?.enabled
+        ? this.matchMetrics.now().toISOString().slice(0, 10) : null;
+      const explored = runtime.data.game.explored.map(grid => {
+        if (grid instanceof Uint8Array) return grid;
+        if (!Array.isArray(grid)) throw new Error('Invalid saved exploration grid.');
+        for (let i = 0; i < grid.length; i++) {
+          if (grid[i] !== 0 && grid[i] !== 1) throw new Error('Invalid saved exploration value.');
+        }
+        return Uint8Array.from(grid);
+      });
+      const room = {
+        ...runtime.data,
+        ...(finishing ? { status: 'finished' } : {}),
+        game: { ...runtime.data.game, explored },
+      };
+      this.checkpointWriter.write(room, revision, metrics, eventDay, (error, written) => {
+        if (runtime.pendingCheckpoint !== pending) return;
+        delete runtime.pendingCheckpoint;
+        if (this.shuttingDown || this.rooms.get(runtime.data.code) !== runtime) return;
+        if (error) { this.checkpointFailure(runtime, error); return; }
+        if (runtime.fault) return;
+        if (!written && runtime.checkpointRevision === revision) {
+          this.checkpointFailure(runtime, new Error('The saved match was unexpectedly changed or removed.'));
+          return;
+        }
+        if (finishing) {
+          if (!written) { this.checkpointFailure(runtime, new Error('The final checkpoint was superseded.')); return; }
+          runtime.data.status = 'finished';
+          clearTimeout(runtime.finishing.timer);
+          delete runtime.finishing;
+          this.completeMatch(runtime);
+          this.announce(runtime);
+          this.drainQueue();
+        } else if (runtime.finishing) this.checkpoint(runtime, true);
+      });
+    } catch (error) {
+      delete runtime.pendingCheckpoint;
+      this.checkpointFailure(runtime, error);
+    }
+  }
+  completeMatch(runtime) {
+    const room = runtime.data;
+    if (runtime.startedAt === undefined) return;
+    if (runtime.privateMatchId) {
+      for (const [, session] of this.sockets(room.code)) {
+        const player = room.game.players[session.slot];
+        this.privateEvent(session, 'match_ended', room, {
+          match_id: runtime.privateMatchId,
+          outcome: room.game.winner === -1 ? 'draw' : room.game.winner === player.team ? 'victory' : 'defeat',
+          duration_ms: Math.max(0, Date.now() - runtime.privateStartedAt),
+          units_completed: player.milestones?.train || 0,
+          buildings_completed: player.milestones?.build || 0,
+        });
+      }
+      delete runtime.privateMatchId;
+      delete runtime.privateStartedAt;
+    }
+    delete runtime.startedAt;
   }
   announce(runtime, targets = this.sockets(runtime.data.code)) {
     const room = runtime.data;
     this.reconcileCountdown(runtime);
     const members = this.sockets(room.code), connected = new Set(members.map(([, session]) => session.slot));
-    const missing = this.missing(runtime), paused = Boolean(runtime.fault);
+    const missing = this.missing(runtime), paused = this.paused(runtime);
     for (const [socket, session] of targets) {
       if (socket.bufferedAmount > 1024 * 1024) {
         socket.close(1013, 'Client is too slow. Reconnect to restore the match.');
@@ -416,6 +504,7 @@ export class GameService {
       };
         if (room.game) {
           const full = snapshot(room.game, session.slot, session.fogRle);
+          if (runtime.finishing) full.winner = null;
           let state = full, delta = false;
           if (session.synced && session.stateDelta && session.stateBaseline) {
             state = diffSnapshot(session.stateBaseline, full);
@@ -496,6 +585,9 @@ export class GameService {
         for (const [peer, peerSession] of this.sockets(room.code))
           if (recipients.includes(room.slots[peerSession.slot])) send(peer, { type: 'chat', entry });
         return;
+      }
+      if (runtime.finishing && !(session.slot === room.creator && ['exit', 'abandon'].includes(message.type))) {
+        refuse(socket, 'The match is finishing its final checkpoint. Please try again.'); return;
       }
       if (message.type === 'cancelQueue') {
         if (session.slot !== room.creator) { refuse(socket, 'Only the room creator can cancel a queued start.'); return; }
@@ -687,6 +779,7 @@ export class GameService {
       }
     }
     const room = runtime.data;
+    if (runtime.finishing) { refuse(socket, 'The match is finishing its final checkpoint. Please try again.'); return; }
     if (!session.races && room.slots.some(slot => slot.controller === 'human' && slot.race === 'elf')) {
       refuse(socket, 'Update your game before joining a room with Elves.'); return;
     }
@@ -735,7 +828,7 @@ export class GameService {
       return;
     }
     if (!runtime.data.game && !this.sockets(session.code).length) runtime.data.emptySince = Date.now();
-    if (!runtime.fault) this.save(runtime);
+    if (!runtime.fault && !runtime.finishing) this.save(runtime);
     this.announce(runtime);
     if (!this.sockets(session.code).length && !runtime.fault && !runtime.chatHistories.size) this.rooms.delete(session.code);
   }
@@ -752,27 +845,22 @@ export class GameService {
         if (measuredGame) multipleGames = true;
         else measuredGame = room.game;
         if (stepStarted !== null) this.recordStepMetric(performance.now() - stepStarted);
-        if (room.game.winner !== null) { room.status = 'finished'; finished = true; }
+        const completed = room.game.winner !== null;
         const checkpoint = room.multi ? room.game.tick % 20 === 1 : room.game.tick % 20 === 0;
-        const completionMetrics = room.status === 'finished' && runtime.startedAt !== undefined
+        const completionMetrics = completed && runtime.startedAt !== undefined
           ? [['completions'], ['matchDurationMs', Math.max(0, Math.floor(performance.now() - runtime.startedAt))]] : [];
-        if (checkpoint || room.status === 'finished') this.save(runtime, completionMetrics);
-        if (room.status === 'finished' && !runtime.fault && runtime.startedAt !== undefined) {
-          if (runtime.privateMatchId) {
-            for (const [, session] of this.sockets(room.code)) {
-              const player = room.game.players[session.slot];
-              this.privateEvent(session, 'match_ended', room, {
-                match_id: runtime.privateMatchId,
-                outcome: room.game.winner === -1 ? 'draw' : room.game.winner === player.team ? 'victory' : 'defeat',
-                duration_ms: Math.max(0, Date.now() - runtime.privateStartedAt),
-                units_completed: player.milestones?.train || 0,
-                buildings_completed: player.milestones?.build || 0,
-              });
-            }
-            delete runtime.privateMatchId;
-            delete runtime.privateStartedAt;
-          }
-          delete runtime.startedAt;
+        if (this.checkpointWriter) {
+          if (completed) {
+            runtime.finishing = { metrics: completionMetrics };
+            runtime.finishing.timer = setTimeout(() => {
+              if (!runtime.fault) this.checkpointFailure(runtime, new Error('The final checkpoint did not finish in time.'));
+            }, 20 * STEP * 1000);
+            if (!runtime.pendingCheckpoint) this.checkpoint(runtime, true);
+          } else if (checkpoint) this.checkpoint(runtime);
+        } else {
+          if (completed) { room.status = 'finished'; finished = true; }
+          if (checkpoint || completed) this.save(runtime, completionMetrics);
+          if (completed && !runtime.fault) this.completeMatch(runtime);
         }
         if (runtime.fault || room.status === 'finished') this.announce(runtime);
         else if (room.multi) {
@@ -797,10 +885,24 @@ export class GameService {
     this.stopTickTimer?.(); clearInterval(this.heartbeat); clearInterval(this.expiryTimer);
     for (const runtime of this.rooms.values()) {
       this.resetCountdown(runtime);
-      if (runtime.data.game && !runtime.fault) this.endRoom(runtime, 'Server stopped; the match has ended.');
-      else if (!runtime.fault) this.save(runtime);
+      clearTimeout(runtime.finishing?.timer);
     }
+    let cleanupError;
+    try {
+      for (const runtime of this.rooms.values()) {
+        if (runtime.data.game && !runtime.fault) this.endRoom(runtime, 'Server stopped; the match has ended.');
+        else if (!runtime.fault) this.save(runtime);
+      }
+    } catch (error) { cleanupError = error; }
     for (const socket of this.sessions.keys()) socket.terminate();
     this.sessions.clear(); this.rooms.clear();
+    const workerClose = this.checkpointWriter?.close();
+    if (workerClose) return workerClose.then(() => {
+      if (cleanupError) throw cleanupError;
+    }, error => {
+      if (cleanupError) throw new AggregateError([cleanupError, error], 'Room cleanup and checkpoint worker shutdown failed.');
+      throw error;
+    });
+    if (cleanupError) throw cleanupError;
   }
 }
