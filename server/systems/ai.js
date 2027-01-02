@@ -104,7 +104,8 @@ function commandArmy(s, player, state, army, seen) {
     .sort((a, b) => distance(a, base) - distance(b, base));
   const defense = threats.find(e => distance(e, base) < 22);
   const raidAllowed = player.difficulty !== 'easy' || s.tick >= 6000;
-  let goal = defense || (raidAllowed && army.length >= 7 ? threats[0] : null);
+  const shrine = s.shrine?.active ? s.shrine : null;
+  let goal = defense || (shrine && army.length >= 3 ? shrine : null) || (raidAllowed && army.length >= 7 ? threats[0] : null);
   if (!goal && raidAllowed && army.length >= 7) {
     const starts = (s.starts || STARTS).filter((_, i) => s.players[i].team !== player.team && !s.players[i].eliminated);
     goal = starts[state.scout % Math.max(1, starts.length)];

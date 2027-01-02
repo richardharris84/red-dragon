@@ -8,7 +8,7 @@ export const ownerEntities = (s, player) => s.entities.filter(e => e.owner === p
 export const owned = (s, player, id) => s.entities.find(e => e.id === id && e.owner === player && alive(e));
 export const gridWidth = s => s.map ? s.map.width / CELL : GRID;
 export const gridHeight = s => s.map ? s.map.height / CELL : GRID;
-export const worldLand = (s, x, z) => s.map ? mapLand(s.map, x, z) : land(x, z);
+export const worldLand = (s, x, z) => s.map ? mapLand(s.map, x, z, s.tick) : land(x, z);
 export const worldCell = (s, x, z) => s.map ?
   Math.max(0, Math.min(gridHeight(s) - 1, Math.floor(z / CELL))) * gridWidth(s) +
     Math.max(0, Math.min(gridWidth(s) - 1, Math.floor(x / CELL))) : cellIndex(x, z);

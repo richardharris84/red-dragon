@@ -1,6 +1,7 @@
 // Fog of war, remembered buildings and the per-player view of the game.
 import { CELL, BUILDINGS, UNITS } from '../../shared/content.js';
 import { packFog } from '../../shared/fog.js';
+import { causewayPhase } from '../../shared/islands.js';
 import { alive, gridHeight, gridWidth, stats, supply, worldCell } from './world.js';
 
 const publicMaps = new WeakMap();
@@ -118,6 +119,8 @@ export function snapshot(s, player, compactFog = false) {
   return {
     tick: s.tick, winner: s.winner, you: player,
     ...(s.map ? { map: publicMap(s.map), traders: s.traders } : {}),
+    ...(s.shrine ? { shrine: { ...s.shrine } } : {}),
+    ...(s.map ? { causeway: causewayPhase(s.tick) } : {}),
     players: s.players.map(p => ({
       id: p.id, name: p.name, team: p.team, controller: p.controller, hero: p.hero, race: p.race || 'human', eliminated: p.eliminated,
       ...(p.id === player ? { gold: p.gold, lumber: p.lumber, upgrade: p.upgrade, supply: supply(s, p.id), milestones: p.milestones || {}, walkthroughVersion: 1, heroDead: p.heroDead ? { level: p.heroDead.level } : null } : {}),

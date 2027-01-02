@@ -125,6 +125,8 @@ Hero combos: Tidekeeper Undertow Drenches enemies for 4 seconds, so Cinderweaver
 
 Red-dragon bosses award **gold and lumber only**; they cannot be recruited. Neutral camps are dangerous, including to unfinished construction.
 
+On connected-island maps, causeways open for 45 seconds and close for 30 seconds, with a 10-second closing warning. The central Red Dragon shrine activates for 60 seconds every 3 minutes; the team holding the marked ring at the end receives 300 gold and 120 lumber.
+
 ## Ask Josh the Dragon
 
 Before creating or joining a match, choose **Ask Josh the Dragon** on the intro screen. Ask a short question (up to 240 characters). Josh gives simple, playful game advice shown beside an AI-generated dragon portrait, including a word from your question. The advice is rule-based, not an AI service, and does not create a room. Answers do not repeat within the same tab until the distinct advice has been exhausted; this history survives refresh and is cleared on match exit or tab close. The server still generates and archives the classic `cowsay` output.

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CELL } from '../shared/content.js';
-import { createIslandLayout, islandLand, mapLand, MAX_WORLD_SIZE } from '../shared/islands.js';
+import { createIslandLayout, islandLand, mapLand, MAX_WORLD_SIZE, causewayPhase, shrinePhase } from '../shared/islands.js';
 import { blockedCells, findPath, spatialIndex } from '../server/navigation.js';
 
 describe('spatial queries', () => {
@@ -23,6 +23,21 @@ describe('spatial queries', () => {
 });
 
 describe('island layouts', () => {
+  it('times causeways and shrine events with opening warnings', () => {
+    expect(causewayPhase(0)).toMatchObject({ open: true, closing: false });
+    expect(causewayPhase(800)).toMatchObject({ open: true, closing: true });
+    expect(causewayPhase(900)).toMatchObject({ open: false, closing: false });
+    expect(causewayPhase(1499)).toMatchObject({ open: false, closing: false });
+    expect(causewayPhase(1500)).toMatchObject({ open: true, closing: false });
+    expect(shrinePhase(0).active).toBe(true);
+    expect(shrinePhase(1199).active).toBe(true);
+    expect(shrinePhase(1200).active).toBe(false);
+    expect(shrinePhase(3600).active).toBe(true);
+    const map = createIslandLayout(2, 1), bridge = map.bridges[0], a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
+    const middle = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    expect(mapLand(map, middle.x, middle.z, 0)).toBe(true);
+    expect(mapLand(map, middle.x, middle.z, 900)).toBe(false);
+  });
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('connects %i human islands with balanced land sites', count => {
     const map = createIslandLayout(count, 12345);
     expect(map.width).toBeLessThanOrEqual(MAX_WORLD_SIZE);

@@ -172,6 +172,30 @@ describe('authoritative RTS', () => {
     expect(placementPreview('tower', { x: 0, z: 0 }, view)).toBe('invalid');
     expect(() => stepGame(s)).not.toThrow();
   });
+  it('holds the Red Dragon shrine, rewards the controlling team, and dispatches AI armies', () => {
+    const participants = [
+      { name: 'Human', controller: 'human', hero: 'warden', team: 0, island: 0 },
+      { name: 'AI', controller: 'ai', hero: 'warden', team: 1, island: 0, difficulty: 'normal' },
+    ];
+    const s = createGame(participants, 42, { multiIsland: true });
+    expect(s.shrine.active).toBe(false);
+    s.tick = 0;
+    stepGame(s);
+    expect(s.shrine.active).toBe(true);
+    const human = own(s, 'hero', 0), ai = own(s, 'hero', 1);
+    human.x = s.shrine.x; human.z = s.shrine.z;
+    ai.x = s.shrine.x + 15; ai.z = s.shrine.z;
+    s.ai[1].next = 0;
+    for (let i = 0; i < 3; i++) spawnUnit(s, 1, 'guard', { x: ai.x + i * 0.1, z: ai.z });
+    stepGame(s);
+    expect(s.shrine.controllerTeam).toBe(0);
+    expect(s.entities.some(entity => entity.owner === 1 && entity.type === 'unit' && entity.order?.action === 'attackMove')).toBe(true);
+    s.tick = 1199;
+    const gold = s.players[0].gold, lumber = s.players[0].lumber;
+    stepGame(s);
+    expect(s.players[0].gold).toBe(gold + 300);
+    expect(s.players[0].lumber).toBe(lumber + 120);
+  });
   it('moves a ground unit across two bridges in the four-island grid', () => {
     const participants = Array.from({ length: 4 }, (_, i) => ({
       name: `Player ${i}`, controller: 'human', hero: 'warden', team: i, island: i,
