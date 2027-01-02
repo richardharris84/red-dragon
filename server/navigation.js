@@ -1,5 +1,5 @@
 import { CELL, GRID, land } from '../shared/content.js';
-import { islandLand, mapLand } from '../shared/islands.js';
+import { causewayPhase, islandLand, mapLand } from '../shared/islands.js';
 
 // Match terrain is immutable; dynamic obstacles are tracked separately.
 const terrainByMap = new WeakMap();
@@ -34,7 +34,7 @@ export function blockedCells(state, ignore = 0) {
   return blocked;
 }
 
-export function findPath(start, end, blocked, stop = 0, map = null, useBridges = true) {
+export function findPath(start, end, blocked, stop = 0, map = null, useBridges = true, tick = null) {
   if (map && map.kind !== 'fantasy' && useBridges) {
     const first = map.islands.find(island => islandLand(island, start.x, start.z));
     const last = map.islands.find(island => islandLand(island, end.x, end.z));
@@ -43,6 +43,7 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
       for (let i = 0; i < queue.length && !previousIsland.has(last.id); i++) {
         const id = queue[i];
         for (const bridge of map.bridges) {
+          if (tick !== null && !causewayPhase(tick).open) continue;
           const next = bridge.from === id ? bridge.to : bridge.to === id ? bridge.from : null;
           if (next === null || previousIsland.has(next)) continue;
           previousIsland.set(next, { id, bridge }); queue.push(next);
@@ -65,7 +66,7 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
         for (let i = 0; i < waypoints.length; i++) {
           const goal = waypoints[i], distance = i === waypoints.length - 1 ? stop : 1.5;
           if (Math.hypot(current.x - goal.x, current.z - goal.z) <= distance) continue;
-          const segment = findPath(current, goal, blocked, distance, map, false);
+          const segment = findPath(current, goal, blocked, distance, map, false, tick);
           const reached = segment.at(-1);
           if (!reached || Math.hypot(reached.x - goal.x, reached.z - goal.z) > distance) { complete = false; break; }
           route.push(...segment); current = reached;
@@ -75,9 +76,9 @@ export function findPath(start, end, blocked, stop = 0, map = null, useBridges =
     }
   }
   const width = map ? map.width / CELL : GRID, height = map ? map.height / CELL : GRID;
-  const walkable = (x, z) => map ? mapLand(map, x, z) : land(x, z);
-  let terrain = map ? terrainByMap.get(map) : null;
-  if (map && !terrain) {
+  const walkable = (x, z) => map ? mapLand(map, x, z, tick) : land(x, z);
+  let terrain = tick === null && map ? terrainByMap.get(map) : null;
+  if (map && tick === null && !terrain) {
     terrain = new Uint8Array(width * height);
     terrainByMap.set(map, terrain);
   }

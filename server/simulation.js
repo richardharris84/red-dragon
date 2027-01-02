@@ -7,11 +7,39 @@ import { construct, gather, produce } from './systems/economy.js';
 import { separateUnits, walk } from './systems/movement.js';
 import { updateVision, visionGrid } from './systems/vision.js';
 import { alive, indexEntities, milestone, resetOrder, stats } from './systems/world.js';
+import { shrinePhase, SHRINE_ACTIVE_TICKS, SHRINE_REWARD } from '../shared/islands.js';
 
 export { createGame } from './match-setup.js';
 export { applyCommand, placement } from './systems/commands.js';
 export { snapshot, updateVision } from './systems/vision.js';
 export { spawnBuilding, spawnUnit, stats, supply } from './systems/world.js';
+
+function updateShrine(s) {
+  if (!s.shrine) return;
+  const phase = shrinePhase(s.tick);
+  if (phase.elapsed === 0) s.shrine.controllerTeam = null;
+  s.shrine.active = phase.active;
+  if (!phase.active) {
+    if (phase.elapsed === SHRINE_ACTIVE_TICKS && s.shrine.controllerTeam !== null) {
+      for (const player of s.players) if (!player.eliminated && player.team === s.shrine.controllerTeam) {
+        player.gold += SHRINE_REWARD.gold;
+        player.lumber += SHRINE_REWARD.lumber;
+      }
+    }
+    return;
+  }
+  const counts = new Map();
+  for (const entity of s.entities) {
+    if (entity.type !== 'unit' || entity.team < 0 || !alive(entity) || distance(entity, s.shrine) > s.shrine.radius) continue;
+    counts.set(entity.team, (counts.get(entity.team) || 0) + 1);
+  }
+  let controllerTeam = null, highest = 0, tied = false;
+  for (const [team, count] of counts) {
+    if (count > highest) { controllerTeam = team; highest = count; tied = false; }
+    else if (count === highest) tied = true;
+  }
+  s.shrine.controllerTeam = tied ? null : controllerTeam;
+}
 
 // Hero mana and cooldowns, menders, and wildlife returning home. Returns false if that used up the unit's turn.
 function upkeep(s, e, { nearby, candidates, blocked }) {
@@ -79,6 +107,7 @@ function removeDefeated(s) {
 export function stepGame(s) {
   if (s.winner !== null) return;
   s.tick++;
+  updateShrine(s);
   for (const player of s.players) if (player.controller === 'ai') aiTurn(s, player);
   const blocked = blockedCells(s), nearby = spatialIndex(s.entities.filter(alive)), candidates = [];
   const teamGrids = new Map(), grids = new Map();

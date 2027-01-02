@@ -8,7 +8,7 @@ export function walk(s, e, goal, stop, blocked) {
   e.pathAge -= STEP;
   const key = `${Math.floor(goal.x / CELL)},${Math.floor(goal.z / CELL)}`;
   if (e.pathAge <= 0 || e.pathGoal !== key) {
-    e.path = findPath(e, goal, blocked, stop, s.map);
+    e.path = findPath(e, goal, blocked, stop, s.map, true, s.tick);
     e.pathAge = 1 + (e.id % 5) * 0.07; e.pathGoal = key;
   }
   const next = e.path[0];

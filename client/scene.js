@@ -714,6 +714,19 @@ export class Battlefield {
     this.interpolation.push(view);
     const first = !this.view;
     if (first && view.map) this.replaceTerrain(view.map, view.traders);
+    if (view.map?.shrine && !this.shrineRing) {
+      this.shrineRing = new THREE.Mesh(
+        new THREE.RingGeometry(view.map.shrine.radius - 0.35, view.map.shrine.radius, 48),
+        new THREE.MeshBasicMaterial({ color: '#f05b53', side: THREE.DoubleSide, transparent: true, opacity: 0.75, depthWrite: false }),
+      );
+      this.shrineRing.rotation.x = -Math.PI / 2;
+      this.shrineRing.position.set(view.map.shrine.x, 0.38, view.map.shrine.z);
+      this.effectRoot.add(this.shrineRing);
+    }
+    if (this.shrineRing) {
+      this.shrineRing.visible = Boolean(view.shrine?.active);
+      this.shrineRing.material.color.set(view.shrine?.controllerTeam === 0 ? '#74ead7' : view.shrine?.controllerTeam === 1 ? '#ff795d' : '#f05b53');
+    }
     if (view.map?.kind === 'fantasy' && !this.artLoading) {
       this.artLoading = this.useHostedArt().catch(error => {
         console.error('Heartlands artwork could not load:', error);

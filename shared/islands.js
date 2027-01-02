@@ -3,6 +3,24 @@ export const MAX_WORLD_SIZE = 512;
 const SPACING = 160;
 const MARGIN = 72;
 const BRIDGE_WIDTH = 8;
+export const CAUSEWAY_OPEN_TICKS = 900;
+export const CAUSEWAY_CLOSED_TICKS = 600;
+export const CAUSEWAY_WARNING_TICKS = 200;
+export const SHRINE_ACTIVE_TICKS = 1200;
+export const SHRINE_PERIOD_TICKS = 3600;
+export const SHRINE_REWARD = { gold: 300, lumber: 120 };
+
+export function causewayPhase(tick) {
+  const elapsed = Math.max(0, tick) % (CAUSEWAY_OPEN_TICKS + CAUSEWAY_CLOSED_TICKS);
+  return { open: elapsed < CAUSEWAY_OPEN_TICKS,
+    closing: elapsed >= CAUSEWAY_OPEN_TICKS - CAUSEWAY_WARNING_TICKS && elapsed < CAUSEWAY_OPEN_TICKS,
+    elapsed };
+}
+
+export function shrinePhase(tick) {
+  const elapsed = Math.max(0, tick) % SHRINE_PERIOD_TICKS;
+  return { active: elapsed < SHRINE_ACTIVE_TICKS, elapsed };
+}
 
 function shuffle(values, state) {
   for (let i = values.length - 1; i > 0; i--) {
@@ -63,10 +81,14 @@ export function createIslandLayout(humanCount, seed) {
     const center = islands.find(island => island.empty);
     if (center) for (const island of occupied) connect(center, island);
   }
+  const shrine = islands.find(island => island.empty) || {
+    x: Math.round(islands.reduce((sum, island) => sum + island.x, 0) / islands.length),
+    z: Math.round(islands.reduce((sum, island) => sum + island.z, 0) / islands.length),
+  };
   return {
     width: Math.ceil((Math.max(...islands.map(island => island.x)) + MARGIN) / 2) * 2,
     height: Math.ceil((Math.max(...islands.map(island => island.z)) + MARGIN) / 2) * 2,
-    islands, bridges,
+    islands, bridges, shrine: { x: shrine.x, z: shrine.z, radius: 10 },
   };
 }
 
@@ -77,11 +99,12 @@ export function islandLand(island, x, z) {
   return Math.hypot(dx, dz) < 43 + 2 * Math.sin(angle * 5);
 }
 
-export function mapLand(map, x, z) {
+export function mapLand(map, x, z, tick = null) {
   if (x < 0 || z < 0 || x >= map.width || z >= map.height) return false;
   if (map.kind === 'fantasy') return x >= 4 && z >= 4 && x < map.width - 4 && z < map.height - 4;
   if (map.islands.some(island => islandLand(island, x, z))) return true;
-  return map.bridges.some(bridge => {
+  return map.bridges.some((bridge, index) => {
+    if (tick !== null && !causewayPhase(tick + index * 0).open) return false;
     const a = map.islands[bridge.from - 1], b = map.islands[bridge.to - 1];
     const dx = b.x - a.x, dz = b.z - a.z;
     const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));

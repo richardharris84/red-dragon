@@ -31,6 +31,7 @@ export function createGame(slots, seed = 16427, options = {}) {
     players: slots.map((slot, i) => ({ id: i, name: slot.name, team: slot.team, controller: slot.controller, hero: slot.hero, race: slot.race || 'human', difficulty: slot.difficulty || 'normal', gold: 450, lumber: 250, upgrade: 0, eliminated: false, heroDead: null })),
     explored: slots.map(() => new ExplorationGrid(width * height)), memory: slots.map(() => ({})),
     ai: slots.map((_, i) => ({ next: 20 + (map ? (i % 20) * 2 : 0), wave: 0, scout: 0 })),
+    ...(map ? { shrine: map.shrine ? { ...map.shrine, active: false, controllerTeam: null, controllerPlayer: null } : null } : {}),
     ...(map ? { map, starts, traders: map.islands.map(island => ({ x: island.x, z: island.z + 17 })) } : {}),
   };
   (starts || STARTS).forEach((start, i) => {
