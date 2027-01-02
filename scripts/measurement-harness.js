@@ -2,12 +2,13 @@ import { performance } from 'node:perf_hooks';
 import { cpus, platform, release, arch } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { constants as zlibConstants, deflateRawSync } from 'node:zlib';
 import { chromium } from '@playwright/test';
 import { createServer as createViteServer } from 'vite';
 import { startServer } from '../server/index.js';
 import { MatchMetrics } from '../server/match-metrics.js';
 import { scheduleTicks } from '../server/service.js';
-import { createGame } from '../server/simulation.js';
+import { createGame, snapshot } from '../server/simulation.js';
 
 const SEED = 42;
 const MEASUREMENT_MS = 6000;
@@ -20,9 +21,37 @@ export function summarize(values) {
     p95: sorted[Math.ceil(sorted.length * 0.95) - 1], max: sorted.at(-1) };
 }
 
+export function stateFrameBytes(text) {
+  const raw = Buffer.from(text);
+  let length = raw.length;
+  if (length >= 1024) {
+    const compressed = deflateRawSync(raw, { level: 1, memLevel: 4,
+      flush: zlibConstants.Z_SYNC_FLUSH, finishFlush: zlibConstants.Z_SYNC_FLUSH });
+    if (!compressed.subarray(-4).equals(Buffer.from([0, 0, 255, 255])))
+      throw new Error('Unexpected WebSocket compression trailer.');
+    length = compressed.length - 4;
+  }
+  return length + (length < 126 ? 2 : length < 65536 ? 4 : 10);
+}
+
+export function compareTraffic(statePairs, otherMessages, elapsedMs) {
+  if (!statePairs.length || !Number.isFinite(elapsedMs) || elapsedMs <= 0)
+    throw new Error('No valid state traffic comparison samples.');
+  const full = statePairs.reduce((total, pair) => total + stateFrameBytes(pair.full), 0);
+  const delta = statePairs.reduce((total, pair) => total + stateFrameBytes(pair.delta), 0);
+  const other = otherMessages.reduce((total, message) => total + stateFrameBytes(message), 0);
+  const rate = bytes => bytes / (elapsedMs / 1000);
+  return {
+    stateComparison: { updates: statePairs.length, fullBytesPerSecond: rate(full),
+      deltaBytesPerSecond: rate(delta), reductionPercent: (1 - delta / full) * 100 },
+    applicationComparison: { otherMessages: otherMessages.length, fullBytesPerSecond: rate(full + other),
+      deltaBytesPerSecond: rate(delta + other), reductionPercent: (1 - (delta + other) / (full + other)) * 100 },
+  };
+}
+
 export async function runMeasurement() {
   let app, vite, browser, stopTicks;
-  const origins = [], tickSamples = [], stepSamples = [], errors = [];
+  const origins = [], tickSamples = [], stepSamples = [], errors = [], statePairs = [], otherMessages = [];
   let measuring = false;
   try {
     app = await startServer({
@@ -97,6 +126,26 @@ export async function runMeasurement() {
     await page.waitForFunction(() => window.redDragon.state.tick >= 30);
     const [socket] = app.service.sessions.keys();
     if (!socket?._socket) throw new Error('The benchmark WebSocket is unavailable.');
+    const extension = socket._extensions['permessage-deflate'];
+    if (!extension?.params.server_no_context_takeover || (extension.params.server_max_window_bits ?? 15) !== 15 ||
+        extension._threshold !== 1024 || extension._options.zlibDeflateOptions?.level !== 1 ||
+        extension._options.zlibDeflateOptions?.memLevel !== 4)
+      throw new Error('The benchmark WebSocket compression settings differ from the comparison model.');
+    const runtime = [...app.service.rooms.values()][0], session = app.service.sessions.get(socket);
+    if (!runtime || !session?.synced || !session.stateDelta)
+      throw new Error('The benchmark did not negotiate state deltas.');
+    const send = socket.send.bind(socket);
+    socket.send = (data, ...args) => {
+      if (measuring) {
+        const message = JSON.parse(data.toString());
+        if (message.type === 'state') {
+          if (!message.delta || message.needsSync) throw new Error('Unexpected full state during comparison.');
+          const full = snapshot(runtime.data.game, session.slot, session.fogRle);
+          statePairs.push({ delta: data.toString(), full: JSON.stringify({ ...message, state: full, delta: false }) });
+        } else otherMessages.push(data.toString());
+      }
+      return send(data, ...args);
+    };
     const workerId = await page.evaluate(() => window.redDragon.state.entities.find(
       entity => entity.owner === window.redDragon.state.you && entity.kind === 'worker',
     )?.id);
@@ -142,7 +191,6 @@ export async function runMeasurement() {
       requestAnimationFrame(frame);
     }, workerId);
     const beforeBytes = socket._socket.bytesWritten;
-    const runtime = [...app.service.rooms.values()][0];
     const startTick = runtime.data.game.tick;
     measuring = true;
     const start = performance.now();
@@ -173,9 +221,10 @@ export async function runMeasurement() {
       environment: { node: process.version, os: `${platform()} ${release()} ${arch()}`, cpu: cpus()[0]?.model },
       elapsedMs, ticks: runtime.data.game.tick - startTick, tickMs: summarize(tickSamples), stepMs: summarize(stepSamples),
       websocketWireBytesPerSecond: wireBytes / (elapsedMs / 1000),
+      ...compareTraffic(statePairs, otherMessages, elapsedMs),
       frameMs: summarize(result.frames), drawCalls: result.rendering.drawCalls,
       inputToRenderedMotionMs: result.motionMs,
-      note: 'One loopback browser and server share a machine. WebSocket bytes include framing and compression, not TLS. Timings are not a production or physical-device certification.',
+      note: 'One loopback browser and server share a machine. Total WebSocket bytes are observed; paired application frame bytes are modeled with negotiated compression and framing, excluding WebSocket control frames. Both exclude TLS. Timings are not a production or physical-device certification.',
     };
   } finally {
     if (stopTicks) stopTicks();
