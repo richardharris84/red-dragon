@@ -417,11 +417,13 @@ function makeEntity(e, onError, species = null, localArt = null) {
 export class Battlefield {
   constructor(container, onError, { cinematic = false, quality = 'medium' } = {}) {
     this.onError = onError; this.cinematic = cinematic; this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    this.lowQuality = quality === 'low' || matchMedia('(pointer: coarse)').matches;
+    this.qualityLevel = matchMedia('(pointer: coarse)').matches ? 'low' : quality;
+    this.lowQuality = this.qualityLevel === 'low';
     this.container = container; this.models = new Map(); this.loot = new Map(); this.selected = new Set(); this.view = null; this.localArt = null;
     this.interpolation = new SnapshotBuffer();
     this.orderMarkers = new Map();
     this.effectBatches = new Map(); this.effectTransform = new THREE.Object3D();
+    this.resourceBatches = new Map(); this.resourceMatrix = new THREE.Matrix4(); this.resourceBatchesDirty = true;
     this.target = new THREE.Vector3(48, 0, 48); this.zoom = 42; this.keys = new Set(); this.edge = { x: 0, z: 0 }; this.frameTimes = [];
     this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#24494f');
     this.scene.fog = new THREE.Fog('#24494f', 100, 230);
@@ -456,7 +458,7 @@ export class Battlefield {
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
     this.preview();
-    this.quality(this.lowQuality ? 'low' : 'medium');
+    this.quality(this.qualityLevel);
     this.renderer.setAnimationLoop(() => this.render());
   }
   terrain() {
@@ -724,6 +726,7 @@ export class Battlefield {
     }
     const ids = new Set(view.entities.map(e => e.id));
     for (const [id, model] of this.models) if (!ids.has(id)) {
+      if (model.userData.batchResource) this.resourceBatchesDirty = true;
       releaseBuildingOcclusion(model); releaseBuildingFire(model); releaseCharacter(model); model.userData.ring?.material.dispose(); this.entityRoot.remove(model); this.models.delete(id);
     }
     for (const e of view.entities) {
@@ -734,6 +737,7 @@ export class Battlefield {
         (species === 'bandit' || e.type === 'resource') && Boolean(art)]);
       if (model && model.userData.appearance !== appearance) {
         const previous = model;
+        if (previous.userData.batchResource || (e.type === 'resource' && !art)) this.resourceBatchesDirty = true;
         model = makeEntity(e, this.onError, species, art);
         model.position.copy(previous.position); model.rotation.copy(previous.rotation);
         model.userData.entity = previous.userData.entity;
@@ -743,8 +747,10 @@ export class Battlefield {
       if (!model) {
         model = makeEntity(e, this.onError, species, art); model.position.set(e.x, surfaceHeight(e.x, e.z, this.map) + 0.05, e.z);
         this.models.set(e.id, model); this.entityRoot.add(model);
+        if (e.type === 'resource' && !art) this.resourceBatchesDirty = true;
       }
       model.userData.appearance = appearance;
+      model.userData.batchResource = e.type === 'resource' && !art;
       if (e.kind === 'hero' && model.userData.entity?.mana - e.mana > 10) model.userData.castLeft = 1;
       if (!this.reducedMotion.matches && model.userData.entity && e.attackTick !== undefined &&
           view.tick - e.attackTick <= 4 && e.attackTick !== model.userData.entity.attackTick)
@@ -757,8 +763,11 @@ export class Battlefield {
         model.scale.y = e.construction ? Math.max(0.2, 1 - e.construction / BUILDINGS[e.kind].time) : 1;
         updateBuildingFire(model, e);
       }
-      model.visible = !e.remembered || e.type === 'building';
+      const visible = !e.remembered || e.type === 'building';
+      if (model.userData.batchResource && model.visible !== visible) this.resourceBatchesDirty = true;
+      model.visible = visible;
     }
+    if (this.resourceBatchesDirty) this.updateResourceBatches();
     const lootIds = new Set(view.items.map(item => item.id));
     for (const [id, model] of this.loot) if (!lootIds.has(id)) { this.entityRoot.remove(model); this.loot.delete(id); }
     for (const item of view.items) if (!this.loot.has(item.id)) {
@@ -780,6 +789,49 @@ export class Battlefield {
     }
     this.fogTexture.needsUpdate = true;
     this.updateTransientEffects(view);
+  }
+  updateResourceBatches() {
+    const groups = new Map();
+    for (const model of this.models.values()) {
+      model.userData.resourceParts = [];
+      if (!model.visible || !model.userData.batchResource) continue;
+      if (!model.userData.resourceArtwork) {
+        model.userData.resourceArtwork = model.children.filter(mesh => mesh.isMesh && mesh !== model.userData.ring);
+        model.remove(...model.userData.resourceArtwork);
+      }
+      for (const mesh of model.userData.resourceArtwork) {
+        const key = `${mesh.geometry.uuid}:${mesh.material.uuid}:${Math.floor(model.position.x / 32)}:${Math.floor(model.position.z / 32)}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push({ model, mesh });
+        mesh.visible = false;
+      }
+    }
+    for (const [key, entries] of groups) {
+      let batch = this.resourceBatches.get(key);
+      if (!batch || batch.instanceMatrix.count < entries.length) {
+        const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, entries.length)));
+        const replacement = new THREE.InstancedMesh(entries[0].mesh.geometry, entries[0].mesh.material, capacity);
+        replacement.castShadow = entries[0].mesh.castShadow;
+        replacement.receiveShadow = entries[0].mesh.receiveShadow;
+        if (batch) { this.entityRoot.remove(batch); batch.dispose(); }
+        batch = replacement;
+        this.resourceBatches.set(key, batch);
+        this.entityRoot.add(batch);
+      }
+      batch.count = entries.length;
+      batch.userData.resources = entries.map(({ model }) => model);
+      entries.forEach(({ model, mesh }, index) => {
+        model.updateMatrix(); mesh.updateMatrix();
+        batch.setMatrixAt(index, this.resourceMatrix.multiplyMatrices(model.matrix, mesh.matrix));
+        model.userData.resourceParts.push({ batch, mesh, index });
+      });
+      batch.instanceMatrix.needsUpdate = true;
+      batch.computeBoundingSphere();
+    }
+    for (const [key, batch] of this.resourceBatches) if (!groups.has(key)) {
+      batch.count = 0; batch.userData.resources = [];
+    }
+    this.resourceBatchesDirty = false;
   }
   updateTransientEffects(view) {
     const groups = new Map();
@@ -862,6 +914,8 @@ export class Battlefield {
       let visible = intersection.object;
       while (visible && visible.visible && visible !== this.entityRoot) visible = visible.parent;
       if (visible && !visible.visible) continue;
+      const resource = intersection.object.userData.resources?.[intersection.instanceId];
+      if (resource?.visible && !resource.userData.entity.remembered) return resource.userData.entity;
       let model = intersection.object;
       while (model && !model.userData.entity && !model.userData.item) model = model.parent;
       if (model?.userData.entity && !model.userData.entity.remembered) return model.userData.entity;
@@ -897,6 +951,8 @@ export class Battlefield {
   reset() {
     for (const model of this.models.values()) { releaseBuildingOcclusion(model); releaseBuildingFire(model); releaseCharacter(model); model.userData.ring?.material.dispose(); }
     this.entityRoot.clear(); this.models.clear(); this.loot.clear(); this.view = null;
+    for (const batch of this.resourceBatches.values()) batch.dispose();
+    this.resourceBatches.clear(); this.resourceBatchesDirty = true;
     this.interpolation.clear();
     for (const marker of this.orderMarkers.values()) {
       marker.ring.geometry.dispose();
@@ -910,14 +966,23 @@ export class Battlefield {
   }
   resize() {
     const { width, height } = this.container.getBoundingClientRect();
-    const ratio = this.lowQuality ? Math.min(1, Math.sqrt(512 * 288 / Math.max(1, width * height))) : Math.min(devicePixelRatio, 1.5);
+    const budget = this.lowQuality ? 512 * 288 : 960 * 540;
+    const ratio = this.qualityLevel === 'high' ? Math.min(devicePixelRatio, 1.5) :
+      Math.min(1, Math.sqrt(budget / Math.max(1, width * height)));
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height); this.camera.aspect = width / height; this.camera.updateProjectionMatrix();
   }
   quality(value) {
+    if (!['low', 'medium', 'high'].includes(value)) throw new RangeError('Unsupported graphics quality.');
+    this.qualityLevel = value;
     this.lowQuality = value === 'low';
     for (const forest of this.introForest || []) forest.count = this.lowQuality ? 120 : 320;
     this.renderer.shadowMap.enabled = value !== 'low';
+    const shadowSize = value === 'medium' ? 1024 : 2048;
+    if (value !== 'low' && this.sun.shadow.mapSize.x !== shadowSize) {
+      this.sun.shadow.mapSize.set(shadowSize, shadowSize);
+      this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
+    }
     if (this.cinematic && !this.lowQuality && !this.environment) {
       const environment = new RoomEnvironment(), generator = new THREE.PMREMGenerator(this.renderer);
       this.environment = generator.fromScene(environment, 0.04);
@@ -996,6 +1061,7 @@ export class Battlefield {
     this.waterTexture.offset.x = time * 0.002; this.waterTexture.offset.y = time * 0.001;
     const renderView = this.interpolation.sample(now);
     const renderEntities = new Map(renderView?.entities.map(entity => [entity.id, entity]) || []);
+    const movedResourceBatches = new Set();
     for (const [seq, marker] of this.orderMarkers) {
       marker.ttl -= dt;
       marker.ring.scale.setScalar(1 + Math.max(0, 1 - marker.ttl) * 0.35);
@@ -1023,6 +1089,14 @@ export class Battlefield {
           model.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * Math.min(1, dt * 12);
         }
         model.position.y = surfaceHeight(model.position.x, model.position.z, this.map) + 0.05;
+        if ((dx || dz) && model.userData.resourceParts?.length) {
+          model.updateMatrix();
+          for (const { batch, mesh, index } of model.userData.resourceParts) {
+            batch.setMatrixAt(index, this.resourceMatrix.multiplyMatrices(model.matrix, mesh.matrix));
+            batch.instanceMatrix.needsUpdate = true;
+            movedResourceBatches.add(batch);
+          }
+        }
         if (e.type === 'unit' && e.kind !== 'ram' && !model.userData.rig && !model.userData.creature && moving) model.position.y += Math.sin(time * 12 + e.id) * 0.08;
         animateCharacter(model, dt, moving, e);
         const limbs = model.userData.limbs;
@@ -1050,6 +1124,7 @@ export class Battlefield {
       if (model.userData.banner) model.userData.banner.rotation.y = Math.sin(time * 3 + id) * 0.18;
       for (const wing of model.userData.wings || emptyList) wing.rotation.z = Math.sin(time * 2) * 0.12 * wing.userData.wing;
     }
+    for (const batch of movedResourceBatches) batch.computeBoundingSphere();
     if (showcase) for (const model of this.showcaseModels) {
       const animatedTime = this.reducedMotion.matches ? 0 : time;
       animateCharacter(model, this.reducedMotion.matches ? 0 : dt, false, model.userData.entity);

@@ -1,7 +1,15 @@
 import { expect, it } from 'vitest';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
-import { compareTraffic, stateFrameBytes, summarize } from '../scripts/measurement-harness.js';
+import { compareTraffic, parseMeasurementOptions, stateFrameBytes, summarize } from '../scripts/measurement-harness.js';
+
+it('selects an explicitly supported benchmark graphics quality', () => {
+  expect(parseMeasurementOptions([])).toEqual({ quality: 'low' });
+  expect(parseMeasurementOptions(['--quality', 'medium'])).toEqual({ quality: 'medium' });
+  expect(parseMeasurementOptions(['--quality', 'high'])).toEqual({ quality: 'high' });
+  expect(() => parseMeasurementOptions(['--quality', 'unsupported'])).toThrow('Usage');
+  expect(() => parseMeasurementOptions(['--quality'])).toThrow('Usage');
+});
 
 it('summarizes measured samples using nearest-rank percentiles', () => {
   expect(summarize([9, 1, 2, 3])).toEqual({ count: 4, p50: 2, p95: 9, max: 9 });

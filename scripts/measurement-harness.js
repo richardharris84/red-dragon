@@ -49,7 +49,15 @@ export function compareTraffic(statePairs, otherMessages, elapsedMs) {
   };
 }
 
-export async function runMeasurement() {
+export function parseMeasurementOptions(args) {
+  if (!args.length) return { quality: 'low' };
+  if (args.length === 2 && args[0] === '--quality' && ['low', 'medium', 'high'].includes(args[1]))
+    return { quality: args[1] };
+  throw new Error('Usage: node scripts/measurement-harness.js [--quality low|medium|high]');
+}
+
+export async function runMeasurement({ quality = 'low' } = {}) {
+  if (!['low', 'medium', 'high'].includes(quality)) throw new Error('Unsupported benchmark graphics quality.');
   let app, vite, browser, stopTicks;
   const origins = [], tickSamples = [], stepSamples = [], errors = [], statePairs = [], otherMessages = [];
   let measuring = false;
@@ -112,7 +120,7 @@ export async function runMeasurement() {
         }
       });
     });
-    await page.addInitScript(() => localStorage.setItem('red-dragon-graphics-v1', 'low'));
+    await page.addInitScript(value => localStorage.setItem('red-dragon-graphics-v1', value), quality);
     await page.goto(origin, { waitUntil: 'load' });
     await page.locator('#welcome:not([hidden])').waitFor();
     await page.locator('#player-name').fill('Benchmark');
@@ -121,6 +129,7 @@ export async function runMeasurement() {
     await page.locator('#lobby:not([hidden])').waitFor();
     await page.locator('#start-button').click();
     await page.locator('#hud:not([hidden])').waitFor();
+    if (await page.locator('#quality').inputValue() !== quality) throw new Error('The requested graphics quality was not applied.');
     if (!prepared) throw new Error('The seeded fixture was not created.');
     stopTicks = scheduleTicks(() => app.service.tick());
     await page.waitForFunction(() => window.redDragon.state.tick >= 30);
@@ -200,10 +209,16 @@ export async function runMeasurement() {
     measuring = false;
     stopTicks(); stopTicks = null;
     const wireBytes = socket._socket.bytesWritten - beforeBytes;
-    const result = await page.evaluate(() => ({
-      ...window.benchmarkMeasurement,
-      rendering: window.redDragon.performance(),
-    }));
+    const result = await page.evaluate(() => {
+      const gl = document.querySelector('#world canvas').getContext('webgl2');
+      if (!gl) throw new Error('The benchmark WebGL context is unavailable.');
+      const debug = gl.getExtension('WEBGL_debug_renderer_info');
+      return {
+        ...window.benchmarkMeasurement,
+        rendering: window.redDragon.performance(),
+        renderer: gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+      };
+    });
     if (errors.length) throw new Error(`Browser error: ${errors.join('; ')}`);
     if (!acknowledged || rejected || commandIds?.length !== 1 || commandIds[0] !== workerId)
       throw new Error('The scripted March for the selected worker was not acknowledged.');
@@ -217,12 +232,14 @@ export async function runMeasurement() {
     return {
       workload: { seed: SEED, map: 'Dragon Isles', humans: 1, computers: 1, warmupTicks: 30,
         command: 'Select first Peasant, March 70 screen pixels right', measurementMs: MEASUREMENT_MS,
-        viewport: '1440x900', graphics: 'low', browser: await browser.version(), headless: true },
+        viewport: '1440x900', graphics: quality, browser: await browser.version(), headless: true },
       environment: { node: process.version, os: `${platform()} ${release()} ${arch()}`, cpu: cpus()[0]?.model },
       elapsedMs, ticks: runtime.data.game.tick - startTick, tickMs: summarize(tickSamples), stepMs: summarize(stepSamples),
       websocketWireBytesPerSecond: wireBytes / (elapsedMs / 1000),
       ...compareTraffic(statePairs, otherMessages, elapsedMs),
       frameMs: summarize(result.frames), drawCalls: result.rendering.drawCalls,
+      rendering: { renderer: result.renderer, pixelRatio: result.rendering.pixelRatio,
+        drawingWidth: result.rendering.drawingWidth, drawingHeight: result.rendering.drawingHeight },
       inputToRenderedMotionMs: result.motionMs,
       note: 'One loopback browser and server share a machine. Total WebSocket bytes are observed; paired application frame bytes are modeled with negotiated compression and framing, excluding WebSocket control frames. Both exclude TLS. Timings are not a production or physical-device certification.',
     };
@@ -235,6 +252,6 @@ export async function runMeasurement() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { console.log(JSON.stringify(await runMeasurement(), null, 2)); }
+  try { console.log(JSON.stringify(await runMeasurement(parseMeasurementOptions(process.argv.slice(2))), null, 2)); }
   catch (error) { console.error(`Measurement failed: ${error.message}`); process.exitCode = 1; }
 }
