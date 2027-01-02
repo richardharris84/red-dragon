@@ -48,7 +48,7 @@ In another terminal:
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, set human alliances and choose one or two computer opponents per human. A visible 60-second countdown starts when the host is alone, all connected guests are ready, or all four human slots are filled; a full room starts without waiting for readiness. Each new arrival resets the countdown. The host can also select **Set sail** without waiting for readiness, and open slots need not be filled. Roster or setting changes reset the countdown, and disconnected humans must reconnect before a match can start. At capacity, eligible rooms enter the start queue; a host who cancels the wait can start manually or change the lobby to begin a new countdown. Existing lobbies created before the ratio setting require the host to choose a ratio before starting. Older lobbies with more than four human occupants retain reconnect credentials, but extra players must leave before the match can start.
+Open <http://127.0.0.1:5173>. Create a named room or select one from the server list. A room may optionally require a password. The host can close human slots, set human alliances and choose one or two computer opponents per human. A visible 120-second countdown starts when the host is alone, all connected guests are ready, or all four human slots are filled; a full room starts without waiting for readiness. Each new arrival resets the countdown. The host can also select **Set sail** without waiting for readiness, and open slots need not be filled. Roster or setting changes reset the countdown, and disconnected humans must reconnect before a match can start. At capacity, eligible rooms enter the start queue; a host who cancels the wait can start manually or change the lobby to begin a new countdown. Existing lobbies created before the ratio setting require the host to choose a ratio before starting. Older lobbies with more than four human occupants retain reconnect credentials, but extra players must leave before the match can start.
 
 An indeterminate loading indicator is shown while the game initializes; artwork may continue loading afterward. Commander name is required for creating or joining a room. It starts blank on a first visit; your last entered name is remembered in this browser and remains editable. The server rejects commander and room names detected by an English profanity filter; automated filtering can miss variations or incorrectly flag names. Reconnecting uses your saved match identity without requiring a new name. The welcome screen and in-game menu include **Report an issue on GitHub**, opening the repository's issue form in a new tab; submitting an issue requires GitHub sign-in.
 
@@ -255,15 +255,24 @@ Commander: {commanderName}
 
 Trailing hashtags are removed as needed to fit X's weighted 280-character limit.
 Safe names are not truncated; if the remaining text cannot fit, it is skipped.
+Every announcement attaches the supplied promotional JPEG packaged at
+`server/assets/war-room-announcement.jpg`. Website link-preview images are unchanged.
+The server uploads it through `POST /2/media/upload` using `tweet_image`, shares
+an in-flight upload between the two eligible operations, and reuses the media ID
+until 30 seconds before X's reported expiry. The cache is in memory, so a restart
+requires a new upload. Failed, expired or unprocessed uploads are not retried within
+an announcement, and no text-only fallback is sent.
 There is **no backlog queue**: at most two announcement operations run concurrently,
 and excess arrivals are skipped. Each operation has a 15-second total network
-deadline (including refresh), must start POST within 60 seconds of creation,
+deadline (including refresh and media upload), must start POST within 60 seconds of creation,
 and is never retried. X controls publication timing: a timeout may still produce
 a public post later, and does not guarantee publication within a minute.
 
-The server persists a maximum of **20 POST attempt reservations per UTC day**
+The server persists a maximum of **20 announcement attempt reservations per UTC day**
 and same-day normalized-content fingerprints in SQLite. Failed/ambiguous
-submissions consume the allowance. Reservations survive restarts; announcements
+submissions and failed uploads consume the allowance. Reservations are made before
+upload, so exhausted limits or duplicates cannot trigger extra uploads.
+Reservations survive restarts; announcements
 do not. A backward day change fails closed. Duplicate content, overload, timeouts,
 unsafe names, limits and provider errors are logged without full post text,
 tokens or private room details. HTTP 429 starts a provider cooldown; 401/403
@@ -310,11 +319,17 @@ credentials in Render's protected settings separately.
 3. Run `node --env-file=<protected-environment-file> scripts/authorize-x.js`
    locally. Open its authorization URL in your own browser, signed in as
    `dragonislesapp`. The helper requests
-   `tweet.read tweet.write users.read offline.access`, uses PKCE S256/single-use
+   `tweet.read tweet.write users.read offline.access media`, uses PKCE S256/single-use
    state, binds only to loopback, exchanges the code automatically, verifies the
    owner account and saves private tokens without printing them. It sends no post.
    Authorization expires after five minutes. Account verification is an API read
    and may consume credits.
+   **Existing text-only authorization must be repeated** with the updated helper:
+   `.\scripts\setup-x-owner.ps1 -Authorize` reuses your encrypted Windows credentials.
+   Transfer the newly generated private token file before deploying this change;
+   it includes the granted `scopes`. Do not hand-edit tokens or paste placeholders.
+   Refreshing an old grant cannot add media permission, and legacy token files
+   without that scope fail closed.
 4. Transfer the token file to the dedicated Render persistent directory through
    an operator-controlled secure channel and apply private permissions. Configure
    the client credentials in Render's protected environment settings. Do not
@@ -339,6 +354,8 @@ No OAuth endpoint or credentials are exposed to game players.
 [Current official pricing](https://docs.x.com/x-api/getting-started/pricing)
 lists URL-containing posts at **$0.200 per request**: 20 attempts could cost about
 **$4 per UTC day**, excluding other API usage. Rates may change; check the console.
+Media upload is an additional API operation; check its current rate in the console
+before deployment. Caching reduces upload calls, not the cost of creating each post.
 The application cap is not an account-wide dollar budget. Back up the SQLite
 attempt counters with the match database so restoring an older backup does not
 silently reset today's allowance; disable posting during restores.
@@ -636,6 +653,34 @@ On an isolated machine matching the intended server tier, run `node scripts/capa
 The island redesign deletes version 1 match records in its transactional schema migration; the complete `josh_messages` archive is retained. Before upgrading, stop the service and make an independently stored, verified backup of the persistent database, then test restoring it in isolation. Deploy matching client and server versions together. The old server cannot open the migrated schema. For rollback, stop the service and preserve a separate copy of the migrated database before restoring the pre-upgrade backup; reconcile any newer Josh replies from that copy before returning to service. Never reset or discard either database as a rollback shortcut.
 
 Server authority limits forged commands and hidden-information leaks, but cannot prevent collusion or all cheating. This release has no ranked matchmaking, accounts, naval gameplay, campaigns, native app package, or offline mode.
+
+## Rearchitecture prompt
+
+The repository includes [`.github/prompts/rearchitecture.prompt.md`](.github/prompts/rearchitecture.prompt.md),
+a reusable Copilot prompt for measured, incremental architecture and gameplay improvements.
+
+In VS Code, open Copilot Chat in Agent mode and enter:
+
+```text
+/rearchitecture slice=next
+```
+
+If VS Code asks for the `slice` input, enter `next`. This selects the first
+unfinished backlog item verified against the code and merged pull requests,
+not merely the next item mentioned in conversation history. To select a specific
+slice, use its number or name instead of `next`.
+
+Each run targets exactly one slice and one reviewable pull request: inspect the
+controlling code, make the smallest change, add focused regression tests, and
+verify the slice's success metric with lint, affected tests and a build. The
+linked prompt contains the ordered backlog (slices 0 through 17), target architecture
+and required non-regression checks. Design slices 7 through 17 require confirmation of
+player-facing rules before coding.
+
+Unrelated working-tree changes are preserved. Publishing, merging, deployment
+and external-service changes require separate approval; restarting the Render
+server ends running matches. This command is for implementing one bounded slice;
+use the codebase audit prompt below for a broader audit.
 
 ## Codebase audit prompt
 
