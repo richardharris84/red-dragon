@@ -196,6 +196,22 @@ describe('authoritative RTS', () => {
     expect(s.players[0].gold).toBe(gold + 300);
     expect(s.players[0].lumber).toBe(lumber + 120);
   });
+  it('explains closed causeway build failures with a reopening timer', () => {
+    const participants = [
+      { name: 'Human', controller: 'human', hero: 'warden', team: 0, island: 0 },
+      { name: 'Guest', controller: 'human', hero: 'mage', team: 1, island: 1 },
+    ];
+    const s = createGame(participants, 42, { multiIsland: true });
+    const worker = own(s, 'worker', 0), bridge = s.map.bridges[0];
+    const a = s.map.islands[bridge.from - 1], b = s.map.islands[bridge.to - 1];
+    const point = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    worker.x = point.x; worker.z = point.z;
+    updateVision(s);
+    s.tick = 900;
+    const result = applyCommand(s, 0, { action: 'build', ids: [worker.id], kind: 'tower', point });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/causeway is closed.*reopens in 30s/i);
+  });
   it('moves a ground unit across two bridges in the four-island grid', () => {
     const participants = Array.from({ length: 4 }, (_, i) => ({
       name: `Player ${i}`, controller: 'human', hero: 'warden', team: i, island: i,
