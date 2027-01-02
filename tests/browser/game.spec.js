@@ -46,6 +46,12 @@ async function expectLowGraphicsBudget(page) {
 }
 test('opens Getting Started from the top navigation before Story', async ({ page }) => {
   await openGame(page);
+  await expect(page.locator('#x-room-notice')).toBeVisible();
+  await expect(page.locator('#x-room-notice')).toContainText('Use a password to exclude your room');
+  await expect(page.locator('#create-button')).toHaveAttribute('aria-describedby', 'x-room-notice');
+  await page.locator('#privacy-button').click();
+  await expect(page.locator('#privacy')).toContainText('Password-protected rooms are not announced');
+  await page.locator('#close-privacy').click();
   const topActions = page.locator('#topbar .top-actions');
   await expect(topActions.locator('button').nth(0)).toHaveText('Getting Started');
   await expect(topActions.locator('button').nth(1)).toHaveText('Story');

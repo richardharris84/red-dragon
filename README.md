@@ -209,6 +209,10 @@ Copy values from [.env.example](.env.example) into your environment. The Node pr
 | `MATCH_ANALYTICS_URL` | Optional HTTPS URL ending in `/ingest` for the separately deployed aggregate-metrics Worker. |
 | `MATCH_ANALYTICS_TOKEN` | Secret server-to-Worker bearer token; set only in server and Worker secret settings, never in the frontend or repository. |
 | `WAR_ROOM_EMAIL_APP_PASSWORD` | Gmail app password for `dragonislesapp@gmail.com`; server-only secret used for War Room creation notifications. |
+| `X_POSTING_ENABLED` | Optional public War Room announcements; defaults to `false`. Enable only after owner authorization and disclosure review. |
+| `X_CLIENT_ID`, `X_CLIENT_SECRET` | Protected server-only OAuth 2.0 confidential-app credentials. Never use `VITE_` variables for these. |
+| `X_TOKEN_PATH` | Absolute path to a private OAuth token file on persistent storage, separate from room/backup data. Render uses `/var/data/x-notifications/tokens.json`. |
+| `X_REDIRECT_URI` | Operator authorization helper only: exact registered loopback callback, for example `http://127.0.0.1:8787/callback`. |
 | `VITE_PRIVATE_ANALYTICS_URL`, `VITE_PRIVATE_ANALYTICS_TRUSTED_SERVER` | Experimental private-report collector origin and exact trusted WSS server; **leave unset in production**. |
 | `PRIVATE_REPORT_GAME_URL`, `PRIVATE_REPORT_GAME_TOKEN` | Experimental game-event collector URL and secret server token; **leave unset in production**. |
 | `PAGES_BASE` | Build base path, such as `/red-dragon/`. |
@@ -226,6 +230,93 @@ do not use its normal account password. In production, set the app password in
 Render's protected environment settings. Until configured, production logs that
 notifications are disabled; mail delivery failures are logged and do not undo a
 room creation.
+
+### X War Room announcements
+
+This feature is **disabled by default**, independent of email. After a successful
+new-room save, rooms **without a password** are eligible for an immediate X post
+on `@dragonislesapp`. The create controls and privacy dialog disclose public
+publication of room/commander names. Password-protected rooms still receive email
+but never X announcements. Joining, resuming and restarting do not announce rooms.
+Only safe names, fixed copy, the homepage `https://dragonisles.app/`, and fixed
+hashtags are posted; room codes, network addresses and credentials are not passed
+to the X adapter. Names containing URLs or recognizable IP addresses are skipped;
+mentions/hashtags and control characters are neutralized in names for X only.
+
+The post uses:
+
+```text
+A new War Room has been created in the Red Dragon Isles!
+Play Online for FREE: https://dragonisles.app/
+Room: {roomName}
+Commander: {commanderName}
+#LookingForPlayers #MultiplayerGame #ThreeJS #IndieGame #GameDev #StrategyGame #JavaScript
+```
+
+Trailing hashtags are removed as needed to fit X's weighted 280-character limit.
+Safe names are not truncated; if the remaining text cannot fit, it is skipped.
+There is **no backlog queue**: at most two announcement operations run concurrently,
+and excess arrivals are skipped. Each operation has a 15-second total network
+deadline (including refresh), must start POST within 60 seconds of creation,
+and is never retried. X controls publication timing: a timeout may still produce
+a public post later, and does not guarantee publication within a minute.
+
+The server persists a maximum of **20 POST attempt reservations per UTC day**
+and same-day normalized-content fingerprints in SQLite. Failed/ambiguous
+submissions consume the allowance. Reservations survive restarts; announcements
+do not. A backward day change fails closed. Duplicate content, overload, timeouts,
+unsafe names, limits and provider errors are logged without full post text,
+tokens or private room details. HTTP 429 starts a provider cooldown; 401/403
+disables further attempts until restart/repair.
+
+#### Owner setup (operator-run, not player login)
+
+1. In the [X Developer Console](https://console.x.com/), create a confidential
+   Web App / Automated App, enable OAuth 2.0 with Read and Write, and register the
+   helper's exact loopback callback. Confirm the console accepts
+   `http://127.0.0.1:8787/callback` before proceeding; if it does not, leave posting
+   disabled rather than exposing a public token-exchange endpoint.
+2. Put `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_REDIRECT_URI` and an absolute
+   `X_TOKEN_PATH` into a protected local environment file outside version control.
+   Use a dedicated token directory, not a shared data root. On Unix it must be
+   mode `0700` and token files mode `0600`; on Windows restrict directory/file
+   ACLs to the operator/server account. Never paste credentials into chat, logs,
+   the browser console or source files.
+3. Run `node --env-file=<protected-environment-file> scripts/authorize-x.js`
+   locally. Open its authorization URL in your own browser, signed in as
+   `dragonislesapp`. The helper requests
+   `tweet.read tweet.write users.read offline.access`, uses PKCE S256/single-use
+   state, binds only to loopback, exchanges the code automatically, verifies the
+   owner account and saves private tokens without printing them. It sends no post.
+   Authorization expires after five minutes. Account verification is an API read
+   and may consume credits.
+4. Transfer the token file to the dedicated Render persistent directory through
+   an operator-controlled secure channel and apply private permissions. Configure
+   the client credentials in Render's protected environment settings. Do not
+   commit or include the token directory in ordinary match backups.
+5. Review [X's automation rules](https://help.x.com/en/rules-and-policies/x-automation),
+   repetitive/substantially similar announcement restrictions and automated-account
+   disclosure before activation. The policy page was inaccessible during planning;
+   duplicate suppression and this cap are not guarantees of policy compliance.
+   Configure console spending limits and review the public disclosure.
+6. After explicit deployment/activation approval, set `X_POSTING_ENABLED=true`.
+   A real-room smoke test is separately opt-in: it exposes names and consumes
+   credits. Use mock tests before this. Disable by setting the flag to `false`
+   and restarting; revoke app access in X if credentials are compromised.
+
+The server refreshes expiring access tokens and atomically persists rotated
+refresh credentials before posting. Token load/refresh/write failures disable
+further posting until repaired and restarted; re-run owner authorization if
+access was revoked or a rotated token was lost. Tokens are private files rather
+than fixed refresh-token environment values, so refresh survives restart.
+No OAuth endpoint or credentials are exposed to game players.
+
+[Current official pricing](https://docs.x.com/x-api/getting-started/pricing)
+lists URL-containing posts at **$0.200 per request**: 20 attempts could cost about
+**$4 per UTC day**, excluding other API usage. Rates may change; check the console.
+The application cap is not an account-wide dollar budget. Back up the SQLite
+attempt counters with the match database so restoring an older backup does not
+silently reset today's allowance; disable posting during restores.
 
 ### Cloudflare Web Analytics
 
@@ -572,7 +663,7 @@ On the same machine and browser, one Medium run before resource instancing and t
 
 The report also pairs each transmitted delta with a hypothetical full state built from the same player-filtered snapshot and room metadata. It models WebSocket frame sizes using the negotiated no-context-takeover compression settings, including framing but excluding TLS and WebSocket control frames; the application comparison also includes other application messages. The estimator is checked against actual local WebSocket frames. On the same named machine and browser, one instrumented run captured 24 paired updates and one other message over 6.07 seconds: modeled full application traffic was 6,015 bytes/s versus 2,479 bytes/s with deltas, a 58.8% reduction; observed total socket traffic was 2,479 bytes/s. A second run captured 18 updates in 6.10 seconds: 4,477 versus 1,827 bytes/s, a 59.2% reduction. Only 98 and 70 ticks respectively advanced under shared-machine load, so these rates are not a full-speed or production capacity claim. Instrumentation itself adds work; compare matching workloads, not its timing values against an uninstrumented run.
 
-Functional browser journeys select Low graphics through the normal UI on desktop; touch devices already default to Low. Your choice is remembered and applied before scene initialization on subsequent visits. Low disables shadow maps and environment reflections and caps the drawing buffer at 147,456 pixels (512x288 equivalent). Medium retains shadows at 1024x1024 and caps the buffer at 518,400 pixels (960x540 equivalent). High retains the previous Medium rendering settings, including 2048x2048 shadows and a device-pixel ratio capped at 1.5. All tiers preserve aspect ratio and full-resolution HTML controls; the buffer budget is recalculated on resize, including orientation changes. Desktop and touch journeys check the actual buffer dimensions. Failed journeys retain action traces and failure screenshots without continuous screenshot or DOM-snapshot capture. These checks are not a hardware-performance certification.
+The graphics selector is ordered High, Medium, Low and defaults to High on desktop and touch. Before scene initialization, a saved manual choice takes precedence; otherwise the browser's Network Information estimate selects Low for Save-Data, slow-2g/2g or positive downlink below 1.5 Mbps, Medium for 3g or positive downlink below 5 Mbps, and High otherwise. Missing or unusable bandwidth estimates leave High selected. This startup-only selection does not download a speed-test file or overwrite a manual preference; quality primarily changes rendering cost, not asset download size. Functional browser journeys explicitly select Low before scene construction on desktop and touch. Low disables shadow maps and environment reflections and caps the drawing buffer at 147,456 pixels (512x288 equivalent). Medium retains shadows at 1024x1024 and caps the buffer at 518,400 pixels (960x540 equivalent). High retains the previous Medium rendering settings, including 2048x2048 shadows and a device-pixel ratio capped at 1.5. All tiers preserve aspect ratio and full-resolution HTML controls; the buffer budget is recalculated on resize, including orientation changes. Desktop and touch journeys check the actual buffer dimensions. Failed journeys retain action traces and failure screenshots without continuous screenshot or DOM-snapshot capture. These checks are not a hardware-performance certification.
 
 The serial browser suite has a ten-minute global ceiling. Browser tests select Low graphics before scene construction to avoid first rendering the heavier default scene. The audio/guide and portrait touch journeys allow 90 seconds for browser focus, audio initialization and software-rendered orientation checks; desktop/reconnect, onboarding and cinematic journeys allow 75 seconds each. The three-client reconnect journey has a six-minute budget because it keeps three software-rendered clients active together; its returning page allows 60 seconds to load and explicitly verifies the saved reconnect control before tapping it. Ordinary tests retain their 45-second limit and UI actions retain their 10-second limit, except for the three-client test, whose UI actions allow 30 seconds. These budgets accommodate software-rendered CI without disabling assertions or adding retries.
 

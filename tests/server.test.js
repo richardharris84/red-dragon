@@ -129,6 +129,56 @@ it('sends one War Room email after creation and keeps room creation successful i
     logged.mockRestore();
   }
 });
+it('X and email failures remain independent and do not prevent creation, joining or resuming', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const roomCreated = vi.fn(async () => { throw new Error('X unavailable'); });
+  const email = vi.fn(async () => { throw new Error('SMTP unavailable'); });
+  try {
+    const app = await server({ xWarRoomNotifier: { roomCreated }, warRoomNotifier: { roomCreated: email } });
+    const created = await room(app);
+    expect(roomCreated).toHaveBeenCalledWith({
+      roomName: "Host's room", commanderName: 'Host', createdAt: expect.any(Number),
+    });
+    expect(email).toHaveBeenCalledOnce();
+    const guest = await client(app);
+    guest.send({ type: 'join', code: created.session.code, name: 'Guest', hero: 'mage' });
+    await guest.wait(message => message.type === 'session');
+    created.host.socket.terminate();
+    await vi.waitFor(() => expect([...app.service.sessions.values()].some(s => s.slot === 0)).toBe(false));
+    const resumed = await client(app);
+    resumed.send({ type: 'resume', code: created.session.code, token: created.session.token });
+    await resumed.wait(message => message.type === 'session');
+    expect(roomCreated).toHaveBeenCalledOnce();
+    expect(email).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalledWith('War Room X notification failed; room creation remains successful.');
+  } finally { logged.mockRestore(); }
+});
+it('X skips password-protected rooms and failed saves while email remains enabled', async () => {
+  const roomCreated = vi.fn(async () => {}), email = vi.fn(async () => {});
+  const app = await server({ xWarRoomNotifier: { roomCreated }, warRoomNotifier: { roomCreated: email } });
+  const host = await client(app);
+  host.send({ type: 'create', name: 'Host', hero: 'warden', mode: 'ffa', password: 'private-password' });
+  await host.wait(message => message.type === 'session');
+  expect(roomCreated).not.toHaveBeenCalled();
+  expect(email).toHaveBeenCalledOnce();
+  const save = vi.spyOn(app.service, 'save').mockReturnValue(false);
+  try {
+    const failing = await client(app);
+    failing.send({ type: 'create', name: 'Guest', hero: 'mage', mode: 'ffa' });
+    await failing.wait(message => message.type === 'error');
+    expect(roomCreated).not.toHaveBeenCalled();
+    expect(email).toHaveBeenCalledOnce();
+  } finally { save.mockRestore(); }
+});
+it('X requests do not hold up room creation while the provider is slow', async () => {
+  let finish;
+  const roomCreated = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+  const app = await server({ xWarRoomNotifier: { roomCreated } });
+  const created = await room(app);
+  expect(created.session.code).toBeTruthy();
+  expect(roomCreated).toHaveBeenCalledOnce();
+  finish();
+});
 describe('verified room admission', () => {
   const turnstile = fetcher => ({
     enabled: true, secret: 'test-secret-not-a-credential', hostnames: ['dragonisles.app'], fetcher, fallback: 'off',

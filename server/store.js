@@ -107,6 +107,12 @@ export class MatchStore {
         );
         CREATE UNIQUE INDEX IF NOT EXISTS match_metrics_one_open ON match_metrics_outbox(sealed) WHERE sealed = 0;`);
         for (const reply of joshSeeds) this.saveJosh(reply);
+        this.db.exec(`CREATE TABLE IF NOT EXISTS x_post_attempts (
+          day TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY (day, fingerprint)
+        );
+        CREATE TABLE IF NOT EXISTS x_post_clock (
+          id INTEGER PRIMARY KEY CHECK (id = 1), day TEXT NOT NULL
+        );`);
         this.db.pragma(`user_version = ${DATABASE_VERSION}`);
       })();
     } catch (error) {
@@ -117,6 +123,20 @@ export class MatchStore {
   }
   hasCapacity() { return this.db.prepare('SELECT COUNT(*) AS count FROM rooms WHERE match_version = ?').get(VERSION).count < this.maxRooms; }
   transaction(fn) { return this.db.transaction(fn)(); }
+  reserveXPost(day, fingerprint) {
+    return this.transaction(() => {
+      const previous = this.db.prepare('SELECT day FROM x_post_clock WHERE id = 1').get()?.day;
+      if (previous && day < previous) return 'clock moved backwards; skipped';
+      this.db.prepare('INSERT INTO x_post_clock (id, day) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET day = excluded.day').run(day);
+      this.db.prepare('DELETE FROM x_post_attempts WHERE day < ?').run(day);
+      if (this.db.prepare('SELECT 1 FROM x_post_attempts WHERE day = ? AND fingerprint = ?').get(day, fingerprint))
+        return 'duplicate content; skipped';
+      if (this.db.prepare('SELECT COUNT(*) AS count FROM x_post_attempts WHERE day = ?').get(day).count >= 20)
+        return 'daily attempt cap; skipped';
+      this.db.prepare('INSERT INTO x_post_attempts (day, fingerprint) VALUES (?, ?)').run(day, fingerprint);
+      return 'reserved';
+    });
+  }
   initializeEmptyLobbies(now) {
     this.db.prepare(`UPDATE rooms SET data = json_set(data, '$.emptySince', CAST(? AS INTEGER))
       WHERE ${LOBBY_FILTER} AND COALESCE(json_type(data, '$.emptySince'), 'null') = 'null'`).run(now, VERSION);
