@@ -38,8 +38,8 @@ export const HEROES = {
   warden: {
     name: 'Ashwarden', title: 'The unbroken vanguard', color: '#ffc16e',
     abilities: [
-      { name: 'Cinder Sweep', description: 'Damage enemies around the target.', mana: 35, cooldown: 8, range: 8, effect: 'blast' },
-      { name: 'Iron Oath', description: 'Restore health to nearby allies.', mana: 45, cooldown: 12, range: 9, effect: 'heal' },
+      { name: 'Cinder Sweep', description: 'Damage enemies and leave a Cinder zone for Taunt combos.', mana: 35, cooldown: 8, range: 8, effect: 'blast', combo: 'cinder' },
+      { name: 'Taunt', description: 'Taunt enemies inside Cinder to retaliate for 120 fire damage.', mana: 45, cooldown: 12, range: 9, effect: 'taunt', combo: 'taunt' },
       { name: 'Tempered', description: 'Passively increases maximum health.', passive: true },
       { name: 'Sunfall', description: 'A devastating area strike. Requires level 6.', mana: 85, cooldown: 35, range: 12, effect: 'storm', ultimate: true },
     ],
@@ -47,7 +47,7 @@ export const HEROES = {
   mage: {
     name: 'Cinderweaver', title: 'Keeper of the living flame', color: '#ff795d',
     abilities: [
-      { name: 'Fireburst', description: 'Blast enemies in a small area.', mana: 30, cooldown: 6, range: 12, effect: 'blast' },
+      { name: 'Fireburst', description: 'Ignite enemies. Drenched enemies erupt for Steam Burst.', mana: 30, cooldown: 6, range: 12, effect: 'blast', combo: 'ignite' },
       { name: 'Winterglass', description: 'Damage and slow enemies in an area.', mana: 40, cooldown: 10, range: 12, effect: 'slow' },
       { name: 'Wellspring', description: 'Passively increases mana regeneration.', passive: true },
       { name: 'Star Furnace', description: 'A great explosion. Requires level 6.', mana: 90, cooldown: 32, range: 15, effect: 'storm', ultimate: true },
@@ -57,11 +57,15 @@ export const HEROES = {
     name: 'Tidekeeper', title: 'Voice of the wandering sea', color: '#74ead7',
     abilities: [
       { name: 'Restoring Tide', description: 'Heal allies in the selected area.', mana: 30, cooldown: 7, range: 12, effect: 'heal' },
-      { name: 'Undertow', description: 'Damage and slow enemies in an area.', mana: 35, cooldown: 9, range: 11, effect: 'slow' },
+      { name: 'Undertow', description: 'Drench and slow enemies for Steam Burst combos.', mana: 35, cooldown: 9, range: 11, effect: 'slow', combo: 'drench' },
       { name: 'Deep Resolve', description: 'Passively increases weapon damage.', passive: true },
       { name: 'Sea of Renewal', description: 'Greatly heal nearby allies. Requires level 6.', mana: 80, cooldown: 30, range: 14, effect: 'renew', ultimate: true },
     ],
   },
+};
+export const HERO_COMBOS = {
+  steamBurst: { drenchedDuration: 4, damage: 180, slowDuration: 2, slowMultiplier: 0.5 },
+  moltenRetaliation: { tauntDuration: 3, damage: 120 },
 };
 export const ITEMS = {
   salve: { name: 'Amber Salve', gold: 50, effect: 'heal', value: 250, description: 'Consume to restore 250 health.' },

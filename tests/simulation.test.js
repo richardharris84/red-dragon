@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createGame, applyCommand, stepGame, snapshot, stats, placement, updateVision, spawnUnit, spawnBuilding } from '../server/simulation.js';
+import { hurt } from '../server/systems/combat.js';
 import { BUILDINGS, STARTS, cellIndex, distance } from '../shared/content.js';
 import { findPath, blockedCells } from '../server/navigation.js';
 import { placementPreview } from '../shared/placement.js';
@@ -545,6 +546,37 @@ describe('authoritative RTS', () => {
     expect(applyCommand(s, 0, { action: 'cast', hero: hero.id, skill: 0, point: { x: hero.x, z: hero.z } }).ok).toBe(false);
     expect(hero.mana).toBe(115);
     expect(JSON.parse(JSON.stringify(s)).entities.find(e => e.id === hero.id).cds[0]).toBe(8);
+  });
+  it('creates Steam Burst when Drenched enemies are hit by Ignite', () => {
+    const s = createGame(slots()), tide = own(s, 'hero', 2), mage = own(s, 'hero', 1);
+    tide.skills[1] = 1; mage.skills[0] = 1;
+    const enemy = spawnUnit(s, -1, 'guard', { x: tide.x + 3, z: tide.z });
+    enemy.hp = 500;
+    mage.x = enemy.x + 2; mage.z = enemy.z;
+    updateVision(s);
+    expect(applyCommand(s, 2, { action: 'cast', hero: tide.id, skill: 1, point: { x: enemy.x, z: enemy.z } }).ok).toBe(true);
+    expect(enemy.drenchedUntilTick).toBe(s.tick + 80);
+    expect(applyCommand(s, 1, { action: 'cast', hero: mage.id, skill: 0, point: { x: enemy.x, z: enemy.z } }).ok).toBe(true);
+    expect(enemy.slow).toBe(2);
+    expect(enemy.hp).toBeLessThan(500 - 180);
+    expect(s.effects.some(effect => effect.kind === 'steam')).toBe(true);
+  });
+  it('taunts targets in Cinder and retaliates against them for Molten Retaliation', () => {
+    const s = createGame(slots()), warden = own(s, 'hero'), enemy = spawnUnit(s, -1, 'guard', { x: warden.x + 3, z: warden.z });
+    warden.skills[0] = 1; warden.skills[1] = 1;
+    enemy.hp = 500;
+    updateVision(s);
+    expect(applyCommand(s, 0, { action: 'cast', hero: warden.id, skill: 0, point: { x: enemy.x, z: enemy.z } }).ok).toBe(true);
+    expect(s.effects.some(effect => effect.kind === 'cinder')).toBe(true);
+    expect(applyCommand(s, 0, { action: 'cast', hero: warden.id, skill: 1, point: { x: enemy.x, z: enemy.z } }).ok).toBe(true);
+    expect(enemy.moltenTauntOwnerId).toBe(warden.id);
+    expect(enemy.moltenTauntUntilTick).toBe(s.tick + 60);
+    expect(enemy.order).toEqual({ action: 'attack', target: warden.id });
+    const enemyHp = enemy.hp;
+    const wardenHp = warden.hp;
+    hurt(s, warden, 10, enemy);
+    expect(warden.hp).toBeLessThan(wardenHp);
+    expect(enemy.hp).toBeLessThan(enemyHp);
   });
   it('atomically picks up and drops equipment and checks trader distance', () => {
     const s = createGame(slots()), hero = own(s, 'hero');
